@@ -1,0 +1,244 @@
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditorSettings {
+    /// "rust_loader" (renpy-rust-loader checkout via uv/python) or "sdk_exe" (renpy.exe / renpy.sh)
+    pub engine_mode: String,
+    /// Path to renpy-rust-loader repo root (containing renpy.py)
+    pub rust_loader_dir: String,
+    /// Optional explicit python executable (empty = use `uv run python`)
+    pub python_exe: String,
+    /// Path to standard Ren'Py SDK executable (renpy.exe / renpy.sh)
+    pub sdk_exe_path: String,
+    pub rust_accel_enabled: bool,
+    pub rpyc_prefetch_enabled: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            engine_mode: "rust_loader".to_string(),
+            rust_loader_dir: String::new(),
+            python_exe: String::new(),
+            sdk_exe_path: String::new(),
+            rust_accel_enabled: true,
+            rpyc_prefetch_enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LogEvent {
+    pub stream: String,
+    pub line: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExitEvent {
+    pub code: Option<i32>,
+}
+
+#[derive(Default)]
+pub struct RenpyRunner {
+    child: Arc<Mutex<Option<Child>>>,
+}
+
+impl RenpyRunner {
+    pub fn stop(&self, app: &AppHandle) -> Result<(), String> {
+        let mut guard = self.child.lock().map_err(|_| "실행기 락 획득 실패")?;
+        if let Some(mut child) = guard.take() {
+            let pid = child.id();
+            #[cfg(windows)]
+            {
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = pid;
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+            let _ = app.emit(
+                "renpy-log",
+                LogEvent {
+                    stream: "system".into(),
+                    line: "실행 중인 Ren'Py 프로세스를 중지했습니다.".into(),
+                },
+            );
+        }
+        Ok(())
+    }
+
+    pub fn launch(
+        &self,
+        app: AppHandle,
+        settings: &EditorSettings,
+        project_root: &str,
+        subcommand: Option<&str>,
+    ) -> Result<(), String> {
+        self.stop(&app)?;
+
+        let mut cmd = if settings.engine_mode == "sdk_exe" && !settings.sdk_exe_path.trim().is_empty()
+        {
+            let exe = settings.sdk_exe_path.trim();
+            if !Path::new(exe).exists() {
+                return Err(format!("지정한 Ren'Py 실행 파일을 찾을 수 없습니다: {exe}"));
+            }
+            let mut c = Command::new(exe);
+            c.arg(project_root);
+            if let Some(sub) = subcommand {
+                c.arg(sub);
+            }
+            c
+        } else {
+            let dir = settings.rust_loader_dir.trim();
+            if dir.is_empty() {
+                return Err(
+                    "엔진 설정에서 renpy-rust-loader 폴더 경로 또는 Ren'Py SDK 실행 파일(renpy.exe)을 먼저 지정해 주세요."
+                        .to_string(),
+                );
+            }
+            let renpy_py = Path::new(dir).join("renpy.py");
+            if !renpy_py.exists() {
+                return Err(format!("renpy.py를 찾을 수 없습니다: {}", renpy_py.display()));
+            }
+            let mut c = if !settings.python_exe.trim().is_empty() {
+                let mut py = Command::new(settings.python_exe.trim());
+                py.args(["-X", "utf8", renpy_py.to_string_lossy().as_ref(), project_root]);
+                py
+            } else {
+                let mut uv = Command::new("uv");
+                uv.args([
+                    "run",
+                    "python",
+                    "-X",
+                    "utf8",
+                    renpy_py.to_string_lossy().as_ref(),
+                    project_root,
+                ]);
+                uv
+            };
+            if let Some(sub) = subcommand {
+                c.arg(sub);
+            }
+            c.current_dir(dir);
+            c.env(
+                "RENPY_RUST_DISABLE",
+                if settings.rust_accel_enabled { "0" } else { "1" },
+            );
+            c.env(
+                "RENPY_RUST_RPYC_PREFETCH",
+                if settings.rpyc_prefetch_enabled { "1" } else { "0" },
+            );
+            c
+        };
+
+        let label = subcommand.unwrap_or("run");
+        let _ = app.emit(
+            "renpy-log",
+            LogEvent {
+                stream: "system".into(),
+                line: format!(
+                    "[Ren'Py Studio] 실행 시작 ({label}) — mode={}, rust_accel={}",
+                    settings.engine_mode, settings.rust_accel_enabled
+                ),
+            },
+        );
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Ren'Py 실행에 실패했습니다: {e}"))?;
+
+        if let Some(stdout) = child.stdout.take() {
+            let app_out = app.clone();
+            thread::spawn(move || {
+                let reader = BufReader::new(stdout);
+                for line in reader.lines().map_while(Result::ok) {
+                    let _ = app_out.emit(
+                        "renpy-log",
+                        LogEvent {
+                            stream: "stdout".into(),
+                            line,
+                        },
+                    );
+                }
+            });
+        }
+        if let Some(stderr) = child.stderr.take() {
+            let app_err = app.clone();
+            thread::spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    let _ = app_err.emit(
+                        "renpy-log",
+                        LogEvent {
+                            stream: "stderr".into(),
+                            line,
+                        },
+                    );
+                }
+            });
+        }
+
+        let slot = Arc::clone(&self.child);
+        {
+            let mut guard = slot.lock().map_err(|_| "실행기 락 획득 실패")?;
+            *guard = Some(child);
+        }
+
+        thread::spawn(move || loop {
+            let done_code = {
+                let Ok(mut guard) = slot.lock() else {
+                    break;
+                };
+                match guard.as_mut() {
+                    Some(c) => match c.try_wait() {
+                        Ok(Some(status)) => {
+                            let _ = guard.take();
+                            Some(status.code())
+                        }
+                        Ok(None) => None,
+                        Err(_) => {
+                            let _ = guard.take();
+                            Some(None)
+                        }
+                    },
+                    None => break,
+                }
+            };
+            if let Some(code) = done_code {
+                let _ = app.emit("renpy-exit", ExitEvent { code });
+                let _ = app.emit(
+                    "renpy-log",
+                    LogEvent {
+                        stream: "system".into(),
+                        line: format!("[Ren'Py Studio] 프로세스 종료 (code={code:?})"),
+                    },
+                );
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(120));
+        });
+
+        Ok(())
+    }
+}

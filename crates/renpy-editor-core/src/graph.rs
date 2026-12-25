@@ -1,0 +1,189 @@
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use crate::model::{BlockKind, FlowEdge, FlowGraph, FlowNode, GraphWarning, ProjectIndex};
+use crate::parser::parse_script;
+use crate::project::read_text_lossy;
+
+fn strip_renpy_tags(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '{' => in_tag = true,
+            '}' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
+    let game_dir = Path::new(&index.game_path);
+    let mut nodes: Vec<FlowNode> = Vec::new();
+    let mut label_to_id: HashMap<String, String> = HashMap::new();
+    let mut pending_edges: Vec<(String, String, String, Option<String>, String, usize)> = Vec::new();
+
+    for script in &index.scripts {
+        let full_path = game_dir.join(&script.rel_path);
+        let Ok(content) = read_text_lossy(&full_path) else {
+            continue;
+        };
+        let blocks = parse_script(&content);
+        let mut current_node_idx: Option<usize> = None;
+
+        for b in blocks {
+            match b.kind {
+                BlockKind::Label { name } => {
+                    let id = format!("label:{name}");
+                    label_to_id.entry(name.clone()).or_insert_with(|| id.clone());
+                    let node_idx = nodes.len();
+                    nodes.push(FlowNode {
+                        id,
+                        label_name: name.clone(),
+                        file: script.rel_path.clone(),
+                        line: b.start_line,
+                        dialogue_count: 0,
+                        preview_text: String::new(),
+                        has_menu: false,
+                        is_entry: name == "start",
+                        missing: false,
+                    });
+                    current_node_idx = Some(node_idx);
+                }
+                BlockKind::Dialogue { text, .. } => {
+                    if let Some(idx) = current_node_idx {
+                        nodes[idx].dialogue_count += 1;
+                        if nodes[idx].preview_text.is_empty() {
+                            nodes[idx].preview_text = strip_renpy_tags(&text).chars().take(48).collect();
+                        }
+                    }
+                }
+                BlockKind::Jump { target } => {
+                    if let Some(idx) = current_node_idx {
+                        pending_edges.push((
+                            nodes[idx].id.clone(),
+                            target,
+                            "jump".to_string(),
+                            None,
+                            script.rel_path.clone(),
+                            b.start_line,
+                        ));
+                    }
+                }
+                BlockKind::Call { target } => {
+                    if let Some(idx) = current_node_idx {
+                        pending_edges.push((
+                            nodes[idx].id.clone(),
+                            target,
+                            "call".to_string(),
+                            None,
+                            script.rel_path.clone(),
+                            b.start_line,
+                        ));
+                    }
+                }
+                BlockKind::Menu { choices, .. } => {
+                    if let Some(idx) = current_node_idx {
+                        nodes[idx].has_menu = true;
+                        for ch in choices {
+                            if let Some(call_t) = ch.call_target {
+                                pending_edges.push((
+                                    nodes[idx].id.clone(),
+                                    call_t,
+                                    "menu".to_string(),
+                                    Some(ch.text),
+                                    script.rel_path.clone(),
+                                    ch.start_line,
+                                ));
+                            } else if let Some(jump_t) = ch.jump_target {
+                                pending_edges.push((
+                                    nodes[idx].id.clone(),
+                                    jump_t,
+                                    "menu".to_string(),
+                                    Some(ch.text),
+                                    script.rel_path.clone(),
+                                    ch.start_line,
+                                ));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut edges: Vec<FlowEdge> = Vec::new();
+    let mut warnings: Vec<GraphWarning> = Vec::new();
+    let mut missing_nodes: HashSet<String> = HashSet::new();
+    let mut incoming: HashSet<String> = HashSet::new();
+
+    for (edge_idx, (src, target_name, kind, label, file, line)) in
+        pending_edges.into_iter().enumerate()
+    {
+        if let Some(target_id) = label_to_id.get(&target_name) {
+            incoming.insert(target_id.clone());
+            edges.push(FlowEdge {
+                id: format!("e:{edge_idx}:{src}->{target_id}"),
+                source: src,
+                target: target_id.clone(),
+                kind,
+                label,
+                line,
+                broken: false,
+            });
+        } else {
+            let missing_id = format!("missing:{target_name}");
+            if missing_nodes.insert(missing_id.clone()) {
+                nodes.push(FlowNode {
+                    id: missing_id.clone(),
+                    label_name: target_name.clone(),
+                    file: file.clone(),
+                    line,
+                    dialogue_count: 0,
+                    preview_text: "정의되지 않은 라벨".to_string(),
+                    has_menu: false,
+                    is_entry: false,
+                    missing: true,
+                });
+            }
+            warnings.push(GraphWarning {
+                kind: "broken_jump".to_string(),
+                message: format!("정의되지 않은 라벨 '{target_name}'로 이동합니다."),
+                file,
+                line,
+            });
+            edges.push(FlowEdge {
+                id: format!("e:{edge_idx}:{src}->{missing_id}"),
+                source: src,
+                target: missing_id,
+                kind,
+                label,
+                line,
+                broken: true,
+            });
+        }
+    }
+
+    for n in &nodes {
+        if n.missing || n.is_entry || n.label_name == "splashscreen" || n.label_name == "after_load" {
+            continue;
+        }
+        if !incoming.contains(&n.id) {
+            warnings.push(GraphWarning {
+                kind: "orphan_label".to_string(),
+                message: format!("어디서도 연결되지 않은 라벨 '{}'입니다.", n.label_name),
+                file: n.file.clone(),
+                line: n.line,
+            });
+        }
+    }
+
+    FlowGraph {
+        nodes,
+        edges,
+        warnings,
+    }
+}

@@ -1,0 +1,79 @@
+name: Windows Build & Release Artifact
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+
+      - name: Install frontend dependencies
+        run: pnpm install --no-frozen-lockfile --dangerously-allow-all-builds
+
+      - name: Run Rust unit tests
+        run: cargo test --workspace
+
+      - name: Type-check, test, and build frontend
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm test
+          pnpm build
+
+      - name: Build Windows Tauri v2 app (NSIS & MSI)
+        run: pnpm tauri build --bundles nsis,msi
+
+      - name: Package Windows artifacts
+        shell: pwsh
+        run: |
+          $stage = "dist\win-pkg"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $portable = "target\release\renpy-gui-editor.exe"
+          if (Test-Path $portable) {
+              Copy-Item $portable "$stage\"
+          }
+          Get-ChildItem -Path "target\release\bundle\nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
+              Copy-Item $_.FullName "$stage\"
+          }
+          Get-ChildItem -Path "target\release\bundle\msi" -Filter "*.msi" -ErrorAction SilentlyContinue | ForEach-Object {
+              Copy-Item $_.FullName "$stage\"
+          }
+          Copy-Item -Recurse "sample-project" "$stage\sample-project"
+          if (Test-Path "README.md") {
+              Copy-Item "README.md" "$stage\"
+          }
+          Get-ChildItem $stage | Select-Object Name, Length
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\renpy-gui-editor-win64.zip" -Force
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: renpy-gui-editor-win64
+          path: dist/renpy-gui-editor-win64.zip

@@ -1,0 +1,763 @@
+import type {
+  BlockEditPatch,
+  BlockKind,
+  CharacterDef,
+  FlowEdge,
+  FlowGraph,
+  FlowNode,
+  GraphWarning,
+  ImageAsset,
+  MenuChoice,
+  ProjectIndex,
+  SceneState,
+  ScriptBlock,
+  StageCharacter,
+} from "./types";
+
+const KEYWORDS = new Set([
+  "if", "elif", "else", "while", "for", "return", "define", "default", "image", "play",
+  "stop", "queue", "scene", "show", "hide", "label", "jump", "call", "menu", "python",
+  "init", "screen", "transform", "style", "text", "textbutton", "add", "use", "window",
+  "pause", "voice", "$", "import", "from", "class", "def", "pass", "renpy",
+]);
+
+function leadingSpaces(line: string): number {
+  let c = 0;
+  for (const ch of line) {
+    if (ch === " ") c += 1;
+    else if (ch === "\t") c += 4;
+    else break;
+  }
+  return c;
+}
+
+function splitLinesPreserve(source: string): { lines: string[]; newline: string; endsWithNewline: boolean } {
+  const newline = source.includes("\r\n") ? "\r\n" : "\n";
+  const endsWithNewline = source.endsWith("\n");
+  const lines = source.split("\n").map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+  if (endsWithNewline) lines.pop();
+  return { lines, newline, endsWithNewline };
+}
+
+function joinLines(lines: string[], newline: string, endsWithNewline: boolean): string {
+  if (lines.length === 0) return "";
+  return lines.join(newline) + (endsWithNewline ? newline : "");
+}
+
+function parseQuotedString(s: string): { value: string; consumed: number } | null {
+  if (!s || (s[0] !== '"' && s[0] !== "'")) return null;
+  const quote = s[0];
+  let out = "";
+  let escaped = false;
+  for (let i = 1; i < s.length; i++) {
+    const ch = s[i];
+    if (escaped) {
+      if (ch === "n") out += "\n";
+      else if (ch === "t") out += "\t";
+      else if (ch === "r") out += "\r";
+      else if (ch === '"' || ch === "'" || ch === "\\") out += ch;
+      else out += "\\" + ch;
+      escaped = false;
+    } else if (ch === "\\") {
+      escaped = true;
+    } else if (ch === quote) {
+      return { value: out, consumed: i + 1 };
+    } else {
+      out += ch;
+    }
+  }
+  return null;
+}
+
+export function escapeRenpyString(s: string): string {
+  return s
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\t/g, "\\t");
+}
+
+function stripInlineComment(s: string): string {
+  let quote: string | null = null;
+  let escaped = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "#") return s.slice(0, i).trimEnd();
+  }
+  return s.trimEnd();
+}
+
+function splitWithClause(s: string): [string, string | null] {
+  let quote: string | null = null;
+  let escaped = false;
+  let lastWith = -1;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (s.startsWith(" with ", i)) {
+      lastWith = i;
+      i += 5;
+    }
+  }
+  if (lastWith >= 0) {
+    const trans = s.slice(lastWith + 6).trim();
+    if (trans) return [s.slice(0, lastWith).trim(), trans];
+  }
+  return [s.trim(), null];
+}
+
+function extractKeywordString(args: string, key: string): string | null {
+  const m = args.match(new RegExp(`${key}\\s*=\\s*(['"])(.*?)\\1`));
+  return m ? m[2] : null;
+}
+
+export function normalizeSpec(s: string): string {
+  return s.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
+}
+
+export function deriveImageSpec(relPath: string): { spec: string; tag: string; attrs: string[] } {
+  const stripped = relPath.startsWith("images/") ? relPath.slice(7) : relPath;
+  const dot = stripped.lastIndexOf(".");
+  const noExt = dot >= 0 ? stripped.slice(0, dot) : stripped;
+  const parts = noExt.normalize("NFC").toLowerCase().replace(/[/_-]+/g, " ").split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { spec: "image", tag: "image", attrs: [] };
+  return { spec: parts.join(" "), tag: parts[0], attrs: parts.slice(1) };
+}
+
+function parseSingle(trimmed: string): BlockKind {
+  const noComment = stripInlineComment(trimmed).trim();
+  if (!noComment) {
+    return { type: "raw_code", summary: trimmed.startsWith("#") ? trimmed : "" };
+  }
+  if (noComment.startsWith("label ") && noComment.endsWith(":")) {
+    const name = noComment.slice(6, -1).split("(")[0].trim();
+    if (name) return { type: "label", name };
+  }
+  if (noComment.startsWith("define ")) {
+    const eq = noComment.indexOf("=");
+    if (eq > 7) {
+      const varName = noComment.slice(7, eq).trim();
+      const rhs = noComment.slice(eq + 1).trim();
+      if (varName && !varName.includes(".") && !varName.includes(" ") && rhs.startsWith("Character(") && rhs.endsWith(")")) {
+        const inner = rhs.slice(10, -1).trim();
+        const nameSrc = inner.startsWith("_(") ? inner.slice(2).trimStart() : inner;
+        const parsed = parseQuotedString(nameSrc);
+        if (parsed) {
+          return {
+            type: "define_character",
+            var_name: varName,
+            display_name: parsed.value,
+            color: extractKeywordString(inner, "color"),
+            image_tag: extractKeywordString(inner, "image"),
+          };
+        }
+      }
+    }
+  }
+  if (noComment.startsWith("image ") && noComment.includes("=")) {
+    const eq = noComment.indexOf("=");
+    const parts = noComment.slice(6, eq).trim().split(/\s+/).filter(Boolean);
+    if (parts.length > 0) {
+      return { type: "define_image", tag: parts[0], attrs: parts.slice(1), expr: noComment.slice(eq + 1).trim() };
+    }
+  }
+  if (noComment.startsWith("scene ")) {
+    const [spec, transition] = splitWithClause(noComment.slice(6));
+    if (!spec.endsWith(":")) return { type: "scene", image_spec: spec, transition };
+  }
+  if (noComment.startsWith("show ")) {
+    const rest = noComment.slice(5);
+    if (!rest.startsWith("screen ") && !rest.startsWith("text ") && !rest.endsWith(":")) {
+      const [body, transition] = splitWithClause(rest);
+      const atIdx = body.lastIndexOf(" at ");
+      if (atIdx >= 0) {
+        return { type: "show", image_spec: body.slice(0, atIdx).trim(), position: body.slice(atIdx + 4).trim(), transition };
+      }
+      return { type: "show", image_spec: body.trim(), position: null, transition };
+    }
+  }
+  if (noComment.startsWith("hide ")) {
+    const rest = noComment.slice(5);
+    if (!rest.startsWith("screen ") && !rest.endsWith(":")) {
+      const [tag, transition] = splitWithClause(rest);
+      return { type: "hide", tag, transition };
+    }
+  }
+  const audioTokens = noComment.split(/\s+/);
+  if (
+    audioTokens.length >= 2 &&
+    (audioTokens[0] === "play" || audioTokens[0] === "stop" || audioTokens[0] === "queue") &&
+    (audioTokens[1] === "music" || audioTokens[1] === "sound" || audioTokens[1] === "voice")
+  ) {
+    const action = audioTokens[0];
+    const channel = audioTokens[1];
+    if (action === "stop") {
+      const foIdx = audioTokens.indexOf("fadeout");
+      return {
+        type: "audio",
+        action,
+        channel,
+        file: null,
+        fadein: null,
+        fadeout: foIdx >= 0 ? (audioTokens[foIdx + 1] ?? null) : null,
+        loop_audio: null,
+      };
+    }
+    const after = noComment.slice(action.length).trimStart().slice(channel.length).trimStart();
+    const q = parseQuotedString(after);
+    if (q) {
+      const tail = after.slice(q.consumed).trim().split(/\s+/).filter(Boolean);
+      const fiIdx = tail.indexOf("fadein");
+      const foIdx = tail.indexOf("fadeout");
+      const loopAudio = tail.includes("loop") ? true : tail.includes("noloop") ? false : null;
+      return {
+        type: "audio",
+        action,
+        channel,
+        file: q.value,
+        fadein: fiIdx >= 0 ? (tail[fiIdx + 1] ?? null) : null,
+        fadeout: foIdx >= 0 ? (tail[foIdx + 1] ?? null) : null,
+        loop_audio: loopAudio,
+      };
+    }
+  }
+  if (noComment.startsWith("jump ")) {
+    return { type: "jump", target: noComment.slice(5).trim() };
+  }
+  if (noComment.startsWith("call ") && !noComment.startsWith("call screen ")) {
+    const target = noComment.slice(5).trim().split(/\s+/)[0];
+    if (target) return { type: "call", target };
+  }
+  if (noComment === "return" || noComment.startsWith("return ")) {
+    return { type: "return" };
+  }
+  const [body, transition] = splitWithClause(noComment);
+  if (body.startsWith('"') || body.startsWith("'")) {
+    const q = parseQuotedString(body);
+    if (q && body.slice(q.consumed).trim() === "") {
+      return { type: "dialogue", speaker: null, attrs: [], text: q.value, transition };
+    }
+  } else {
+    const qIdx = body.search(/['"]/);
+    if (qIdx > 0) {
+      const prefix = body.slice(0, qIdx).trim().split(/\s+/);
+      const speaker = prefix[0];
+      if (!KEYWORDS.has(speaker) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(speaker)) {
+        const q = parseQuotedString(body.slice(qIdx));
+        if (q && body.slice(qIdx + q.consumed).trim() === "") {
+          const attrs = prefix.slice(1).filter((t) => !t.startsWith("("));
+          return { type: "dialogue", speaker, attrs, text: q.value, transition };
+        }
+      }
+    }
+  }
+  return { type: "raw_code", summary: noComment.slice(0, 72) };
+}
+
+export function parseScript(source: string): ScriptBlock[] {
+  const { lines } = splitLinesPreserve(source);
+  const blocks: ScriptBlock[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    const indent = leadingSpaces(line);
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    if (trimmed === "python:" || (trimmed.startsWith("init ") && trimmed.includes("python") && trimmed.endsWith(":"))) {
+      const start = i;
+      let end = i;
+      i += 1;
+      while (i < lines.length) {
+        if (!lines[i].trim()) {
+          i += 1;
+          continue;
+        }
+        if (leadingSpaces(lines[i]) <= indent) break;
+        end = i;
+        i += 1;
+      }
+      blocks.push({
+        start_line: start + 1,
+        end_line: end + 1,
+        indent,
+        raw_text: lines.slice(start, end + 1).join("\n"),
+        kind: { type: "raw_code", summary: trimmed },
+      });
+      continue;
+    }
+
+    if (trimmed === "menu:" || (trimmed.startsWith("menu ") && trimmed.endsWith(":"))) {
+      let end = i;
+      let k = i + 1;
+      while (k < lines.length) {
+        const lt = lines[k].trim();
+        if (!lt || lt.startsWith("#")) {
+          let look = k + 1;
+          let inside = false;
+          while (look < lines.length) {
+            const nt = lines[look].trim();
+            if (nt && !nt.startsWith("#")) {
+              inside = leadingSpaces(lines[look]) > indent;
+              break;
+            }
+            look += 1;
+          }
+          if (inside) {
+            end = k;
+            k += 1;
+            continue;
+          }
+          break;
+        }
+        if (leadingSpaces(lines[k]) <= indent) break;
+        end = k;
+        k += 1;
+      }
+      let caption: string | null = null;
+      const choices: MenuChoice[] = [];
+      let choiceIndent: number | null = null;
+      let j = i + 1;
+      while (j <= end) {
+        const jt = stripInlineComment(lines[j].trim()).trim();
+        if (!jt || jt.startsWith("#")) {
+          j += 1;
+          continue;
+        }
+        const jInd = leadingSpaces(lines[j]);
+        if (choiceIndent === null) choiceIndent = jInd;
+        if (jInd === choiceIndent) {
+          if ((jt.startsWith('"') || jt.startsWith("'")) && jt.endsWith(":")) {
+            const q = parseQuotedString(jt);
+            if (q) {
+              const after = jt.slice(q.consumed).trim();
+              const cond = after.startsWith("if ") ? after.slice(3, -1).trim() : null;
+              let cEnd = j;
+              let jumpTarget: string | null = null;
+              let callTarget: string | null = null;
+              let m = j + 1;
+              while (m <= end) {
+                const mt = stripInlineComment(lines[m].trim()).trim();
+                if (mt && !mt.startsWith("#")) {
+                  if (leadingSpaces(lines[m]) <= jInd) break;
+                  if (mt.startsWith("jump ") && !jumpTarget) jumpTarget = mt.slice(5).trim();
+                  else if (mt.startsWith("call ") && !mt.startsWith("call screen ") && !callTarget) {
+                    callTarget = mt.slice(5).trim().split(/\s+/)[0] ?? null;
+                  }
+                  cEnd = m;
+                }
+                m += 1;
+              }
+              choices.push({
+                text: q.value,
+                condition: cond,
+                start_line: j + 1,
+                end_line: cEnd + 1,
+                jump_target: jumpTarget,
+                call_target: callTarget,
+              });
+              j = m;
+              continue;
+            }
+          } else if (jt.startsWith('"') || jt.startsWith("'")) {
+            const q = parseQuotedString(jt);
+            if (q) caption = q.value;
+          }
+        }
+        j += 1;
+      }
+      blocks.push({
+        start_line: i + 1,
+        end_line: end + 1,
+        indent,
+        raw_text: lines.slice(i, end + 1).join("\n"),
+        kind: { type: "menu", caption, choices },
+      });
+      i = end + 1;
+      continue;
+    }
+
+    blocks.push({
+      start_line: i + 1,
+      end_line: i + 1,
+      indent,
+      raw_text: line,
+      kind: parseSingle(trimmed),
+    });
+    i += 1;
+  }
+
+  return blocks;
+}
+
+export function formatBlock(kind: BlockKind, indent: number): string {
+  const pad = " ".repeat(indent);
+  switch (kind.type) {
+    case "define_character": {
+      const parts = [`"${escapeRenpyString(kind.display_name)}"`];
+      if (kind.color?.trim()) parts.push(`color="${escapeRenpyString(kind.color.trim())}"`);
+      if (kind.image_tag?.trim()) parts.push(`image="${escapeRenpyString(kind.image_tag.trim())}"`);
+      return `${pad}define ${kind.var_name} = Character(${parts.join(", ")})`;
+    }
+    case "define_image":
+      return `${pad}image ${[kind.tag, ...kind.attrs].join(" ")} = ${kind.expr}`;
+    case "label":
+      return `${pad}label ${kind.name}:`;
+    case "scene":
+      return `${pad}scene ${kind.image_spec}${kind.transition?.trim() ? ` with ${kind.transition.trim()}` : ""}`;
+    case "show":
+      return `${pad}show ${kind.image_spec}${kind.position?.trim() ? ` at ${kind.position.trim()}` : ""}${kind.transition?.trim() ? ` with ${kind.transition.trim()}` : ""}`;
+    case "hide":
+      return `${pad}hide ${kind.tag}${kind.transition?.trim() ? ` with ${kind.transition.trim()}` : ""}`;
+    case "audio":
+      if (kind.action === "stop") {
+        return `${pad}stop ${kind.channel}${kind.fadeout?.trim() ? ` fadeout ${kind.fadeout.trim()}` : ""}`;
+      }
+      return `${pad}${kind.action} ${kind.channel} "${escapeRenpyString(kind.file ?? "")}"${kind.fadein?.trim() ? ` fadein ${kind.fadein.trim()}` : ""}${kind.fadeout?.trim() ? ` fadeout ${kind.fadeout.trim()}` : ""}${kind.loop_audio === true ? " loop" : kind.loop_audio === false ? " noloop" : ""}`;
+    case "dialogue": {
+      const sp = kind.speaker?.trim();
+      const head = sp ? `${sp}${kind.attrs.length ? " " + kind.attrs.join(" ") : ""} ` : "";
+      return `${pad}${head}"${escapeRenpyString(kind.text)}"${kind.transition?.trim() ? ` with ${kind.transition.trim()}` : ""}`;
+    }
+    case "menu": {
+      const out = [`${pad}menu:`];
+      const cp = " ".repeat(indent + 4);
+      const bp = " ".repeat(indent + 8);
+      if (kind.caption?.trim()) out.push(`${cp}"${escapeRenpyString(kind.caption)}"`);
+      for (const ch of kind.choices) {
+        const cond = ch.condition?.trim() ? ` if ${ch.condition.trim()}` : "";
+        out.push(`${cp}"${escapeRenpyString(ch.text)}"${cond}:`);
+        if (ch.call_target?.trim()) out.push(`${bp}call ${ch.call_target.trim()}`);
+        if (ch.jump_target?.trim()) out.push(`${bp}jump ${ch.jump_target.trim()}`);
+        else if (!ch.call_target?.trim()) out.push(`${bp}pass`);
+      }
+      return out.join("\n");
+    }
+    case "jump":
+      return `${pad}jump ${kind.target}`;
+    case "call":
+      return `${pad}call ${kind.target}`;
+    case "return":
+      return `${pad}return`;
+    case "raw_code":
+      return `${pad}${kind.summary}`;
+  }
+}
+
+export function applyEditPatch(source: string, patch: BlockEditPatch): string {
+  const { lines, newline, endsWithNewline } = splitLinesPreserve(source);
+  if (patch.op === "replace" || patch.op === "replace_kind") {
+    const repl = patch.op === "replace" ? patch.replacement : formatBlock(patch.kind, patch.indent);
+    const replLines = repl.split("\n").map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+    lines.splice(patch.start_line - 1, patch.end_line - patch.start_line + 1, ...replLines);
+    return joinLines(lines, newline, endsWithNewline);
+  }
+  if (patch.op === "insert_after" || patch.op === "insert_kind_after") {
+    const text = patch.op === "insert_after" ? patch.text : formatBlock(patch.kind, patch.indent);
+    const add = text.split("\n").map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+    const pos = Math.min(Math.max(0, patch.after_line), lines.length);
+    lines.splice(pos, 0, ...add);
+    return joinLines(lines, newline, endsWithNewline || lines.length > 0);
+  }
+  if (patch.op === "delete") {
+    lines.splice(patch.start_line - 1, patch.end_line - patch.start_line + 1);
+    return joinLines(lines, newline, endsWithNewline);
+  }
+  // move
+  if (patch.target_after_line >= patch.src_start && patch.target_after_line < patch.src_end) {
+    return source;
+  }
+  const removed = lines.splice(patch.src_start - 1, patch.src_end - patch.src_start + 1);
+  const insertPos = Math.min(
+    Math.max(0, patch.target_after_line >= patch.src_end ? patch.target_after_line - removed.length : patch.target_after_line),
+    lines.length,
+  );
+  lines.splice(insertPos, 0, ...removed);
+  return joinLines(lines, newline, endsWithNewline);
+}
+
+export function resolveImageAsset(images: ImageAsset[], spec: string): ImageAsset | null {
+  const norm = normalizeSpec(spec);
+  if (!norm) return null;
+  const exact = images.find((i) => i.explicit_def && i.spec === norm) ?? images.find((i) => i.spec === norm);
+  if (exact) return exact;
+  const tokens = norm.split(/\s+/);
+  const tag = tokens[0];
+  return (
+    images.find((i) => i.tag === tag && tokens.slice(1).every((t) => i.attrs.includes(t))) ??
+    images.find((i) => i.tag === tag) ??
+    null
+  );
+}
+
+function inferPosition(raw: string | null): string {
+  if (!raw) return "center";
+  const lower = raw.toLowerCase();
+  if (lower.includes("left")) return "left";
+  if (lower.includes("right")) return "right";
+  if (lower.includes("truecenter")) return "truecenter";
+  return "center";
+}
+
+export function evaluateSceneState(index: ProjectIndex, source: string, cursorLine: number): SceneState {
+  const blocks = parseScript(source);
+  const state: SceneState = {
+    cursor_line: cursorLine,
+    active_label: null,
+    background_spec: null,
+    background_path: null,
+    background_rel_path: null,
+    characters: [],
+    speaker_var: null,
+    speaker_name: null,
+    speaker_color: null,
+    dialogue_text: null,
+    transition: null,
+    bgm_file: null,
+    last_sfx: null,
+    active_menu_choices: [],
+  };
+
+  let startIdx = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    if (blocks[i].start_line > cursorLine) break;
+    if (blocks[i].kind.type === "label") startIdx = i;
+  }
+
+  for (let i = startIdx; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.start_line > cursorLine) break;
+    const k = b.kind;
+    if (k.type === "label") {
+      state.active_label = k.name;
+    } else if (k.type === "scene") {
+      state.characters = [];
+      state.dialogue_text = null;
+      state.speaker_var = null;
+      state.speaker_name = null;
+      state.speaker_color = null;
+      state.active_menu_choices = [];
+      state.background_spec = k.image_spec;
+      const norm = normalizeSpec(k.image_spec);
+      const img = norm === "black" || norm === "white" ? null : resolveImageAsset(index.images, k.image_spec);
+      state.background_path = img?.abs_path ?? null;
+      state.background_rel_path = img?.rel_path ?? null;
+      if (b.start_line <= cursorLine && cursorLine <= b.end_line) state.transition = k.transition;
+    } else if (k.type === "show") {
+      const norm = normalizeSpec(k.image_spec);
+      const tokens = norm.split(/\s+/);
+      const tag = tokens[0] ?? "";
+      const attrs = tokens.slice(1);
+      const img = resolveImageAsset(index.images, k.image_spec);
+      const existing = state.characters.find((c) => c.tag === tag);
+      if (existing) {
+        existing.spec = k.image_spec;
+        existing.attrs = attrs;
+        if (k.position) existing.position = inferPosition(k.position);
+        existing.image_path = img?.abs_path ?? null;
+        existing.image_rel_path = img?.rel_path ?? null;
+      } else if (tag) {
+        const sc: StageCharacter = {
+          tag,
+          spec: k.image_spec,
+          attrs,
+          position: inferPosition(k.position),
+          image_path: img?.abs_path ?? null,
+          image_rel_path: img?.rel_path ?? null,
+          speaking: false,
+        };
+        state.characters.push(sc);
+      }
+      if (b.start_line <= cursorLine && cursorLine <= b.end_line) state.transition = k.transition;
+    } else if (k.type === "hide") {
+      const tag = normalizeSpec(k.tag).split(/\s+/)[0] ?? "";
+      state.characters = state.characters.filter((c) => c.tag !== tag);
+      if (b.start_line <= cursorLine && cursorLine <= b.end_line) state.transition = k.transition;
+    } else if (k.type === "audio") {
+      if (k.channel === "music") {
+        state.bgm_file = k.action === "stop" ? null : k.file;
+      } else if (k.channel === "sound" && b.start_line === cursorLine) {
+        state.last_sfx = k.file;
+      }
+    } else if (k.type === "dialogue") {
+      state.active_menu_choices = [];
+      state.characters.forEach((c) => {
+        c.speaking = false;
+      });
+      state.speaker_var = k.speaker;
+      state.dialogue_text = k.text;
+      if (b.start_line === cursorLine) state.transition = k.transition;
+      if (k.speaker) {
+        const def = index.characters.find((c) => c.var_name === k.speaker);
+        state.speaker_name = def?.display_name ?? k.speaker;
+        state.speaker_color = def?.color ?? null;
+        const tag = def?.image_tag ? normalizeSpec(def.image_tag) : null;
+        if (tag) {
+          const st = state.characters.find((c) => c.tag === tag);
+          if (st) {
+            st.speaking = true;
+            if (k.attrs.length > 0) {
+              const spec = `${tag} ${k.attrs.join(" ")}`;
+              const img = resolveImageAsset(index.images, spec);
+              if (img) {
+                st.spec = spec;
+                st.attrs = [...k.attrs];
+                st.image_path = img.abs_path;
+                st.image_rel_path = img.rel_path;
+              }
+            }
+          }
+        }
+      } else {
+        state.speaker_name = null;
+        state.speaker_color = null;
+      }
+    } else if (k.type === "menu") {
+      if (cursorLine >= b.start_line && cursorLine <= b.end_line) {
+        if (k.caption) state.dialogue_text = k.caption;
+        state.active_menu_choices = k.choices.map((c) => ({
+          text: c.text,
+          condition: c.condition,
+          start_line: c.start_line,
+          jump_target: c.jump_target,
+          call_target: c.call_target,
+        }));
+      } else {
+        state.active_menu_choices = [];
+      }
+    }
+  }
+
+  return state;
+}
+
+export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGraph {
+  const nodes: FlowNode[] = [];
+  const labelToId = new Map<string, string>();
+  const pending: { src: string; target: string; kind: string; label: string | null; file: string; line: number }[] = [];
+
+  for (const [relPath, content] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
+    const blocks = parseScript(content);
+    let currentIdx: number | null = null;
+    for (const b of blocks) {
+      const k = b.kind;
+      if (k.type === "label") {
+        const id = `label:${k.name}`;
+        if (!labelToId.has(k.name)) labelToId.set(k.name, id);
+        currentIdx = nodes.length;
+        nodes.push({
+          id,
+          label_name: k.name,
+          file: relPath,
+          line: b.start_line,
+          dialogue_count: 0,
+          preview_text: "",
+          has_menu: false,
+          is_entry: k.name === "start",
+          missing: false,
+        });
+      } else if (k.type === "dialogue" && currentIdx !== null) {
+        nodes[currentIdx].dialogue_count += 1;
+        if (!nodes[currentIdx].preview_text) {
+          nodes[currentIdx].preview_text = k.text.replace(/\{[^}]*\}/g, "").slice(0, 48);
+        }
+      } else if (k.type === "jump" && currentIdx !== null) {
+        pending.push({ src: nodes[currentIdx].id, target: k.target, kind: "jump", label: null, file: relPath, line: b.start_line });
+      } else if (k.type === "call" && currentIdx !== null) {
+        pending.push({ src: nodes[currentIdx].id, target: k.target, kind: "call", label: null, file: relPath, line: b.start_line });
+      } else if (k.type === "menu" && currentIdx !== null) {
+        nodes[currentIdx].has_menu = true;
+        for (const ch of k.choices) {
+          if (ch.call_target) {
+            pending.push({ src: nodes[currentIdx].id, target: ch.call_target, kind: "menu", label: ch.text, file: relPath, line: ch.start_line });
+          } else if (ch.jump_target) {
+            pending.push({ src: nodes[currentIdx].id, target: ch.jump_target, kind: "menu", label: ch.text, file: relPath, line: ch.start_line });
+          }
+        }
+      }
+    }
+  }
+
+  const edges: FlowEdge[] = [];
+  const warnings: GraphWarning[] = [];
+  const missingSet = new Set<string>();
+  const incoming = new Set<string>();
+
+  pending.forEach((p, idx) => {
+    const tid = labelToId.get(p.target);
+    if (tid) {
+      incoming.add(tid);
+      edges.push({ id: `e:${idx}`, source: p.src, target: tid, kind: p.kind, label: p.label, line: p.line, broken: false });
+    } else {
+      const mid = `missing:${p.target}`;
+      if (!missingSet.has(mid)) {
+        missingSet.add(mid);
+        nodes.push({
+          id: mid,
+          label_name: p.target,
+          file: p.file,
+          line: p.line,
+          dialogue_count: 0,
+          preview_text: "정의되지 않은 라벨",
+          has_menu: false,
+          is_entry: false,
+          missing: true,
+        });
+      }
+      warnings.push({ kind: "broken_jump", message: `정의되지 않은 라벨 '${p.target}'로 이동합니다.`, file: p.file, line: p.line });
+      edges.push({ id: `e:${idx}`, source: p.src, target: mid, kind: p.kind, label: p.label, line: p.line, broken: true });
+    }
+  });
+
+  for (const n of nodes) {
+    if (n.missing || n.is_entry || n.label_name === "splashscreen" || n.label_name === "after_load") continue;
+    if (!incoming.has(n.id)) {
+      warnings.push({ kind: "orphan_label", message: `어디서도 연결되지 않은 라벨 '${n.label_name}'입니다.`, file: n.file, line: n.line });
+    }
+  }
+
+  return { nodes, edges, warnings };
+}
+
+export function extractCharactersFromFiles(files: Record<string, string>): CharacterDef[] {
+  const out: CharacterDef[] = [];
+  for (const [relPath, content] of Object.entries(files)) {
+    for (const b of parseScript(content)) {
+      if (b.kind.type === "define_character") {
+        out.push({
+          var_name: b.kind.var_name,
+          display_name: b.kind.display_name,
+          color: b.kind.color,
+          image_tag: b.kind.image_tag,
+          file: relPath,
+          line: b.start_line,
+        });
+      }
+    }
+  }
+  return out;
+}

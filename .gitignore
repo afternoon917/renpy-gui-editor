@@ -1,0 +1,12 @@
+node_modules/
+dist/
+target/
+src-tauri/target/
+*.log
+.DS_Store
+Thumbs.db
+public/sample-project/
+*.rpyc
+*.rpymc
+sample-project/game/cache/
+sample-project/game/saves/

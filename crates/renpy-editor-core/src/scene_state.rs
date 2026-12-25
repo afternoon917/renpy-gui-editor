@@ -1,0 +1,203 @@
+use crate::model::{BlockKind, MenuOptionState, ProjectIndex, SceneState, StageCharacter};
+use crate::parser::parse_script;
+use crate::project::{normalize_spec, resolve_image_asset};
+
+fn infer_position(raw_pos: Option<&str>) -> String {
+    let Some(p) = raw_pos else {
+        return "center".to_string();
+    };
+    let lower = p.to_lowercase();
+    if lower.contains("left") {
+        "left".to_string()
+    } else if lower.contains("right") {
+        "right".to_string()
+    } else if lower.contains("truecenter") {
+        "truecenter".to_string()
+    } else {
+        "center".to_string()
+    }
+}
+
+pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usize) -> SceneState {
+    let blocks = parse_script(source);
+    let mut state = SceneState {
+        cursor_line,
+        ..Default::default()
+    };
+
+    // Start replaying from the enclosing label at or before cursor_line.
+    let mut start_idx = 0usize;
+    for (idx, b) in blocks.iter().enumerate() {
+        if b.start_line > cursor_line {
+            break;
+        }
+        if matches!(b.kind, BlockKind::Label { .. }) {
+            start_idx = idx;
+        }
+    }
+
+    for b in &blocks[start_idx..] {
+        if b.start_line > cursor_line {
+            break;
+        }
+        match &b.kind {
+            BlockKind::Label { name } => {
+                state.active_label = Some(name.clone());
+            }
+            BlockKind::Scene {
+                image_spec,
+                transition,
+            } => {
+                state.characters.clear();
+                state.dialogue_text = None;
+                state.speaker_var = None;
+                state.speaker_name = None;
+                state.speaker_color = None;
+                state.active_menu_choices.clear();
+                let norm = normalize_spec(image_spec);
+                state.background_spec = Some(image_spec.clone());
+                if norm == "black" || norm == "white" {
+                    state.background_path = None;
+                    state.background_rel_path = None;
+                } else if let Some(img) = resolve_image_asset(index, image_spec) {
+                    state.background_path = Some(img.abs_path.clone());
+                    state.background_rel_path = Some(img.rel_path.clone());
+                } else {
+                    state.background_path = None;
+                    state.background_rel_path = None;
+                }
+                if b.start_line <= cursor_line && cursor_line <= b.end_line {
+                    state.transition = transition.clone();
+                }
+            }
+            BlockKind::Show {
+                image_spec,
+                position,
+                transition,
+            } => {
+                let norm = normalize_spec(image_spec);
+                let mut tokens = norm.split_whitespace();
+                let tag = tokens.next().unwrap_or("").to_string();
+                let attrs: Vec<String> = tokens.map(|s| s.to_string()).collect();
+                let pos = infer_position(position.as_deref());
+                let resolved = resolve_image_asset(index, image_spec);
+
+                if let Some(existing) = state.characters.iter_mut().find(|c| c.tag == tag) {
+                    existing.spec = image_spec.clone();
+                    existing.attrs = attrs;
+                    if position.is_some() {
+                        existing.position = pos;
+                    }
+                    existing.image_path = resolved.map(|i| i.abs_path.clone());
+                    existing.image_rel_path = resolved.map(|i| i.rel_path.clone());
+                } else if !tag.is_empty() {
+                    state.characters.push(StageCharacter {
+                        tag,
+                        spec: image_spec.clone(),
+                        attrs,
+                        position: pos,
+                        image_path: resolved.map(|i| i.abs_path.clone()),
+                        image_rel_path: resolved.map(|i| i.rel_path.clone()),
+                        speaking: false,
+                    });
+                }
+                if b.start_line <= cursor_line && cursor_line <= b.end_line {
+                    state.transition = transition.clone();
+                }
+            }
+            BlockKind::Hide { tag, transition } => {
+                let tag_key = normalize_spec(tag)
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                state.characters.retain(|c| c.tag != tag_key);
+                if b.start_line <= cursor_line && cursor_line <= b.end_line {
+                    state.transition = transition.clone();
+                }
+            }
+            BlockKind::Audio {
+                action,
+                channel,
+                file,
+                ..
+            } => {
+                if channel == "music" {
+                    if action == "stop" {
+                        state.bgm_file = None;
+                    } else if let Some(f) = file {
+                        state.bgm_file = Some(f.clone());
+                    }
+                } else if channel == "sound" && b.start_line == cursor_line {
+                    state.last_sfx = file.clone();
+                }
+            }
+            BlockKind::Dialogue {
+                speaker,
+                attrs,
+                text,
+                transition,
+            } => {
+                state.active_menu_choices.clear();
+                for ch in &mut state.characters {
+                    ch.speaking = false;
+                }
+                state.speaker_var = speaker.clone();
+                state.dialogue_text = Some(text.clone());
+                if b.start_line == cursor_line {
+                    state.transition = transition.clone();
+                }
+
+                if let Some(sp) = speaker {
+                    if let Some(def) = index.characters.iter().find(|c| &c.var_name == sp) {
+                        state.speaker_name = Some(def.display_name.clone());
+                        state.speaker_color = def.color.clone();
+                        let tag_opt = def.image_tag.as_deref().map(normalize_spec);
+                        if let Some(tag_key) = tag_opt {
+                            if let Some(stage_ch) = state.characters.iter_mut().find(|c| c.tag == tag_key) {
+                                stage_ch.speaking = true;
+                                if !attrs.is_empty() {
+                                    let updated_spec = format!("{} {}", tag_key, attrs.join(" "));
+                                    if let Some(img) = resolve_image_asset(index, &updated_spec) {
+                                        stage_ch.spec = updated_spec;
+                                        stage_ch.attrs = attrs.clone();
+                                        stage_ch.image_path = Some(img.abs_path.clone());
+                                        stage_ch.image_rel_path = Some(img.rel_path.clone());
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        state.speaker_name = Some(sp.clone());
+                        state.speaker_color = None;
+                    }
+                } else {
+                    state.speaker_name = None;
+                    state.speaker_color = None;
+                }
+            }
+            BlockKind::Menu { caption, choices } => {
+                if cursor_line >= b.start_line && cursor_line <= b.end_line {
+                    if let Some(cap) = caption {
+                        state.dialogue_text = Some(cap.clone());
+                    }
+                    state.active_menu_choices = choices
+                        .iter()
+                        .map(|c| MenuOptionState {
+                            text: c.text.clone(),
+                            condition: c.condition.clone(),
+                            start_line: c.start_line,
+                            jump_target: c.jump_target.clone(),
+                            call_target: c.call_target.clone(),
+                        })
+                        .collect();
+                } else {
+                    state.active_menu_choices.clear();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    state
+}
