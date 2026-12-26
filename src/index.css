@@ -720,3 +720,164 @@ button.ui-menu-item.is-active .ui-badge {
   border: 0;
 }
 
+/* ============================================================================
+   Modular Block Docking Layout (v0.5) — Safe Across All 7 CSS Themes
+   ============================================================================ */
+
+.ui-pane-frame {
+  background-color: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: var(--ui-panel-shadow);
+}
+
+.ui-pane-frame.is-active-pane {
+  border-color: var(--ui-focus-ring);
+  box-shadow: inset 0 1px 0 var(--ui-focus-ring), var(--ui-panel-shadow);
+}
+
+.ui-pane-header {
+  background: var(--ui-subbar-bg);
+  color: var(--ui-subbar-text);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.ui-pane-frame.is-active-pane > .ui-pane-header {
+  background: var(--ui-titlebar-bg);
+  color: var(--ui-titlebar-text);
+  border-bottom-color: rgba(0, 0, 0, 0.15);
+}
+
+button.ui-pane-hdr-btn {
+  min-width: 18px;
+  min-height: 18px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  background-image: none;
+  color: inherit;
+  font-size: 11px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.78;
+  cursor: pointer;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+button.ui-pane-hdr-btn:hover {
+  opacity: 1;
+  background: rgba(128, 128, 128, 0.25);
+}
+
+button.ui-dock-tab {
+  min-width: 0;
+  min-height: 20px;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  background-image: none;
+  color: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  opacity: 0.8;
+  box-shadow: none;
+  text-shadow: none;
+}
+
+button.ui-dock-tab:hover {
+  opacity: 1;
+  background: rgba(128, 128, 128, 0.18);
+}
+
+button.ui-dock-tab.is-active {
+  opacity: 1;
+  font-weight: 700;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border-color: var(--ui-border-strong);
+}
+
+/* Override global focus-within accent line inside dock frames to avoid double ring */
+.ui-pane-frame[data-pane-region]:focus-within {
+  box-shadow: inset 0 1px 0 var(--ui-focus-ring), var(--ui-panel-shadow);
+}
+
+/* 5-zone drag drop preview overlay */
+.ui-dock-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+
+.ui-dock-drop-overlay::before {
+  content: "";
+  position: absolute;
+  background-color: var(--ui-focus-ring);
+  opacity: 0.24;
+  border: 2px solid var(--ui-focus-ring);
+  border-radius: var(--ui-radius-sm);
+}
+
+.ui-dock-drop-overlay.is-left::before {
+  top: 2px;
+  bottom: 2px;
+  left: 2px;
+  width: calc(50% - 4px);
+}
+
+.ui-dock-drop-overlay.is-right::before {
+  top: 2px;
+  bottom: 2px;
+  right: 2px;
+  width: calc(50% - 4px);
+}
+
+.ui-dock-drop-overlay.is-top::before {
+  left: 2px;
+  right: 2px;
+  top: 2px;
+  height: calc(50% - 4px);
+}
+
+.ui-dock-drop-overlay.is-bottom::before {
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  height: calc(50% - 4px);
+}
+
+.ui-dock-drop-overlay.is-tab::before,
+.ui-dock-drop-overlay.is-swap::before {
+  inset: 3px;
+}
+
+.ui-dock-drop-badge {
+  position: relative;
+  z-index: 1;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--ui-selection-bg);
+  color: var(--ui-selection-text);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: var(--ui-modal-shadow);
+}
+
+

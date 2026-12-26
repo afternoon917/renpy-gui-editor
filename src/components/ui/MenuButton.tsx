@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../../lib/a11y";
+import { getCssZoomFactor } from "../../lib/uiScale";
 import type { ContextMenuItem } from "../../store/uiOverlayStore";
 import { SilkIcon, type SilkIconName } from "../SilkIcon";
 
@@ -46,15 +47,25 @@ export function MenuButton({
 
   useLayoutEffect(() => {
     if (!open || !triggerRef.current || !menuRef.current) return;
+    const z = getCssZoomFactor();
     const tRect = triggerRef.current.getBoundingClientRect();
     const mRect = menuRef.current.getBoundingClientRect();
-    const desiredX = align === "right" ? tRect.right - mRect.width : tRect.left;
-    const x = Math.min(Math.max(6, desiredX), Math.max(6, window.innerWidth - mRect.width - 8));
-    const spaceBelow = window.innerHeight - tRect.bottom;
+    const vw = window.innerWidth / z;
+    const vh = window.innerHeight / z;
+    const mw = mRect.width / z;
+    const mh = mRect.height / z;
+    const tLeft = tRect.left / z;
+    const tRight = tRect.right / z;
+    const tTop = tRect.top / z;
+    const tBottom = tRect.bottom / z;
+
+    const desiredX = align === "right" ? tRight - mw : tLeft;
+    const x = Math.min(Math.max(6, desiredX), Math.max(6, vw - mw - 8));
+    const spaceBelow = vh - tBottom;
     const y =
-      spaceBelow >= mRect.height + 8 || spaceBelow >= tRect.top
-        ? Math.min(tRect.bottom + 2, Math.max(6, window.innerHeight - mRect.height - 8))
-        : Math.max(6, tRect.top - mRect.height - 2);
+      spaceBelow >= mh + 8 || spaceBelow >= tTop
+        ? Math.min(tBottom + 2, Math.max(6, vh - mh - 8))
+        : Math.max(6, tTop - mh - 2);
     setCoords({ x, y });
   }, [open, align, items.length]);
 

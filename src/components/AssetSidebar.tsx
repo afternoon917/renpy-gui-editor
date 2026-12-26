@@ -23,11 +23,7 @@ interface FlatTreeNode {
   hasChildren?: boolean;
 }
 
-interface AssetSidebarProps {
-  width: number;
-}
-
-export function AssetSidebar({ width }: AssetSidebarProps) {
+export function AssetSidebar() {
   const {
     projectIndex,
     allScriptContents,
@@ -536,13 +532,26 @@ export function AssetSidebar({ width }: AssetSidebarProps) {
   const audioList = projectIndex?.audio ?? [];
   const charList = projectIndex?.characters ?? [];
 
+  const onSidebarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e) || isTextInputElement(e.target)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const keyMap: Record<string, SidebarTab> = { "1": "files", "2": "images", "3": "audio", "4": "characters" };
+    if (keyMap[e.key]) {
+      e.preventDefault();
+      const targetTab = keyMap[e.key];
+      setSidebarTab(targetTab);
+      window.setTimeout(() => tabRefs.current[targetTab]?.focus(), 0);
+    } else if (e.key === "/") {
+      e.preventDefault();
+      setSidebarTab("images");
+      window.setTimeout(() => searchInputRef.current?.focus(), 20);
+    }
+  };
+
   return (
-    <aside
-      id="pane-sidebar"
-      data-pane-region="sidebar"
-      aria-label="프로젝트 탐색기 및 에셋"
-      style={{ width }}
-      className="shrink-0 win98-panel flex flex-col min-h-0 p-1 gap-1"
+    <div
+      onKeyDown={onSidebarKeyDown}
+      className="w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] flex flex-col p-1 gap-1 overflow-hidden"
     >
       {/* APG Tablist */}
       <div role="tablist" aria-label="탐색기 탭" className="grid grid-cols-4 gap-0.5 shrink-0">
@@ -1180,6 +1189,6 @@ export function AssetSidebar({ width }: AssetSidebarProps) {
           </div>
         )}
       </div>
-    </aside>
+    </div>
   );
 }

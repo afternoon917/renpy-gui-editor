@@ -1,11 +1,11 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
+import { isImeComposing, isTextInputElement } from "../lib/a11y";
 import { assetUrl } from "../lib/api";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
 
-/** Safe lightweight renderer for common Ren'Py inline text tags: {b}, {i}, {color=#...} */
 function renderRenpyText(text: string): ReactNode[] {
   const tokens = text.split(/(\{\/?(?:b|i|color(?:=[^}]+)?)\})/g);
   let bold = false;
@@ -44,17 +44,32 @@ function posClass(pos: string): string {
   }
 }
 
-interface ScenePreviewProps {
-  height: number;
-}
-
-export function ScenePreview({ height }: ScenePreviewProps) {
-  const { sceneState, projectIndex, cursorLine, setCursorLine, openImageLightbox } = useEditorStore();
-  const setInspectorOpen = useLayoutStore((s) => s.setInspectorOpen);
+export function ScenePreview() {
+  const {
+    sceneState,
+    projectIndex,
+    blocks,
+    selectedBlockIndex,
+    cursorLine,
+    autoPlaying,
+    setCursorLine,
+    selectBlock,
+    setAutoPlaying,
+    openImageLightbox,
+  } = useEditorStore();
+  const ensurePaneVisible = useLayoutStore((s) => s.ensurePaneVisible);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
+  const focusRequest = useUiOverlayStore((s) => s.focusRequest);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const bgUrl = assetUrl(sceneState?.background_path, projectIndex?.game_path);
+
+  useEffect(() => {
+    if (focusRequest?.target === "preview") {
+      stageRef.current?.focus();
+    }
+  }, [focusRequest]);
 
   const openSpriteInLightbox = (relPath: string | null) => {
     if (!relPath || !projectIndex) return;
@@ -64,17 +79,56 @@ export function ScenePreview({ height }: ScenePreviewProps) {
 
   const editCurrentLineInInspector = (line: number) => {
     setCursorLine(line);
-    setInspectorOpen(true);
+    ensurePaneVisible("inspector");
     window.setTimeout(() => requestFocus("inspector"), 20);
   };
 
+  const onStageKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e) || isTextInputElement(e.target)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      e.stopPropagation();
+      const idx = selectedBlockIndex ?? 0;
+      if (blocks.length > 0) selectBlock(Math.max(0, idx - 1));
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      e.stopPropagation();
+      const idx = selectedBlockIndex ?? 0;
+      if (blocks.length > 0) selectBlock(Math.min(blocks.length - 1, idx + 1));
+    } else if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      if (sceneState) editCurrentLineInInspector(sceneState.cursor_line);
+    } else if (e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      const speaking = sceneState?.characters.find((c) => c.speaking && c.image_rel_path);
+      const anyChar = sceneState?.characters.find((c) => c.image_rel_path);
+      openSpriteInLightbox(speaking?.image_rel_path ?? anyChar?.image_rel_path ?? sceneState?.background_rel_path ?? null);
+    } else if (e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      if (sceneState?.background_line) {
+        setCursorLine(sceneState.background_line);
+        requestFocus("code");
+      }
+    } else if (e.key === " " && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      setAutoPlaying(!autoPlaying);
+    }
+  };
+
   return (
-    <div
-      id="pane-stage-preview"
-      className="shrink-0 win98-panel px-2 py-1 flex items-center justify-center overflow-hidden"
-      style={{ height }}
-    >
-      <div className="win98-inset p-[2px] h-full max-w-full aspect-video flex items-stretch">
+    <div className="w-full h-full min-h-0 bg-[var(--ui-surface)] p-1 flex items-center justify-center overflow-hidden">
+      <div
+        ref={stageRef}
+        tabIndex={0}
+        data-pane-focus
+        role="region"
+        aria-label="16:9 장면 프리뷰 무대"
+        onKeyDown={onStageKeyDown}
+        title="←/→: 장면 넘기기 · Enter: 대사 편집 · Z: 이미지 확대 · B: 배경 코드 · Space: 재생"
+        className="win98-inset p-[2px] max-w-full max-h-full aspect-video h-full flex items-stretch ui-focus-inset"
+      >
         <div
           className="relative w-full h-full overflow-hidden bg-[#14141c] select-none"
           onContextMenu={(e) => {
@@ -90,6 +144,7 @@ export function ScenePreview({ height }: ScenePreviewProps) {
                       {
                         id: "bg-jump",
                         label: `배경 코드로 이동 (L${sceneState.background_line})`,
+                        shortcut: "B",
                         icon: "bullet_go" as const,
                         onSelect: () => {
                           setCursorLine(sceneState.background_line!);
@@ -103,6 +158,7 @@ export function ScenePreview({ height }: ScenePreviewProps) {
                       {
                         id: "bg-lightbox",
                         label: "배경 이미지 확대 보기",
+                        shortcut: "Z",
                         icon: "magnifier_zoom_in" as const,
                         onSelect: () => openSpriteInLightbox(sceneState.background_rel_path),
                       },
@@ -112,17 +168,11 @@ export function ScenePreview({ height }: ScenePreviewProps) {
             });
           }}
         >
-          {/* Background Layer */}
           {bgUrl ? (
             <img
               src={bgUrl}
               alt={sceneState?.background_spec ?? "background"}
               onClick={() => sceneState?.background_line && setCursorLine(sceneState.background_line)}
-              title={
-                sceneState?.background_line
-                  ? `클릭: 배경 코드(${sceneState.background_spec}, L${sceneState.background_line})로 이동 · 우클릭: 메뉴`
-                  : undefined
-              }
               className={`absolute inset-0 w-full h-full object-cover ${
                 sceneState?.background_line ? "cursor-pointer" : ""
               }`}
@@ -167,7 +217,7 @@ export function ScenePreview({ height }: ScenePreviewProps) {
             )}
           </div>
 
-          {/* Character Sprites Layer */}
+          {/* Character Sprites */}
           {(sceneState?.characters ?? []).map((ch) => {
             const spriteUrl = assetUrl(ch.image_path, projectIndex?.game_path);
             return (
@@ -206,7 +256,7 @@ export function ScenePreview({ height }: ScenePreviewProps) {
                             {
                               id: "sp-zoom",
                               label: "스프라이트 확대 보기",
-                              shortcut: "Shift+Click",
+                              shortcut: "Z",
                               icon: "magnifier_zoom_in" as const,
                               onSelect: () => openSpriteInLightbox(ch.image_rel_path),
                             },
@@ -215,7 +265,7 @@ export function ScenePreview({ height }: ScenePreviewProps) {
                     ],
                   });
                 }}
-                title={`클릭: ${ch.spec} (L${ch.source_line}) · Shift+클릭: 확대 · 우클릭: 메뉴`}
+                title={`클릭: ${ch.spec} (L${ch.source_line}) · Shift+클릭/Z: 확대`}
                 className={`group absolute bottom-0 h-[86%] flex items-end cursor-pointer transition-all duration-150 ${posClass(ch.position)} ${
                   sceneState?.speaker_var && !ch.speaking ? "brightness-75 scale-[0.98]" : "brightness-105 z-10"
                 }`}
@@ -228,15 +278,13 @@ export function ScenePreview({ height }: ScenePreviewProps) {
                     className="h-full w-auto max-w-[260px] object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.55)] group-hover:outline group-hover:outline-2 group-hover:outline-cyan-300"
                   />
                 ) : (
-                  <div className="mb-16 px-2.5 py-1 ui-tip text-[10.5px]">
-                    {ch.spec}
-                  </div>
+                  <div className="mb-16 px-2.5 py-1 ui-tip text-[10.5px]">{ch.spec}</div>
                 )}
               </div>
             );
           })}
 
-          {/* Active Menu Overlay */}
+          {/* Menu Choices */}
           {sceneState && sceneState.active_menu_choices.length > 0 && (
             <div className="absolute inset-x-0 top-[18%] flex flex-col items-center gap-1 px-6 z-20">
               {sceneState.active_menu_choices.map((choice) => (
@@ -256,7 +304,7 @@ export function ScenePreview({ height }: ScenePreviewProps) {
             </div>
           )}
 
-          {/* Dialogue Window */}
+          {/* Dialogue Box */}
           {sceneState?.dialogue_text && (
             <div
               onClick={() => setCursorLine(sceneState.cursor_line)}
@@ -275,7 +323,7 @@ export function ScenePreview({ height }: ScenePreviewProps) {
                     {
                       id: "dlg-edit",
                       label: "인스펙터에서 대사 편집",
-                      shortcut: "더블클릭",
+                      shortcut: "Enter / 더블클릭",
                       icon: "wrench",
                       onSelect: () => editCurrentLineInInspector(sceneState.cursor_line),
                     },
@@ -292,7 +340,7 @@ export function ScenePreview({ height }: ScenePreviewProps) {
                 });
               }}
               className="absolute inset-x-2.5 bottom-2 z-20 cursor-pointer"
-              title="클릭: 대사 선택 · 더블클릭: 인스펙터에서 즉시 편집 · 우클릭: 메뉴"
+              title="클릭: 대사 선택 · Enter/더블클릭: 인스펙터 편집"
             >
               {sceneState.speaker_name && (
                 <div

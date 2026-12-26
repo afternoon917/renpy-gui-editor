@@ -1,4 +1,6 @@
 import type { SilkIconName } from "../components/SilkIcon";
+import { ALL_DOCK_PANES, type DockPaneId, PANE_META } from "./dockLayout";
+import { BUILTIN_PRESETS, type CustomLayoutPreset } from "./dockPresets";
 import { UI_THEMES, type UiThemeId } from "./themes";
 
 export type ActivePaletteMode = "commands" | "files" | "line";
@@ -29,7 +31,6 @@ export function scoreMatch(rawQuery: string, rawTarget: string): number {
   const subIdx = t.indexOf(q);
   if (subIdx >= 0) return 500 - Math.min(200, subIdx);
 
-  // Ordered character subsequence match
   let qi = 0;
   let gapPenalty = 0;
   let lastIdx = -1;
@@ -60,6 +61,8 @@ export interface CommandDeps {
   hasProject: boolean;
   hasActiveFile: boolean;
   running: boolean;
+  customPresets: CustomLayoutPreset[];
+  activePane: DockPaneId;
   saveActiveFile: () => void;
   openFolder: () => void;
   openSample: () => void;
@@ -71,92 +74,31 @@ export interface CommandDeps {
   toggleRustAccel: () => void;
   setWorkspace: (w: "editor" | "graph" | "learn") => void;
   setEditorMode: (m: "split" | "blocks" | "code") => void;
-  toggleSidebar: () => void;
-  toggleInspector: () => void;
-  togglePreview: () => void;
-  toggleConsole: () => void;
+  togglePane: (pane: DockPaneId) => void;
+  toggleMaximizeActive: () => void;
+  applyPreset: (id: string) => void;
   resetLayout: () => void;
+  scaleUp: () => void;
+  scaleDown: () => void;
+  scaleReset: () => void;
   findInCode: () => void;
   replaceInCode: () => void;
   openGoToLine: () => void;
-  openSettings: (tab?: "theme" | "engine") => void;
+  openSettings: (tab?: "theme" | "layout" | "engine") => void;
   toggleLightDark: () => void;
   setUiTheme: (id: UiThemeId) => void;
 }
 
 export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
   const cmds: EditorCommand[] = [
-    {
-      id: "file.save",
-      category: "파일",
-      label: "현재 스크립트 저장",
-      shortcut: "Ctrl+S",
-      icon: "disk",
-      keywords: "save",
-      run: deps.saveActiveFile,
-    },
-    {
-      id: "file.open",
-      category: "파일",
-      label: "프로젝트 폴더 열기...",
-      shortcut: "Ctrl+O",
-      icon: "folder_explore",
-      keywords: "open project folder",
-      run: deps.openFolder,
-    },
-    {
-      id: "file.sample",
-      category: "파일",
-      label: "공식 예제(The Question) 열기",
-      icon: "book_open",
-      keywords: "sample example question",
-      run: deps.openSample,
-    },
-    {
-      id: "edit.undo",
-      category: "편집",
-      label: "실행 취소",
-      shortcut: "Ctrl+Z",
-      icon: "arrow_undo",
-      keywords: "undo",
-      run: deps.undo,
-    },
-    {
-      id: "edit.redo",
-      category: "편집",
-      label: "다시 실행",
-      shortcut: "Ctrl+Y",
-      icon: "arrow_redo",
-      keywords: "redo",
-      run: deps.redo,
-    },
-    {
-      id: "code.find",
-      category: "코드",
-      label: "코드에서 찾기",
-      shortcut: "Ctrl+F",
-      icon: "find",
-      keywords: "search find",
-      run: deps.findInCode,
-    },
-    {
-      id: "code.replace",
-      category: "코드",
-      label: "코드에서 찾기 및 바꾸기",
-      shortcut: "Ctrl+H",
-      icon: "page_code",
-      keywords: "replace",
-      run: deps.replaceInCode,
-    },
-    {
-      id: "code.goto",
-      category: "이동",
-      label: "줄 번호로 이동...",
-      shortcut: "Ctrl+G",
-      icon: "bullet_go",
-      keywords: "goto line jump",
-      run: deps.openGoToLine,
-    },
+    { id: "file.save", category: "파일", label: "현재 스크립트 저장", shortcut: "Ctrl+S", icon: "disk", keywords: "save", run: deps.saveActiveFile },
+    { id: "file.open", category: "파일", label: "프로젝트 폴더 열기...", shortcut: "Ctrl+O", icon: "folder_explore", keywords: "open project folder", run: deps.openFolder },
+    { id: "file.sample", category: "파일", label: "공식 예제(The Question) 열기", icon: "book_open", keywords: "sample example question", run: deps.openSample },
+    { id: "edit.undo", category: "편집", label: "실행 취소", shortcut: "Ctrl+Z", icon: "arrow_undo", keywords: "undo", run: deps.undo },
+    { id: "edit.redo", category: "편집", label: "다시 실행", shortcut: "Ctrl+Y", icon: "arrow_redo", keywords: "redo", run: deps.redo },
+    { id: "code.find", category: "코드", label: "코드에서 찾기", shortcut: "Ctrl+F", icon: "find", keywords: "search find", run: deps.findInCode },
+    { id: "code.replace", category: "코드", label: "코드에서 찾기 및 바꾸기", shortcut: "Ctrl+H", icon: "page_code", keywords: "replace", run: deps.replaceInCode },
+    { id: "code.goto", category: "이동", label: "줄 번호로 이동...", shortcut: "Ctrl+G", icon: "bullet_go", keywords: "goto line jump", run: deps.openGoToLine },
     {
       id: "run.start",
       category: "실행",
@@ -166,147 +108,70 @@ export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
       keywords: "run start stop play launch",
       run: deps.running ? deps.stopGame : deps.runGame,
     },
-    {
-      id: "run.lint",
-      category: "실행",
-      label: "Ren'Py 문법 검사 (Lint)",
-      shortcut: "Ctrl+Shift+L",
-      icon: "shield",
-      keywords: "lint check syntax",
-      run: deps.lintGame,
-    },
-    {
-      id: "run.rust",
-      category: "엔진",
-      label: "Rust 로딩 가속 토글",
-      icon: "lightning",
-      keywords: "rust accel simd disable",
-      run: deps.toggleRustAccel,
-    },
-    {
-      id: "ws.editor",
-      category: "작업 공간",
-      label: "하이브리드 편집 열기",
-      shortcut: "Ctrl+1",
-      icon: "application_split",
-      keywords: "editor hybrid",
-      run: () => deps.setWorkspace("editor"),
-    },
-    {
-      id: "ws.graph",
-      category: "작업 공간",
-      label: "분기 플로우차트 열기",
-      shortcut: "Ctrl+2",
-      icon: "chart_organisation",
-      keywords: "flowchart graph branch",
-      run: () => deps.setWorkspace("graph"),
-    },
-    {
-      id: "ws.learn",
-      category: "작업 공간",
-      label: "초보자 학습 가이드 열기",
-      shortcut: "Ctrl+3",
-      icon: "help",
-      keywords: "learn guide tutorial help",
-      run: () => deps.setWorkspace("learn"),
-    },
-    {
-      id: "mode.split",
-      category: "레이아웃",
-      label: "편집 모드: 분할 (블록 + 코드)",
-      shortcut: "Alt+1",
-      icon: "application_view_columns",
-      keywords: "split mode",
-      run: () => deps.setEditorMode("split"),
-    },
-    {
-      id: "mode.blocks",
-      category: "레이아웃",
-      label: "편집 모드: 시나리오 블록만",
-      shortcut: "Alt+2",
-      icon: "application_view_list",
-      keywords: "blocks only",
-      run: () => deps.setEditorMode("blocks"),
-    },
-    {
-      id: "mode.code",
-      category: "레이아웃",
-      label: "편집 모드: 코드 에디터만",
-      shortcut: "Alt+3",
-      icon: "page_code",
-      keywords: "code only",
-      run: () => deps.setEditorMode("code"),
-    },
-    {
-      id: "panel.sidebar",
-      category: "레이아웃",
-      label: "좌측 탐색기 패널 토글",
-      shortcut: "Ctrl+B",
-      icon: "application_side_expand",
-      keywords: "sidebar explorer toggle",
-      run: deps.toggleSidebar,
-    },
-    {
-      id: "panel.inspector",
-      category: "레이아웃",
-      label: "우측 속성 인스펙터 토글",
-      shortcut: "Ctrl+Alt+B",
-      icon: "application_side_contract",
-      keywords: "inspector properties toggle",
-      run: deps.toggleInspector,
-    },
-    {
-      id: "panel.preview",
-      category: "레이아웃",
-      label: "16:9 장면 프리뷰 접기 / 펼치기",
-      shortcut: "Ctrl+Alt+P",
-      icon: "eye",
-      keywords: "preview stage hide show",
-      run: deps.togglePreview,
-    },
-    {
-      id: "panel.console",
-      category: "레이아웃",
-      label: "하단 실행 콘솔 토글",
-      shortcut: "Ctrl+J",
-      icon: "application_xp_terminal",
-      keywords: "console terminal log",
-      run: deps.toggleConsole,
-    },
-    {
-      id: "panel.reset",
-      category: "레이아웃",
-      label: "패널 크기 및 레이아웃 초기화",
-      icon: "layout",
-      keywords: "reset layout splitter default",
-      run: deps.resetLayout,
-    },
-    {
-      id: "settings.theme",
-      category: "설정",
-      label: "테마 설정 열기...",
-      shortcut: "Ctrl+,",
-      icon: "color_wheel",
-      keywords: "theme skin color settings",
-      run: () => deps.openSettings("theme"),
-    },
-    {
-      id: "settings.engine",
-      category: "설정",
-      label: "엔진 연결 설정 열기...",
-      icon: "cog",
-      keywords: "engine sdk path settings",
-      run: () => deps.openSettings("engine"),
-    },
-    {
-      id: "theme.toggle",
-      category: "테마",
-      label: "Blades 라이트 / 다크 빠르게 전환",
-      icon: "contrast",
-      keywords: "dark light mode toggle blades",
-      run: deps.toggleLightDark,
-    },
+    { id: "run.lint", category: "실행", label: "Ren'Py 문법 검사 (Lint)", shortcut: "Ctrl+Shift+L", icon: "shield", keywords: "lint check syntax", run: deps.lintGame },
+    { id: "run.rust", category: "엔진", label: "Rust 로딩 가속 토글", icon: "lightning", keywords: "rust accel simd disable", run: deps.toggleRustAccel },
+    { id: "ws.editor", category: "작업 공간", label: "하이브리드 편집 열기", shortcut: "Ctrl+1", icon: "application_split", keywords: "editor hybrid", run: () => deps.setWorkspace("editor") },
+    { id: "ws.graph", category: "작업 공간", label: "분기 플로우차트 열기", shortcut: "Ctrl+2", icon: "chart_organisation", keywords: "flowchart graph branch", run: () => deps.setWorkspace("graph") },
+    { id: "ws.learn", category: "작업 공간", label: "초보자 학습 가이드 열기", shortcut: "Ctrl+3", icon: "help", keywords: "learn guide tutorial help", run: () => deps.setWorkspace("learn") },
+    { id: "mode.split", category: "레이아웃", label: "편집 모드: 분할 (블록 + 코드)", shortcut: "Alt+1", icon: "application_view_columns", keywords: "split mode", run: () => deps.setEditorMode("split") },
+    { id: "mode.blocks", category: "레이아웃", label: "편집 모드: 시나리오 블록만", shortcut: "Alt+2", icon: "application_view_list", keywords: "blocks only", run: () => deps.setEditorMode("blocks") },
+    { id: "mode.code", category: "레이아웃", label: "편집 모드: 코드 에디터만", shortcut: "Alt+3", icon: "page_code", keywords: "code only", run: () => deps.setEditorMode("code") },
+    { id: "pane.maximize", category: "레이아웃", label: `현재 창 최대화 / 복원 (${PANE_META[deps.activePane].title})`, shortcut: "Ctrl+Shift+M", icon: "application_side_expand", keywords: "maximize restore pane focus", run: deps.toggleMaximizeActive },
+    { id: "panel.reset", category: "레이아웃", label: "기본 레이아웃 복원", icon: "arrow_refresh", keywords: "reset layout splitter default", run: deps.resetLayout },
+    { id: "scale.up", category: "배율", label: "UI 배율 확대 (+10%)", shortcut: "Ctrl+=", icon: "zoom_in", keywords: "zoom scale bigger ui", run: deps.scaleUp },
+    { id: "scale.down", category: "배율", label: "UI 배율 축소 (-10%)", shortcut: "Ctrl+-", icon: "zoom_out", keywords: "zoom scale smaller ui", run: deps.scaleDown },
+    { id: "scale.reset", category: "배율", label: "UI 배율 초기화 (100%)", shortcut: "Ctrl+0", icon: "zoom", keywords: "zoom scale reset 100", run: deps.scaleReset },
+    { id: "settings.theme", category: "설정", label: "테마 설정 열기...", shortcut: "Ctrl+,", icon: "color_wheel", keywords: "theme skin color settings", run: () => deps.openSettings("theme") },
+    { id: "settings.layout", category: "설정", label: "화면 · 레이아웃 / UI 배율 설정...", icon: "layout", keywords: "layout scale preset dock settings", run: () => deps.openSettings("layout") },
+    { id: "settings.engine", category: "설정", label: "엔진 연결 설정 열기...", icon: "cog", keywords: "engine sdk path settings", run: () => deps.openSettings("engine") },
+    { id: "theme.toggle", category: "테마", label: "Blades 라이트 / 다크 빠르게 전환", icon: "contrast", keywords: "dark light mode toggle blades", run: deps.toggleLightDark },
   ];
+
+  for (const p of BUILTIN_PRESETS) {
+    cmds.push({
+      id: `preset.${p.id}`,
+      category: "프리셋",
+      label: `레이아웃: ${p.name}`,
+      icon: "layout",
+      keywords: `preset layout ${p.shortName} ${p.description}`,
+      run: () => {
+        deps.setWorkspace("editor");
+        deps.applyPreset(p.id);
+      },
+    });
+  }
+
+  for (const cp of deps.customPresets) {
+    cmds.push({
+      id: `custom-preset.${cp.id}`,
+      category: "내 프리셋",
+      label: `내 프리셋: ${cp.name} (${Math.round(cp.uiScale * 100)}%)`,
+      icon: "layout",
+      keywords: `custom preset ${cp.name}`,
+      run: () => {
+        deps.setWorkspace("editor");
+        deps.applyPreset(cp.id);
+      },
+    });
+  }
+
+  for (const paneId of ALL_DOCK_PANES) {
+    const shortcutMap: Partial<Record<DockPaneId, string>> = {
+      sidebar: "Ctrl+B",
+      inspector: "Ctrl+Alt+B",
+      preview: "Ctrl+Alt+P",
+      console: "Ctrl+J",
+    };
+    cmds.push({
+      id: `pane.toggle.${paneId}`,
+      category: "창",
+      label: `${PANE_META[paneId].title} 창 토글`,
+      shortcut: shortcutMap[paneId],
+      icon: PANE_META[paneId].icon,
+      keywords: `toggle pane ${paneId} 창`,
+      run: () => deps.togglePane(paneId),
+    });
+  }
 
   for (const t of UI_THEMES) {
     cmds.push({

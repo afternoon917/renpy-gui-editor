@@ -1,21 +1,100 @@
+import { useState } from "react";
+import { computeRovingIndex, isImeComposing } from "../lib/a11y";
+import { hasPane, PANE_META } from "../lib/dockLayout";
 import { getThemeMeta } from "../lib/themes";
+import { formatScalePct, UI_SCALE_PRESETS } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
-import { LAYOUT_BOUNDS, LAYOUT_DEFAULTS, useLayoutStore } from "../store/layoutStore";
+import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
-import { SplitHandle } from "./ui/SplitHandle";
 
 const FILE_LINE_RE = /([\w./\\-]+\.rpy):(\d+)/;
 
-export function RunConsole() {
+/** Dockable execution & lint console log pane */
+export function ConsolePane() {
+  const { logs, clearLogs, openFile } = useEditorStore();
+  const [selectedIdx, setSelectedIdx] = useState(0);
+
+  const onLogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e)) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
+      e.preventDefault();
+      clearLogs();
+      return;
+    }
+    if (logs.length === 0) return;
+    const next = computeRovingIndex(selectedIdx, logs.length, e.key, { orientation: "vertical", wrap: false });
+    if (next !== null) {
+      e.preventDefault();
+      setSelectedIdx(next);
+      return;
+    }
+    if (e.key === "Enter") {
+      const entry = logs[selectedIdx];
+      const m = entry?.line.match(FILE_LINE_RE);
+      if (m) {
+        e.preventDefault();
+        void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2]));
+      }
+    }
+  };
+
+  return (
+    <div
+      id="run-console-drawer"
+      role="log"
+      tabIndex={0}
+      data-pane-focus
+      aria-label="Ren'Py 실행 및 Lint 로그"
+      onKeyDown={onLogKeyDown}
+      className="w-full h-full min-h-0 overflow-y-auto px-2 py-1.5 font-mono text-[11px] space-y-0.5 bg-[var(--ui-inset-bg)] text-[var(--ui-text)] ui-focus-inset"
+    >
+      {logs.length === 0 ? (
+        <div className="ui-muted">실행(F5) 또는 Lint(Ctrl+Shift+L) 로그가 여기에 표시됩니다.</div>
+      ) : (
+        logs.map((entry, idx) => {
+          const m = entry.line.match(FILE_LINE_RE);
+          const selected = idx === selectedIdx;
+          const color =
+            entry.stream === "stderr"
+              ? "text-[var(--ui-danger)]"
+              : entry.stream === "system"
+                ? "text-[var(--ui-accent)]"
+                : "text-[var(--ui-text)]";
+          return (
+            <div
+              key={entry.id}
+              onClick={() => setSelectedIdx(idx)}
+              className={`${color} whitespace-pre-wrap break-all px-1 rounded-sm ${
+                selected ? "bg-[var(--ui-hover-bg)]" : ""
+              }`}
+            >
+              {m ? (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={() => void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2]))}
+                  className="win98-plain-btn underline text-left"
+                >
+                  {entry.line}
+                </button>
+              ) : (
+                entry.line
+              )}
+            </div>
+          );
+        })
+      )}
+    </div>
+  );
+}
+
+/** Pinned global IDE status bar showing live active-pane keyboard hints and UI scale */
+export function StatusBar() {
   const {
-    consoleOpen,
-    setConsoleOpen,
     logs,
-    clearLogs,
     statusMessage,
     running,
-    openFile,
     cursorLine,
     cursorCol,
     settings,
@@ -24,144 +103,132 @@ export function RunConsole() {
     openSettings,
   } = useEditorStore();
 
-  const consoleHeight = useLayoutStore((s) => s.consoleHeight);
-  const setConsoleHeight = useLayoutStore((s) => s.setConsoleHeight);
+  const dockTree = useLayoutStore((s) => s.dockTree);
+  const togglePane = useLayoutStore((s) => s.togglePane);
+  const uiScale = useLayoutStore((s) => s.uiScale);
+  const setUiScale = useLayoutStore((s) => s.setUiScale);
+  const resetUiScale = useLayoutStore((s) => s.resetUiScale);
+
+  const activePane = useUiOverlayStore((s) => s.activePane);
   const openPalette = useUiOverlayStore((s) => s.openPalette);
+  const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
+
   const themeMeta = getThemeMeta(uiTheme);
+  const consoleVisible = hasPane(dockTree, "console");
+  const paneMeta = PANE_META[activePane] ?? PANE_META.blocks;
+
+  const openScaleMenu = (x: number, y: number, triggerEl?: HTMLElement | null) => {
+    openContextMenu({
+      x,
+      y,
+      label: "UI 배율 빠른 선택",
+      triggerEl,
+      items: [
+        ...UI_SCALE_PRESETS.map((s) => ({
+          id: `scale-${s}`,
+          label: `${Math.round(s * 100)}%${s === 1 ? " (기본)" : ""}`,
+          checked: Math.abs(uiScale - s) < 0.01,
+          onSelect: () => setUiScale(s),
+        })),
+        { type: "separator" as const },
+        {
+          id: "scale-reset",
+          label: "100% 초기화",
+          shortcut: "Ctrl+0",
+          onSelect: resetUiScale,
+        },
+        {
+          id: "scale-settings",
+          label: "화면 · 레이아웃 설정...",
+          onSelect: () => openSettings("layout"),
+        },
+      ],
+    });
+  };
 
   return (
     <footer
-      id="pane-console"
-      data-pane-region="console"
-      aria-label="실행 콘솔 및 상태 표시줄"
-      className="shrink-0 flex flex-col"
+      aria-label="상태 표시줄"
+      className="shrink-0 h-[26px] win98-panel px-1.5 flex items-center justify-between gap-2 text-[10.5px] select-none border-t border-[var(--ui-border)]"
     >
-      {consoleOpen && (
-        <SplitHandle
-          orientation="horizontal"
-          invert
-          value={consoleHeight}
-          min={LAYOUT_BOUNDS.consoleHeight.min}
-          max={LAYOUT_BOUNDS.consoleHeight.max}
-          defaultValue={LAYOUT_DEFAULTS.consoleHeight}
-          ariaLabel="실행 콘솔 높이 조절"
-          controlsId="run-console-drawer"
-          onChange={setConsoleHeight}
-          onToggleCollapse={() => setConsoleOpen(false)}
-        />
-      )}
+      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+        <button
+          type="button"
+          aria-pressed={consoleVisible}
+          onClick={() => togglePane("console")}
+          title="실행 콘솔 창 토글 (Ctrl+J)"
+          className={`win98-btn-compact !min-h-[19px] !py-0 !px-1.5 shrink-0 text-[10px] ${
+            consoleVisible ? "is-active" : ""
+          }`}
+        >
+          <SilkIcon name="application_xp_terminal" size={11} />
+          <span>콘솔</span>
+          {logs.length > 0 && <span className="font-mono opacity-80">({logs.length})</span>}
+        </button>
 
-      <div
-        className="win98-panel flex flex-col"
-        style={consoleOpen ? { height: consoleHeight } : undefined}
-      >
-        {/* Status bar row — no nested interactive buttons */}
-        <div className="h-[26px] shrink-0 px-1.5 flex items-center justify-between gap-2 text-[10.5px] select-none">
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-            <button
-              type="button"
-              data-pane-focus
-              aria-expanded={consoleOpen}
-              aria-controls="run-console-drawer"
-              onClick={() => setConsoleOpen(!consoleOpen)}
-              title="실행 콘솔 토글 (Ctrl+J)"
-              className="win98-btn-compact !min-h-[19px] !py-0 !px-1.5 shrink-0 text-[10px]"
-            >
-              <SilkIcon name="application_xp_terminal" size={11} />
-              <span>콘솔</span>
-              {logs.length > 0 && <span className="font-mono opacity-80">({logs.length})</span>}
-              <SilkIcon name={consoleOpen ? "arrow_down" : "arrow_up"} size={10} />
-            </button>
+        {running && (
+          <span className="px-1.5 py-0.5 bg-[var(--ui-success)] text-white text-[9.5px] font-bold rounded-sm shrink-0">
+            실행 중
+          </span>
+        )}
 
-            {running && (
-              <span className="px-1.5 py-0.5 bg-[var(--ui-success)] text-white text-[9.5px] font-bold rounded-sm shrink-0">
-                실행 중
-              </span>
-            )}
-
-            <div className="win98-inset-gray px-2 py-0.5 flex-1 truncate text-[var(--ui-text)] leading-none">
-              {statusMessage ?? "준비됨 · Ctrl+K 명령 팔레트 · F6 영역 이동"}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {consoleOpen && (
-              <button
-                type="button"
-                className="win98-btn-compact !min-h-[19px] !py-0 !px-1.5 text-[10px]"
-                onClick={clearLogs}
-                aria-label="콘솔 로그 비우기"
-                title="로그 비우기"
-              >
-                <SilkIcon name="delete" size={11} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => openPalette("line")}
-              title="줄 번호로 이동 (Ctrl+G)"
-              className="win98-plain-btn px-1.5 py-0.5 font-mono text-[10px] ui-row-hover rounded-sm"
-            >
-              Ln {cursorLine}, Col {cursorCol}
-            </button>
-            <button
-              type="button"
-              onClick={() => void toggleRustAccel()}
-              title="Rust SIMD 로딩 가속 전환"
-              className="win98-plain-btn hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
-            >
-              <SilkIcon name={settings.rust_accel_enabled ? "lightning" : "time"} size={11} />
-              <span>{settings.rust_accel_enabled ? "Rust" : "순정"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => openSettings("theme")}
-              title="테마 설정 열기 (Ctrl+,)"
-              className="win98-plain-btn hidden md:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
-            >
-              <SilkIcon name="color_wheel" size={11} />
-              <span>{themeMeta.shortName}</span>
-            </button>
-          </div>
+        {/* Active-pane live contextual keyboard hint */}
+        <div
+          className="hidden md:flex items-center gap-1 px-1.5 py-0.5 win98-inset-gray text-[10px] max-w-[480px] min-w-0 truncate"
+          title={`[${paneMeta.title}] ${paneMeta.hints}`}
+        >
+          <SilkIcon name={paneMeta.icon} size={11} />
+          <span className="font-bold text-[var(--ui-accent)] shrink-0">{paneMeta.shortTitle}</span>
+          <span className="truncate opacity-90">{paneMeta.hints}</span>
         </div>
 
-        {consoleOpen && (
-          <div
-            id="run-console-drawer"
-            role="log"
-            aria-label="Ren'Py 실행 및 Lint 로그"
-            className="win98-inset flex-1 mx-1 mb-1 overflow-y-auto px-2 py-1 font-mono text-[11px] space-y-0.5 bg-[var(--ui-inset-bg)] text-[var(--ui-text)]"
-          >
-            {logs.length === 0 ? (
-              <div className="ui-muted">실행(F5) 또는 Lint(Ctrl+Shift+L) 로그가 여기에 표시됩니다.</div>
-            ) : (
-              logs.map((entry) => {
-                const m = entry.line.match(FILE_LINE_RE);
-                const color =
-                  entry.stream === "stderr"
-                    ? "text-[var(--ui-danger)]"
-                    : entry.stream === "system"
-                      ? "text-[var(--ui-accent)]"
-                      : "text-[var(--ui-text)]";
-                return (
-                  <div key={entry.id} className={`${color} whitespace-pre-wrap break-all`}>
-                    {m ? (
-                      <button
-                        type="button"
-                        onClick={() => void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2]))}
-                        className="win98-plain-btn underline text-left"
-                      >
-                        {entry.line}
-                      </button>
-                    ) : (
-                      entry.line
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
+        <div className="px-1.5 py-0.5 flex-1 min-w-0 truncate text-[10px] ui-muted">
+          {statusMessage ?? "준비됨 · Ctrl+K 명령 · Ctrl+휠 배율"}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => openPalette("line")}
+          title="줄 번호로 이동 (Ctrl+G)"
+          className="win98-plain-btn px-1.5 py-0.5 font-mono text-[10px] ui-row-hover rounded-sm"
+        >
+          Ln {cursorLine}, Col {cursorCol}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openSettings("layout")}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            openScaleMenu(e.clientX, e.clientY, e.currentTarget);
+          }}
+          title="UI 배율 (클릭: 설정 · 우클릭: 빠른 배율 · Ctrl+휠 / Ctrl+0)"
+          className="win98-plain-btn px-1.5 py-0.5 font-mono text-[10px] ui-badge text-[var(--ui-accent)] ui-row-hover rounded-sm"
+        >
+          {formatScalePct(uiScale)}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void toggleRustAccel()}
+          title="Rust SIMD 로딩 가속 전환"
+          className="win98-plain-btn hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
+        >
+          <SilkIcon name={settings.rust_accel_enabled ? "lightning" : "time"} size={11} />
+          <span>{settings.rust_accel_enabled ? "Rust" : "순정"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => openSettings("theme")}
+          title="테마 설정 열기 (Ctrl+,)"
+          className="win98-plain-btn hidden lg:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
+        >
+          <SilkIcon name="color_wheel" size={11} />
+          <span>{themeMeta.shortName}</span>
+        </button>
       </div>
     </footer>
   );

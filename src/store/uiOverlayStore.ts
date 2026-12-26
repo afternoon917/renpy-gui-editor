@@ -1,8 +1,18 @@
 import { create } from "zustand";
 import type { SilkIconName } from "../components/SilkIcon";
+import type { DockPaneId } from "../lib/dockLayout";
 
 export type PaletteMode = null | "commands" | "files" | "line";
-export type FocusTarget = "code" | "code-search" | "code-replace" | "inspector" | "blocks" | "sidebar" | "timeline";
+export type FocusTarget =
+  | "sidebar"
+  | "preview"
+  | "timeline"
+  | "blocks"
+  | "code"
+  | "code-search"
+  | "code-replace"
+  | "inspector"
+  | "console";
 
 export type ContextMenuItem =
   | { type: "separator" }
@@ -30,6 +40,8 @@ interface UiOverlayState {
   paletteMode: PaletteMode;
   contextMenu: ContextMenuState | null;
   focusRequest: { target: FocusTarget; token: number } | null;
+  activePane: DockPaneId;
+  draggingDockPane: DockPaneId | null;
   announcement: string;
 
   openPalette: (mode: Exclude<PaletteMode, null>) => void;
@@ -43,6 +55,8 @@ interface UiOverlayState {
   }) => void;
   closeContextMenu: (restoreFocus?: boolean) => void;
   requestFocus: (target: FocusTarget) => void;
+  setActivePane: (pane: DockPaneId) => void;
+  setDraggingDockPane: (pane: DockPaneId | null) => void;
   announce: (msg: string) => void;
 }
 
@@ -50,6 +64,8 @@ export const useUiOverlayStore = create<UiOverlayState>((set, get) => ({
   paletteMode: null,
   contextMenu: null,
   focusRequest: null,
+  activePane: "blocks",
+  draggingDockPane: null,
   announcement: "",
 
   openPalette: (mode) => set({ paletteMode: mode, contextMenu: null }),
@@ -81,8 +97,15 @@ export const useUiOverlayStore = create<UiOverlayState>((set, get) => ({
       focusRequest: { target, token: (s.focusRequest?.token ?? 0) + 1 },
     })),
 
+  setActivePane: (pane) => {
+    if (get().activePane !== pane) set({ activePane: pane });
+  },
+
+  setDraggingDockPane: (pane) => {
+    if (get().draggingDockPane !== pane) set({ draggingDockPane: pane });
+  },
+
   announce: (msg) => {
-    // Toggle through empty string briefly so identical consecutive messages are re-announced
     set({ announcement: "" });
     window.setTimeout(() => set({ announcement: msg }), 10);
   },

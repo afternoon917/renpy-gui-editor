@@ -14,10 +14,12 @@ import type {
   ScriptBlock,
 } from "../lib/types";
 
+import { useLayoutStore } from "./layoutStore";
+
 export type WorkspaceTab = "editor" | "graph" | "learn";
 export type EditorMode = "split" | "blocks" | "code";
 export type SidebarTab = "files" | "images" | "audio" | "characters";
-export type SettingsTab = "theme" | "engine";
+export type SettingsTab = "theme" | "layout" | "engine";
 
 const CHECKLIST_KEY = "renpy-studio-learn-checklist-v1";
 
@@ -421,7 +423,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
   setEditorMode: (mode) => set({ editorMode: mode }),
   setSidebarTab: (tab) => set({ sidebarTab: tab }),
-  setConsoleOpen: (open) => set({ consoleOpen: open }),
+  setConsoleOpen: (open) => {
+    set({ consoleOpen: open });
+    const ls = useLayoutStore.getState();
+    if (open) ls.ensurePaneVisible("console");
+    else ls.closePane("console");
+  },
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setSettingsTab: (tab) => set({ settingsTab: tab }),
   openSettings: (tab = "theme") => set({ settingsTab: tab, settingsOpen: true }),
@@ -471,6 +478,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { projectIndex, settings, dirty } = get();
     if (!projectIndex) return;
     if (dirty) await get().saveActiveFile();
+    useLayoutStore.getState().ensurePaneVisible("console");
     set({ consoleOpen: true, running: true });
     try {
       await api.runRenpyProject(projectIndex.root_path, settings.rust_accel_enabled);
@@ -484,6 +492,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { projectIndex, dirty } = get();
     if (!projectIndex) return;
     if (dirty) await get().saveActiveFile();
+    useLayoutStore.getState().ensurePaneVisible("console");
     set({ consoleOpen: true, running: true });
     try {
       await api.lintRenpyProject(projectIndex.root_path);

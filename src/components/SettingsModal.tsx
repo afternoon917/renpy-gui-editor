@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, useFocusTrap } from "../lib/a11y";
+import { ALL_DOCK_PANES, hasPane, PANE_META } from "../lib/dockLayout";
+import { BUILTIN_PRESETS } from "../lib/dockPresets";
 import { UI_THEMES } from "../lib/themes";
-import { useEditorStore } from "../store/editorStore";
+import { formatScalePct, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS } from "../lib/uiScale";
+import { type SettingsTab, useEditorStore } from "../store/editorStore";
+import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
 
@@ -16,12 +20,31 @@ export function SettingsModal() {
     uiTheme,
     setUiTheme,
   } = useEditorStore();
+
+  const {
+    dockTree,
+    activePresetId,
+    customPresets,
+    uiScale,
+    applyPreset,
+    saveCustomPreset,
+    deleteCustomPreset,
+    togglePane,
+    setUiScale,
+    resetUiScale,
+    resetLayout,
+  } = useLayoutStore();
+
   const announce = useUiOverlayStore((s) => s.announce);
 
   const [draft, setDraft] = useState(settings);
+  const [presetName, setPresetName] = useState("");
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const themeTabRef = useRef<HTMLButtonElement | null>(null);
-  const engineTabRef = useRef<HTMLButtonElement | null>(null);
+  const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
+    theme: null,
+    layout: null,
+    engine: null,
+  });
   const radioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
@@ -29,23 +52,27 @@ export function SettingsModal() {
   }, [settingsOpen, settings]);
 
   useFocusTrap(dialogRef, settingsOpen, {
-    initialFocusRef: settingsTab === "theme" ? themeTabRef : engineTabRef,
+    initialFocusRef: { current: tabRefs.current[settingsTab] } as React.RefObject<HTMLElement | null>,
     restoreFocus: true,
     onEscape: () => setSettingsOpen(false),
   });
 
   if (!settingsOpen) return null;
 
-  const onTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+  const tabs: { id: SettingsTab; label: string; icon: "color_wheel" | "layout" | "cog" }[] = [
+    { id: "theme", label: "테마 설정 (7종)", icon: "color_wheel" },
+    { id: "layout", label: "화면 · 레이아웃", icon: "layout" },
+    { id: "engine", label: "엔진 연결", icon: "cog" },
+  ];
+
+  const onTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
     if (isImeComposing(e)) return;
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
+    const nextIdx = computeRovingIndex(idx, tabs.length, e.key, { orientation: "horizontal", wrap: true });
+    if (nextIdx !== null) {
       e.preventDefault();
-      const next =
-        e.key === "Home" ? "theme" : e.key === "End" ? "engine" : settingsTab === "theme" ? "engine" : "theme";
+      const next = tabs[nextIdx].id;
       setSettingsTab(next);
-      window.setTimeout(() => {
-        (next === "theme" ? themeTabRef.current : engineTabRef.current)?.focus();
-      }, 0);
+      window.setTimeout(() => tabRefs.current[next]?.focus(), 0);
     }
   };
 
@@ -64,11 +91,27 @@ export function SettingsModal() {
     }
   };
 
+  const handleSavePreset = () => {
+    const saved = saveCustomPreset(presetName);
+    if (saved) {
+      setPresetName("");
+      announce(`레이아웃 프리셋 저장됨: ${saved.name}`);
+    }
+  };
+
   const saveEngineSettings = async () => {
     await updateSettings(draft);
     announce("엔진 설정이 저장되었습니다");
     setSettingsOpen(false);
   };
+
+  const titleText =
+    settingsTab === "theme"
+      ? "테마 설정 — CSS 디자인 스킨 선택"
+      : settingsTab === "layout"
+        ? "화면 · 레이아웃 — UI 배율 & 블록 프리셋"
+        : "Ren'Py 엔진 연결 설정";
+  const titleIcon = settingsTab === "theme" ? "color_wheel" : settingsTab === "layout" ? "layout" : "cog";
 
   return (
     <div
@@ -80,7 +123,7 @@ export function SettingsModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-modal-title"
-        className="window w-full max-w-[640px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+        className="window w-full max-w-[680px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (settingsTab === "engine" && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -91,8 +134,8 @@ export function SettingsModal() {
       >
         <div className="title-bar shrink-0">
           <div id="settings-modal-title" className="title-bar-text flex items-center gap-1.5">
-            <SilkIcon name={settingsTab === "theme" ? "color_wheel" : "cog"} size={14} />
-            <span>{settingsTab === "theme" ? "테마 설정 — CSS 디자인 스킨 선택" : "Ren'Py 엔진 연결 설정"}</span>
+            <SilkIcon name={titleIcon} size={14} />
+            <span>{titleText}</span>
           </div>
           <div className="title-bar-controls">
             <button type="button" aria-label="Close" onClick={() => setSettingsOpen(false)} />
@@ -100,44 +143,34 @@ export function SettingsModal() {
         </div>
 
         <div className="window-body p-3 space-y-3 text-[11px] flex-1 overflow-y-auto min-h-0">
-          {/* APG Tablist */}
-          <div role="tablist" aria-label="설정 분류" className="flex items-center gap-1.5 pb-2 border-b border-[var(--ui-border)]">
-            <button
-              ref={themeTabRef}
-              id="settings-tab-theme"
-              type="button"
-              role="tab"
-              aria-selected={settingsTab === "theme"}
-              aria-controls="settings-panel-theme"
-              tabIndex={settingsTab === "theme" ? 0 : -1}
-              className={`win98-btn-compact ${settingsTab === "theme" ? "is-active win98-btn-primary" : ""}`}
-              onClick={() => setSettingsTab("theme")}
-              onKeyDown={onTabKeyDown}
-            >
-              <SilkIcon name="color_wheel" size={13} />
-              <span>테마 설정 (7종)</span>
-            </button>
-            <button
-              ref={engineTabRef}
-              id="settings-tab-engine"
-              type="button"
-              role="tab"
-              aria-selected={settingsTab === "engine"}
-              aria-controls="settings-panel-engine"
-              tabIndex={settingsTab === "engine" ? 0 : -1}
-              className={`win98-btn-compact ${settingsTab === "engine" ? "is-active win98-btn-primary" : ""}`}
-              onClick={() => setSettingsTab("engine")}
-              onKeyDown={onTabKeyDown}
-            >
-              <SilkIcon name="cog" size={13} />
-              <span>엔진 연결</span>
-            </button>
-            <span className="ml-auto text-[10px] ui-muted">
-              선택 즉시 반영·자동 저장
+          {/* APG Tablist (3 Tabs) */}
+          <div role="tablist" aria-label="설정 분류" className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-[var(--ui-border)]">
+            {tabs.map((t, idx) => (
+              <button
+                key={t.id}
+                ref={(el) => {
+                  tabRefs.current[t.id] = el;
+                }}
+                id={`settings-tab-${t.id}`}
+                type="button"
+                role="tab"
+                aria-selected={settingsTab === t.id}
+                aria-controls={`settings-panel-${t.id}`}
+                tabIndex={settingsTab === t.id ? 0 : -1}
+                className={`win98-btn-compact ${settingsTab === t.id ? "is-active win98-btn-primary" : ""}`}
+                onClick={() => setSettingsTab(t.id)}
+                onKeyDown={(e) => onTabKeyDown(e, idx)}
+              >
+                <SilkIcon name={t.icon} size={13} />
+                <span>{t.label}</span>
+              </button>
+            ))}
+            <span className="ml-auto text-[10px] ui-muted hidden sm:inline">
+              변경 즉시 반영·자동 저장
             </span>
           </div>
 
-          {settingsTab === "theme" ? (
+          {settingsTab === "theme" && (
             <div id="settings-panel-theme" role="tabpanel" aria-labelledby="settings-tab-theme" className="space-y-3">
               <div className="win98-raised p-2.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="space-y-0.5 min-w-0">
@@ -169,12 +202,7 @@ export function SettingsModal() {
                 </div>
               </div>
 
-              {/* 2-Column APG Radiogroup Theme Gallery */}
-              <div
-                role="radiogroup"
-                aria-label="UI 디자인 테마 목록"
-                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
-              >
+              <div role="radiogroup" aria-label="UI 디자인 테마 목록" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {UI_THEMES.map((t, idx) => {
                   const selected = uiTheme === t.id;
                   return (
@@ -204,7 +232,6 @@ export function SettingsModal() {
                           {t.badge}
                         </span>
                       </div>
-
                       <div className="flex items-center gap-1.5">
                         {t.swatches.map((hex, i) => (
                           <span
@@ -214,13 +241,9 @@ export function SettingsModal() {
                             title={hex}
                           />
                         ))}
-                        <span className="ml-auto text-[10px] font-mono ui-muted">
-                          {t.isDark ? "DARK" : "LIGHT"}
-                        </span>
+                        <span className="ml-auto text-[10px] font-mono ui-muted">{t.isDark ? "DARK" : "LIGHT"}</span>
                       </div>
-
                       <p className="text-[10.5px] ui-muted leading-snug">{t.description}</p>
-
                       <div className="text-[9.5px] ui-muted font-mono pt-0.5 border-t border-[var(--ui-border)] flex items-center justify-between w-full">
                         <span>{t.library}</span>
                         <span>{t.license}</span>
@@ -231,16 +254,205 @@ export function SettingsModal() {
               </div>
 
               <div className="flex justify-end pt-1">
-                <button
-                  type="button"
-                  className="win98-btn-compact win98-btn-primary"
-                  onClick={() => setSettingsOpen(false)}
-                >
+                <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => setSettingsOpen(false)}>
                   닫기
                 </button>
               </div>
             </div>
-          ) : (
+          )}
+
+          {settingsTab === "layout" && (
+            <div id="settings-panel-layout" role="tabpanel" aria-labelledby="settings-tab-layout" className="space-y-3">
+              {/* UI Scale Controls */}
+              <fieldset className="p-2.5 space-y-2">
+                <legend className="flex items-center gap-1">
+                  <SilkIcon name="zoom" size={12} /> UI 스케일 (배율)
+                </legend>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="range"
+                    aria-label="UI 스케일 배율 슬라이더"
+                    min={Math.round(UI_SCALE_MIN * 100)}
+                    max={Math.round(UI_SCALE_MAX * 100)}
+                    step={5}
+                    value={Math.round(uiScale * 100)}
+                    onChange={(e) => setUiScale(Number(e.target.value) / 100)}
+                    className="flex-1"
+                  />
+                  <span className="w-[46px] text-right font-mono font-bold text-[12px] text-[var(--ui-accent)]">
+                    {formatScalePct(uiScale)}
+                  </span>
+                  <button type="button" className="win98-btn-compact !min-h-[22px]" onClick={resetUiScale}>
+                    100% 초기화
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  {UI_SCALE_PRESETS.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      aria-pressed={Math.abs(uiScale - s) < 0.01}
+                      onClick={() => setUiScale(s)}
+                      className={`win98-btn-compact !min-h-[21px] !px-2 text-[10px] font-mono ${
+                        Math.abs(uiScale - s) < 0.01 ? "is-active win98-btn-primary" : ""
+                      }`}
+                    >
+                      {Math.round(s * 100)}%
+                    </button>
+                  ))}
+                  <span className="ml-auto text-[10px] ui-muted">
+                    Ctrl + 마우스 휠 (±5%) · Ctrl + + / - / 0
+                  </span>
+                </div>
+              </fieldset>
+
+              {/* Built-in Layout Presets */}
+              <fieldset className="p-2.5 space-y-2">
+                <legend className="flex items-center gap-1">
+                  <SilkIcon name="layout" size={12} /> 내장 레이아웃 프리셋 (5종)
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {BUILTIN_PRESETS.map((p) => {
+                    const active = activePresetId === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          applyPreset(p.id);
+                          announce(`레이아웃 프리셋 적용됨: ${p.name}`);
+                        }}
+                        className={`win98-plain-btn text-left p-2 rounded border flex flex-col gap-1 ui-focus-inset ${
+                          active
+                            ? "bg-[var(--ui-hover-bg)] border-2 border-[var(--ui-accent)]"
+                            : "bg-[var(--ui-surface-alt)] border border-[var(--ui-border)] hover:border-[var(--ui-accent)]"
+                        }`}
+                      >
+                        <div className="font-bold text-[11.5px] text-[var(--ui-text)] flex items-center gap-1.5">
+                          {active && <SilkIcon name="accept" size={12} />}
+                          <span>{p.name}</span>
+                        </div>
+                        <div className="text-[10px] ui-muted leading-snug">{p.description}</div>
+                        <div className="text-[9.5px] font-mono text-[var(--ui-accent)]">{p.summary}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+
+              {/* Custom Presets */}
+              <fieldset className="p-2.5 space-y-2">
+                <legend>내 커스텀 프리셋 저장 / 불러오기</legend>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={presetName}
+                    onChange={(e) => setPresetName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleSavePreset();
+                      }
+                    }}
+                    placeholder="현재 창 배치 + UI 배율 이름 (예: 듀얼모니터)"
+                    className="flex-1 min-w-0 h-[24px] px-2"
+                  />
+                  <button
+                    type="button"
+                    disabled={!presetName.trim()}
+                    onClick={handleSavePreset}
+                    className="win98-btn-compact win98-btn-primary shrink-0"
+                  >
+                    <SilkIcon name="disk" size={12} /> 현재 배치 저장
+                  </button>
+                </div>
+                {customPresets.length === 0 ? (
+                  <div className="text-[10px] ui-muted py-1">
+                    창 헤더를 드래그해 자유롭게 배치한 뒤 이름을 입력하여 저장할 수 있습니다.
+                  </div>
+                ) : (
+                  <div className="space-y-1 max-h-[140px] overflow-y-auto">
+                    {customPresets.map((cp) => {
+                      const active = activePresetId === cp.id;
+                      return (
+                        <div
+                          key={cp.id}
+                          className={`flex items-center justify-between gap-2 px-2 py-1 border rounded-sm ${
+                            active ? "bg-[var(--ui-hover-bg)] border-[var(--ui-accent)]" : "bg-[var(--ui-surface-alt)] border-[var(--ui-border)]"
+                          }`}
+                        >
+                          <div className="min-w-0 flex items-center gap-1.5">
+                            {active && <SilkIcon name="accept" size={11} />}
+                            <span className="font-bold truncate">{cp.name}</span>
+                            <span className="text-[9.5px] font-mono ui-muted shrink-0">
+                              {Math.round(cp.uiScale * 100)}%
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              className="win98-btn-compact !min-h-[20px] !px-2 text-[10px]"
+                              onClick={() => {
+                                applyPreset(cp.id);
+                                announce(`내 프리셋 불러옴: ${cp.name}`);
+                              }}
+                            >
+                              불러오기
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`${cp.name} 삭제`}
+                              className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
+                              onClick={() => deleteCustomPreset(cp.id)}
+                            >
+                              <SilkIcon name="delete" size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </fieldset>
+
+              {/* Visible Panes */}
+              <fieldset className="p-2.5 space-y-2">
+                <legend>표시할 창 블록 (7종)</legend>
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                  {ALL_DOCK_PANES.map((paneId) => {
+                    const checked = hasPane(dockTree, paneId);
+                    return (
+                      <div key={paneId} className="field-row inline-flex items-center gap-1">
+                        <input
+                          id={`chk-pane-${paneId}`}
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => togglePane(paneId)}
+                        />
+                        <label htmlFor={`chk-pane-${paneId}`}>{PANE_META[paneId].title}</label>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[10px] ui-muted">
+                    창 헤더를 드래그해 상/하/좌/우 분할 · 중앙 탭 합치기 · Shift+중앙 맞바꾸기
+                  </span>
+                  <button type="button" className="win98-btn-compact" onClick={resetLayout}>
+                    <SilkIcon name="arrow_refresh" size={12} /> 기본 레이아웃 복원
+                  </button>
+                </div>
+              </fieldset>
+
+              <div className="flex justify-end pt-1">
+                <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => setSettingsOpen(false)}>
+                  닫기
+                </button>
+              </div>
+            </div>
+          )}
+
+          {settingsTab === "engine" && (
             <div id="settings-panel-engine" role="tabpanel" aria-labelledby="settings-tab-engine" className="space-y-3">
               <fieldset className="p-2.5 space-y-2">
                 <legend>실행 엔진 모드</legend>

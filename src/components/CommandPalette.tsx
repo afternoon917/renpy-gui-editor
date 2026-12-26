@@ -102,10 +102,13 @@ export function CommandPalette() {
     }
 
     if (parsed.mode === "commands") {
+      const activePane = useUiOverlayStore.getState().activePane;
       const cmds = buildCommandRegistry({
         hasProject: Boolean(editor.projectIndex),
         hasActiveFile: Boolean(editor.activeFile),
         running: editor.running,
+        customPresets: layout.customPresets,
+        activePane,
         saveActiveFile: () => void editor.saveActiveFile(),
         openFolder: () => {
           void api.pickProjectFolder().then((p) => {
@@ -120,21 +123,26 @@ export function CommandPalette() {
         lintGame: () => void editor.lintGame(),
         toggleRustAccel: () => void editor.toggleRustAccel(),
         setWorkspace: editor.setWorkspace,
-        setEditorMode: editor.setEditorMode,
-        toggleSidebar: layout.toggleSidebar,
-        toggleInspector: layout.toggleInspector,
-        togglePreview: layout.togglePreview,
-        toggleConsole: () => editor.setConsoleOpen(!editor.consoleOpen),
+        setEditorMode: (m) => {
+          editor.setWorkspace("editor");
+          layout.setEditorLayoutMode(m);
+        },
+        togglePane: layout.togglePane,
+        toggleMaximizeActive: () => layout.toggleMaximizePane(activePane),
+        applyPreset: layout.applyPreset,
         resetLayout: layout.resetLayout,
+        scaleUp: () => layout.stepUiScale(0.1),
+        scaleDown: () => layout.stepUiScale(-0.1),
+        scaleReset: layout.resetUiScale,
         findInCode: () => {
           editor.setWorkspace("editor");
-          if (editor.editorMode === "blocks") editor.setEditorMode("split");
-          requestFocus("code-search");
+          layout.ensurePaneVisible("code");
+          window.setTimeout(() => requestFocus("code-search"), 20);
         },
         replaceInCode: () => {
           editor.setWorkspace("editor");
-          if (editor.editorMode === "blocks") editor.setEditorMode("split");
-          requestFocus("code-search");
+          layout.ensurePaneVisible("code");
+          window.setTimeout(() => requestFocus("code-search"), 20);
         },
         openGoToLine: () => openPalette("line"),
         openSettings: editor.openSettings,

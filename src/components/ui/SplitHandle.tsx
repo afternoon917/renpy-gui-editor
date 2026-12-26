@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { isImeComposing } from "../../lib/a11y";
+import { getCssZoomFactor } from "../../lib/uiScale";
 
 interface SplitHandleProps {
   orientation: "vertical" | "horizontal";
@@ -15,6 +16,7 @@ interface SplitHandleProps {
   controlsId: string;
   onChange: (next: number) => void;
   onToggleCollapse?: () => void;
+  onReset?: () => void;
 }
 
 export function SplitHandle({
@@ -30,6 +32,7 @@ export function SplitHandle({
   controlsId,
   onChange,
   onToggleCollapse,
+  onReset,
 }: SplitHandleProps) {
   const dragStartRef = useRef<{ pos: number; value: number } | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -50,7 +53,8 @@ export function SplitHandle({
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const start = dragStartRef.current;
     if (!start) return;
-    const rawDelta = (orientation === "vertical" ? e.clientX : e.clientY) - start.pos;
+    const z = getCssZoomFactor();
+    const rawDelta = ((orientation === "vertical" ? e.clientX : e.clientY) - start.pos) / z;
     const signedDelta = invert ? -rawDelta : rawDelta;
     const scaled = scalePxToValue ? signedDelta / scalePxToValue : signedDelta;
     onChange(clamp(start.value + scaled));
@@ -112,7 +116,10 @@ export function SplitHandle({
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      onDoubleClick={() => onChange(defaultValue)}
+      onDoubleClick={() => {
+        if (onReset) onReset();
+        else onChange(defaultValue);
+      }}
       onKeyDown={onKeyDown}
       className={`ui-splitter shrink-0 ${
         orientation === "vertical" ? "ui-splitter-vertical" : "ui-splitter-horizontal"

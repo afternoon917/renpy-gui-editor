@@ -1,23 +1,18 @@
-import { useEffect, useRef, useState } from "react";
-import { AssetSidebar } from "./components/AssetSidebar";
-import { CodeEditor } from "./components/CodeEditor";
+import { useEffect } from "react";
 import { CommandPalette } from "./components/CommandPalette";
+import { DockRenderer } from "./components/dock/DockRenderer";
 import { FlowGraphView } from "./components/FlowGraphView";
 import { ImageLightboxModal } from "./components/ImageLightboxModal";
-import { InspectorPanel } from "./components/InspectorPanel";
 import { LearningHub } from "./components/LearningHub";
-import { RunConsole } from "./components/RunConsole";
-import { ScenarioBlockList } from "./components/ScenarioBlockList";
-import { ScenePreview } from "./components/ScenePreview";
-import { SceneTimeline } from "./components/SceneTimeline";
+import { StatusBar } from "./components/RunConsole";
 import { SettingsModal } from "./components/SettingsModal";
 import { Toolbar } from "./components/Toolbar";
 import { ContextMenu } from "./components/ui/ContextMenu";
-import { SplitHandle } from "./components/ui/SplitHandle";
 import { cyclePaneRegion, installFocusModalityTracker, isImeComposing, isTextInputElement } from "./lib/a11y";
 import * as api from "./lib/api";
+import { applyUiScale, formatScalePct, UI_SCALE_KEY_STEP, UI_SCALE_WHEEL_STEP } from "./lib/uiScale";
 import { useEditorStore } from "./store/editorStore";
-import { LAYOUT_BOUNDS, LAYOUT_DEFAULTS, useLayoutStore } from "./store/layoutStore";
+import { useLayoutStore } from "./store/layoutStore";
 import { useUiOverlayStore } from "./store/uiOverlayStore";
 
 export function App() {
@@ -27,67 +22,49 @@ export function App() {
     activeFile,
     dirty,
     activeWorkspace,
-    editorMode,
     saveActiveFile,
     openProjectPath,
     undo,
     redo,
     setWorkspace,
-    setEditorMode,
-    setConsoleOpen,
     openSettings,
     runGame,
     lintGame,
     stopGame,
     setAutoPlaying,
+    setStatus,
   } = useEditorStore();
-
-  const {
-    sidebarOpen,
-    sidebarWidth,
-    inspectorOpen,
-    inspectorWidth,
-    previewOpen,
-    stageHeight,
-    blocksRatio,
-    toggleSidebar,
-    setSidebarWidth,
-    toggleInspector,
-    setInspectorWidth,
-    togglePreview,
-    setStageHeight,
-    setBlocksRatio,
-  } = useLayoutStore();
 
   const announcement = useUiOverlayStore((s) => s.announcement);
   const openPalette = useUiOverlayStore((s) => s.openPalette);
 
-  const editorSplitRef = useRef<HTMLDivElement | null>(null);
-  const [splitPxWidth, setSplitPxWidth] = useState(900);
-
   useEffect(() => {
     void init();
+    void applyUiScale(useLayoutStore.getState().uiScale);
     return installFocusModalityTracker();
   }, [init]);
 
-  // Keep native OS title bar synchronized (replaces redundant fake title bar)
+  // Keep native OS title bar synchronized
   useEffect(() => {
     const proj = projectIndex?.name ?? "프로젝트 없음";
     const filePart = activeFile ? ` [${activeFile}${dirty ? "*" : ""}]` : "";
     document.title = `Ren'Py Studio — ${proj}${filePart}`;
   }, [projectIndex?.name, activeFile, dirty]);
 
-  // Measure center split width so percentage SplitHandle dragging tracks pointer 1:1
+  // Global Ctrl + Mouse Wheel UI Scale (yields to React Flow canvas zoom)
   useEffect(() => {
-    const el = editorSplitRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width;
-      if (w && w > 0) setSplitPxWidth(w);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [activeWorkspace, editorMode, sidebarOpen, inspectorOpen]);
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if ((e.target as HTMLElement | null)?.closest(".react-flow")) return;
+      e.preventDefault();
+      const ls = useLayoutStore.getState();
+      const delta = e.deltaY < 0 ? UI_SCALE_WHEEL_STEP : -UI_SCALE_WHEEL_STEP;
+      ls.stepUiScale(delta);
+      setStatus(`UI 배율: ${formatScalePct(useLayoutStore.getState().uiScale)}`);
+    };
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => window.removeEventListener("wheel", onWheel);
+  }, [setStatus]);
 
   // Unified Windows-standard global keyboard accelerator router
   useEffect(() => {
@@ -119,14 +96,45 @@ export function App() {
         return;
       }
 
-      // Escape stops timeline auto-preview when no overlay handles it
-      if (e.key === "Escape" && !modalOpen && !os.contextMenu && es.autoPlaying) {
-        e.preventDefault();
-        setAutoPlaying(false);
-        return;
+      // Escape restores maximized pane or stops auto-preview when no overlay handles it
+      if (e.key === "Escape" && !modalOpen && !os.contextMenu) {
+        if (ls.maximizedPane) {
+          e.preventDefault();
+          ls.setMaximizedPane(null);
+          return;
+        }
+        if (es.autoPlaying) {
+          e.preventDefault();
+          setAutoPlaying(false);
+          return;
+        }
       }
 
       if (mod && !e.altKey) {
+        // UI Scale: Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0
+        if (e.key === "=" || e.key === "+") {
+          e.preventDefault();
+          ls.stepUiScale(UI_SCALE_KEY_STEP);
+          setStatus(`UI 배율: ${formatScalePct(useLayoutStore.getState().uiScale)}`);
+          return;
+        }
+        if (e.key === "-" || e.key === "_") {
+          e.preventDefault();
+          ls.stepUiScale(-UI_SCALE_KEY_STEP);
+          setStatus(`UI 배율: ${formatScalePct(useLayoutStore.getState().uiScale)}`);
+          return;
+        }
+        if (e.key === "0") {
+          e.preventDefault();
+          ls.resetUiScale();
+          setStatus("UI 배율: 100%");
+          return;
+        }
+        if (e.shiftKey && key === "m") {
+          e.preventDefault();
+          ls.toggleMaximizePane(os.activePane);
+          return;
+        }
         if (key === "k" || (e.shiftKey && key === "p")) {
           e.preventDefault();
           openPalette("commands");
@@ -161,12 +169,12 @@ export function App() {
         }
         if (key === "b" && !e.shiftKey) {
           e.preventDefault();
-          ls.toggleSidebar();
+          ls.togglePane("sidebar");
           return;
         }
         if (key === "j" && !e.shiftKey) {
           e.preventDefault();
-          setConsoleOpen(!es.consoleOpen);
+          ls.togglePane("console");
           return;
         }
         if (e.shiftKey && key === "l") {
@@ -189,7 +197,6 @@ export function App() {
           setWorkspace("learn");
           return;
         }
-        // Global Undo/Redo only outside CodeMirror & text inputs
         if ((key === "z" || key === "y") && !isTextInputElement(e.target)) {
           e.preventDefault();
           if (key === "y" || e.shiftKey) redo();
@@ -201,12 +208,12 @@ export function App() {
       if (mod && e.altKey) {
         if (key === "b") {
           e.preventDefault();
-          ls.toggleInspector();
+          ls.togglePane("inspector");
           return;
         }
         if (key === "p") {
           e.preventDefault();
-          ls.togglePreview();
+          ls.togglePane("preview");
           return;
         }
       }
@@ -214,13 +221,13 @@ export function App() {
       if (e.altKey && !mod && !e.shiftKey && es.activeWorkspace === "editor") {
         if (key === "1") {
           e.preventDefault();
-          setEditorMode("split");
+          ls.setEditorLayoutMode("split");
         } else if (key === "2") {
           e.preventDefault();
-          setEditorMode("blocks");
+          ls.setEditorLayoutMode("blocks");
         } else if (key === "3") {
           e.preventDefault();
-          setEditorMode("code");
+          ls.setEditorLayoutMode("code");
         }
       }
     };
@@ -233,125 +240,32 @@ export function App() {
     undo,
     redo,
     setWorkspace,
-    setEditorMode,
-    setConsoleOpen,
     openSettings,
     openPalette,
     runGame,
     lintGame,
     stopGame,
     setAutoPlaying,
+    setStatus,
   ]);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] overflow-hidden">
+    <div className="h-full w-full flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] overflow-hidden">
       <Toolbar />
 
       <main className="flex-1 flex min-h-0 overflow-hidden bg-[var(--ui-bg)]">
-        {activeWorkspace === "editor" && (
-          <>
-            {sidebarOpen && (
-              <>
-                <AssetSidebar width={sidebarWidth} />
-                <SplitHandle
-                  orientation="vertical"
-                  value={sidebarWidth}
-                  min={LAYOUT_BOUNDS.sidebarWidth.min}
-                  max={LAYOUT_BOUNDS.sidebarWidth.max}
-                  defaultValue={LAYOUT_DEFAULTS.sidebarWidth}
-                  ariaLabel="좌측 탐색기 너비 조절"
-                  controlsId="pane-sidebar"
-                  onChange={setSidebarWidth}
-                  onToggleCollapse={toggleSidebar}
-                />
-              </>
-            )}
-
-            <section className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-              <div data-pane-region="stage" aria-label="장면 프리뷰 및 타임라인" className="shrink-0 flex flex-col">
-                {previewOpen && <ScenePreview height={stageHeight} />}
-                <SceneTimeline />
-              </div>
-
-              {previewOpen && (
-                <SplitHandle
-                  orientation="horizontal"
-                  value={stageHeight}
-                  min={LAYOUT_BOUNDS.stageHeight.min}
-                  max={LAYOUT_BOUNDS.stageHeight.max}
-                  defaultValue={LAYOUT_DEFAULTS.stageHeight}
-                  ariaLabel="장면 프리뷰 높이 조절"
-                  controlsId="pane-stage-preview"
-                  onChange={setStageHeight}
-                  onToggleCollapse={togglePreview}
-                />
-              )}
-
-              <div ref={editorSplitRef} className="flex-1 flex min-h-0 overflow-hidden">
-                {(editorMode === "split" || editorMode === "blocks") && (
-                  <div
-                    className={`min-h-0 min-w-0 overflow-hidden ${editorMode === "split" ? "shrink-0" : "flex-1"}`}
-                    style={editorMode === "split" ? { width: `${blocksRatio}%` } : undefined}
-                  >
-                    <ScenarioBlockList />
-                  </div>
-                )}
-
-                {editorMode === "split" && (
-                  <SplitHandle
-                    orientation="vertical"
-                    value={blocksRatio}
-                    min={LAYOUT_BOUNDS.blocksRatio.min}
-                    max={LAYOUT_BOUNDS.blocksRatio.max}
-                    defaultValue={LAYOUT_DEFAULTS.blocksRatio}
-                    step={3}
-                    scalePxToValue={Math.max(1, splitPxWidth / 100)}
-                    ariaLabel="시나리오 블록과 코드 에디터 분할 비율 조절"
-                    controlsId="pane-blocks"
-                    onChange={setBlocksRatio}
-                  />
-                )}
-
-                {(editorMode === "split" || editorMode === "code") && (
-                  <div className="flex-1 min-w-0 min-h-0 overflow-hidden">
-                    <CodeEditor />
-                  </div>
-                )}
-              </div>
-            </section>
-
-            {inspectorOpen && (
-              <>
-                <SplitHandle
-                  orientation="vertical"
-                  invert
-                  value={inspectorWidth}
-                  min={LAYOUT_BOUNDS.inspectorWidth.min}
-                  max={LAYOUT_BOUNDS.inspectorWidth.max}
-                  defaultValue={LAYOUT_DEFAULTS.inspectorWidth}
-                  ariaLabel="우측 속성 인스펙터 너비 조절"
-                  controlsId="pane-inspector"
-                  onChange={setInspectorWidth}
-                  onToggleCollapse={toggleInspector}
-                />
-                <InspectorPanel width={inspectorWidth} />
-              </>
-            )}
-          </>
-        )}
-
+        {activeWorkspace === "editor" && <DockRenderer />}
         {activeWorkspace === "graph" && <FlowGraphView />}
         {activeWorkspace === "learn" && <LearningHub />}
       </main>
 
-      <RunConsole />
+      <StatusBar />
 
       <CommandPalette />
       <ContextMenu />
       <SettingsModal />
       <ImageLightboxModal />
 
-      {/* Screen reader polite live region */}
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}
       </div>

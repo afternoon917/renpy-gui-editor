@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { computeRovingIndex, isImeComposing } from "./a11y";
 import { parsePaletteQuery, scoreMatch } from "./commands";
-import { clampNum, LAYOUT_BOUNDS, LAYOUT_DEFAULTS } from "../store/layoutStore";
+import { clampNum } from "../store/layoutStore";
 
 describe("desktop editor ergonomics helpers", () => {
   it("computes vertical, horizontal, and row-major grid roving indices cleanly", () => {
@@ -43,11 +43,10 @@ describe("desktop editor ergonomics helpers", () => {
   });
 
   it("clamps pane layout dimensions within configured bounds", () => {
-    expect(clampNum(100, LAYOUT_BOUNDS.sidebarWidth.min, LAYOUT_BOUNDS.sidebarWidth.max)).toBe(180);
-    expect(clampNum(999, LAYOUT_BOUNDS.sidebarWidth.min, LAYOUT_BOUNDS.sidebarWidth.max)).toBe(420);
-    expect(clampNum(Number.NaN, LAYOUT_BOUNDS.blocksRatio.min, LAYOUT_BOUNDS.blocksRatio.max)).toBe(22);
-    expect(LAYOUT_DEFAULTS.stageHeight).toBeLessThanOrEqual(LAYOUT_BOUNDS.stageHeight.max);
-    expect(LAYOUT_DEFAULTS.stageHeight).toBeGreaterThanOrEqual(LAYOUT_BOUNDS.stageHeight.min);
+    expect(clampNum(100, 180, 420)).toBe(180);
+    expect(clampNum(999, 180, 420)).toBe(420);
+    expect(clampNum(Number.NaN, 22, 75)).toBe(22);
+    expect(clampNum(55.6, 22, 75)).toBe(56);
   });
 
   it("detects Korean IME composition reliably", () => {

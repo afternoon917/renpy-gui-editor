@@ -2,25 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { isImeComposing } from "../lib/a11y";
 import type { BlockKind, MenuChoice } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
-import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
 
 const TRANSITIONS = ["", "dissolve", "fade", "vpunch", "hpunch", "Pixellate(1.0, 5)"];
 const POSITIONS = ["", "left", "center", "right", "truecenter"];
 
-interface InspectorPanelProps {
-  width: number;
-}
-
-export function InspectorPanel({ width }: InspectorPanelProps) {
-  const { blocks, selectedBlockIndex, projectIndex, applyEdit } = useEditorStore();
-  const toggleInspector = useLayoutStore((s) => s.toggleInspector);
+export function InspectorPanel() {
+  const { blocks, selectedBlockIndex, projectIndex, applyEdit, selectBlock } = useEditorStore();
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
   const announce = useUiOverlayStore((s) => s.announce);
 
-  const panelRef = useRef<HTMLElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const block = selectedBlockIndex !== null ? blocks[selectedBlockIndex] : undefined;
 
   const [rawDraft, setRawDraft] = useState("");
@@ -88,17 +82,11 @@ export function InspectorPanel({ width }: InspectorPanelProps) {
 
   if (!block) {
     return (
-      <aside
-        id="pane-inspector"
-        data-pane-region="inspector"
-        aria-label="속성 인스펙터"
-        style={{ width }}
-        className="shrink-0 win98-panel p-2 flex flex-col items-center justify-center text-center text-[11px] ui-muted"
-      >
+      <div className="w-full h-full bg-[var(--ui-surface)] p-2 flex flex-col items-center justify-center text-center text-[11px] ui-muted">
         <SilkIcon name="wrench" size={16} className="mb-1.5" />
         <p>블록 또는 코드 줄을 선택하면</p>
         <p>속성을 편집할 수 있습니다.</p>
-      </aside>
+      </div>
     );
   }
 
@@ -160,12 +148,24 @@ export function InspectorPanel({ width }: InspectorPanelProps) {
     }
   };
 
-  const onPanelKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+  const onPanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return;
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
       if ((e.target as HTMLElement)?.id === "inspector-raw-textarea") commitRaw();
       else commitStructured();
+      return;
+    }
+    if (e.altKey && (e.key === "PageUp" || e.key === "PageDown")) {
+      e.preventDefault();
+      const idx = selectedBlockIndex ?? 0;
+      const next = e.key === "PageUp" ? Math.max(0, idx - 1) : Math.min(blocks.length - 1, idx + 1);
+      if (next !== idx) {
+        selectBlock(next);
+        window.setTimeout(() => {
+          panelRef.current?.querySelector<HTMLElement>('[data-inspector-primary="1"]')?.focus();
+        }, 20);
+      }
       return;
     }
     if (e.key === "Escape") {
@@ -184,38 +184,12 @@ export function InspectorPanel({ width }: InspectorPanelProps) {
   const audioFiles = (projectIndex?.audio ?? []).map((a) => a.rel_path);
 
   return (
-    <aside
-      id="pane-inspector"
+    <div
       ref={panelRef}
-      data-pane-region="inspector"
-      aria-label="속성 인스펙터"
-      style={{ width }}
       onKeyDown={onPanelKeyDown}
-      className="shrink-0 win98-panel flex flex-col min-h-0 p-1 gap-1"
+      className="w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] flex flex-col p-1 overflow-hidden"
     >
-      <div className="win98-titlebar-sm flex items-center justify-between gap-1 shrink-0">
-        <span className="inline-flex items-center gap-1 truncate">
-          <SilkIcon name="wrench" size={12} />
-          속성 인스펙터
-        </span>
-        <div className="flex items-center gap-1 shrink-0">
-          <span className="text-[9.5px] font-mono font-normal opacity-90">
-            L{block.start_line}
-            {block.end_line !== block.start_line ? `–${block.end_line}` : ""}
-          </span>
-          <button
-            type="button"
-            onClick={toggleInspector}
-            aria-label="속성 인스펙터 닫기"
-            title="닫기 (Ctrl+Alt+B)"
-            className="win98-plain-btn px-1 text-[12px] leading-none opacity-85 hover:opacity-100"
-          >
-            ×
-          </button>
-        </div>
-      </div>
-
-      <div className="flex-1 overflow-y-auto p-1.5 space-y-2 text-[11px]">
+      <div className="flex-1 overflow-y-auto p-1 space-y-2 text-[11px]">
         {k.type === "dialogue" && (
           <fieldset className="p-2 space-y-2">
             <legend>대사 편집</legend>
@@ -452,7 +426,6 @@ export function InspectorPanel({ width }: InspectorPanelProps) {
           </fieldset>
         )}
 
-        {/* WAI-ARIA Disclosure: Raw Line Patch (collapsed by default for structured blocks) */}
         <div className="border border-[var(--ui-border)] rounded bg-[var(--ui-surface)] overflow-hidden">
           <button
             type="button"
@@ -486,6 +459,6 @@ export function InspectorPanel({ width }: InspectorPanelProps) {
           )}
         </div>
       </div>
-    </aside>
+    </div>
   );
 }

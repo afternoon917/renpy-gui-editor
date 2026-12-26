@@ -8,6 +8,7 @@ import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirro
 import { tags } from "@lezer/highlight";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { getThemeMeta } from "../lib/themes";
+import { getCssZoomFactor } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { RENPY_ASSET_MIME, type DraggedAssetPayload } from "./AssetSidebar";
@@ -157,10 +158,7 @@ export function CodeEditor() {
   const syncingRef = useRef(false);
   const tabFocusModeRef = useRef(false);
 
-  const activeFile = useEditorStore((s) => s.activeFile);
   const content = useEditorStore((s) => s.content);
-  const cursorLine = useEditorStore((s) => s.cursorLine);
-  const cursorCol = useEditorStore((s) => s.cursorCol);
   const jumpRequest = useEditorStore((s) => s.jumpRequest);
   const uiTheme = useEditorStore((s) => s.uiTheme);
   const setContentFromEditor = useEditorStore((s) => s.setContentFromEditor);
@@ -424,10 +422,13 @@ export function CodeEditor() {
       return;
     }
     const { line, indent } = computeDropLine(e.clientX, e.clientY);
+    const z = getCssZoomFactor();
     const popupW = 324;
     const popupH = 320;
-    const x = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - popupW - 12));
-    const y = Math.min(Math.max(8, e.clientY), Math.max(8, window.innerHeight - popupH - 12));
+    const vw = window.innerWidth / z;
+    const vh = window.innerHeight / z;
+    const x = Math.min(Math.max(8, e.clientX / z), Math.max(8, vw - popupW - 12));
+    const y = Math.min(Math.max(8, e.clientY / z), Math.max(8, vh - popupH - 12));
     const assetName =
       payload.kind === "image" ? payload.spec : payload.kind === "audio" ? payload.name : payload.displayName;
     setPendingDrop({
@@ -442,44 +443,20 @@ export function CodeEditor() {
 
   return (
     <div
-      id="pane-code"
       ref={wrapperRef}
       tabIndex={-1}
-      data-pane-region="code"
-      aria-label="Ren'Py 코드 에디터"
       onDragOver={handleDragOver}
       onDragLeave={(e) => {
         if (!wrapperRef.current?.contains(e.relatedTarget as Node)) setDragInfo(null);
       }}
       onDrop={handleDrop}
-      className="relative h-full w-full min-h-0 flex flex-col bg-[var(--ui-surface)] p-0.5 outline-none"
+      className="relative h-full w-full min-h-0 min-w-0 flex flex-col bg-[var(--ui-surface)] p-0.5 outline-none overflow-hidden"
     >
-      <div className="win98-titlebar-inactive px-2 py-0.5 text-[10px] flex items-center justify-between gap-2 shrink-0">
-        <span className="inline-flex items-center gap-1 min-w-0">
-          <SilkIcon name="page_code" size={12} />
-          <span className="font-mono truncate">{activeFile ?? ".rpy 코드"}</span>
-        </span>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="font-mono opacity-85">Ln {cursorLine}, Col {cursorCol}</span>
-          {tabFocusMode && (
-            <span className="px-1 ui-tip text-[9px] font-bold">Tab→포커스</span>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              const view = viewRef.current;
-              if (!view) return;
-              view.focus();
-              openSearchPanel(view);
-            }}
-            className="win98-btn-compact !min-h-[16px] !py-0 !px-1 text-[9.5px]"
-            aria-label="코드 찾기 열기"
-            title="찾기 / 바꾸기 (Ctrl+F / Ctrl+H)"
-          >
-            <SilkIcon name="find" size={10} />
-          </button>
+      {tabFocusMode && (
+        <div className="px-2 py-0.5 ui-tip text-[10px] font-bold flex items-center justify-between shrink-0">
+          <span>Tab 키 모드: 포커스 이동 (Ctrl+M 해제)</span>
         </div>
-      </div>
+      )}
 
       {dragInfo && (
         <div className="px-2 py-0.5 ui-tip text-[10px] font-bold flex items-center gap-1 shrink-0">

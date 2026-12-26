@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import * as api from "../lib/api";
+import { ALL_DOCK_PANES, hasPane, PANE_META } from "../lib/dockLayout";
+import { BUILTIN_PRESETS, getBuiltinPreset } from "../lib/dockPresets";
 import { getThemeMeta } from "../lib/themes";
 import { useEditorStore, type WorkspaceTab } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
@@ -16,12 +18,10 @@ export function Toolbar() {
     undoStack,
     redoStack,
     activeWorkspace,
-    editorMode,
     running,
     settings,
     uiTheme,
     setWorkspace,
-    setEditorMode,
     openSettings,
     toggleLightDark,
     openProjectPath,
@@ -35,12 +35,30 @@ export function Toolbar() {
     stopGame,
   } = useEditorStore();
 
-  const { sidebarOpen, inspectorOpen, previewOpen, toggleSidebar, toggleInspector, togglePreview, resetLayout } =
-    useLayoutStore();
+  const {
+    dockTree,
+    activePresetId,
+    customPresets,
+    maximizedPane,
+    applyPreset,
+    togglePane,
+    toggleMaximizePane,
+    resetLayout,
+  } = useLayoutStore();
+  const activePane = useUiOverlayStore((s) => s.activePane);
   const openPalette = useUiOverlayStore((s) => s.openPalette);
 
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const themeMeta = getThemeMeta(uiTheme);
+
+  const sidebarOpen = hasPane(dockTree, "sidebar");
+  const previewOpen = hasPane(dockTree, "preview");
+  const inspectorOpen = hasPane(dockTree, "inspector");
+
+  const activePresetLabel =
+    (activePresetId && getBuiltinPreset(activePresetId)?.shortName) ||
+    (activePresetId && customPresets.find((p) => p.id === activePresetId)?.name) ||
+    "사용자";
 
   const handleOpenFolder = async () => {
     const selected = await api.pickProjectFolder();
@@ -51,7 +69,6 @@ export function Toolbar() {
     }
   };
 
-  // Single tab-stop roving focus across horizontal toolbar controls (APG Toolbar Pattern)
   const onToolbarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return;
     if ((e.target as HTMLElement)?.closest('[role="menu"]')) return;
@@ -82,8 +99,7 @@ export function Toolbar() {
       e.preventDefault();
       e.stopPropagation();
       setWorkspace(tabs[next]);
-      const btn = toolbarRef.current?.querySelector<HTMLButtonElement>(`[data-ws-tab="${tabs[next]}"]`);
-      btn?.focus();
+      toolbarRef.current?.querySelector<HTMLButtonElement>(`[data-ws-tab="${tabs[next]}"]`)?.focus();
     }
   };
 
@@ -124,11 +140,57 @@ export function Toolbar() {
       icon: "keyboard" as const,
       onSelect: () => openPalette("commands"),
     },
+  ];
+
+  const layoutMenuItems = [
+    ...BUILTIN_PRESETS.map((p) => ({
+      id: `preset-${p.id}`,
+      label: p.name,
+      checked: activePresetId === p.id,
+      onSelect: () => {
+        setWorkspace("editor");
+        applyPreset(p.id);
+      },
+    })),
+    ...(customPresets.length > 0
+      ? [
+          { type: "separator" as const },
+          ...customPresets.map((cp) => ({
+            id: `cp-${cp.id}`,
+            label: `내 프리셋: ${cp.name} (${Math.round(cp.uiScale * 100)}%)`,
+            checked: activePresetId === cp.id,
+            onSelect: () => {
+              setWorkspace("editor");
+              applyPreset(cp.id);
+            },
+          })),
+        ]
+      : []),
+    { type: "separator" as const },
+    ...ALL_DOCK_PANES.map((paneId) => ({
+      id: `pane-toggle-${paneId}`,
+      label: `창 표시: ${PANE_META[paneId].title}`,
+      checked: hasPane(dockTree, paneId),
+      onSelect: () => togglePane(paneId),
+    })),
     { type: "separator" as const },
     {
-      id: "reset-layout",
-      label: "패널 크기 및 레이아웃 초기화",
+      id: "maximize-active",
+      label: maximizedPane ? "최대화 창 복원" : `현재 창 최대화 (${PANE_META[activePane].shortTitle})`,
+      shortcut: "Ctrl+Shift+M",
+      icon: "application_side_expand" as const,
+      onSelect: () => toggleMaximizePane(activePane),
+    },
+    {
+      id: "save-preset-dlg",
+      label: "현재 배치 저장 / UI 배율 설정...",
       icon: "layout" as const,
+      onSelect: () => openSettings("layout"),
+    },
+    {
+      id: "reset-layout",
+      label: "기본 레이아웃 복원",
+      icon: "arrow_refresh" as const,
       onSelect: resetLayout,
     },
   ];
@@ -195,7 +257,7 @@ export function Toolbar() {
           <MenuButton
             label="파일"
             ariaLabel="파일 메뉴"
-            title="파일 및 레이아웃 메뉴"
+            title="파일 메뉴"
             icon="folder"
             items={fileMenuItems}
             className="win98-btn-compact !min-h-[24px] !px-2 shrink-0"
@@ -238,7 +300,7 @@ export function Toolbar() {
           <button
             type="button"
             onClick={() => openPalette("files")}
-            className="win98-plain-btn hidden lg:inline-flex items-center gap-1 ml-1 px-2 h-[22px] win98-inset text-[10.5px] font-mono text-[var(--ui-text)] max-w-[190px] truncate ui-row-hover"
+            className="win98-plain-btn hidden lg:inline-flex items-center gap-1 ml-1 px-2 h-[22px] win98-inset text-[10.5px] font-mono text-[var(--ui-text)] max-w-[180px] truncate ui-row-hover"
             title="빠른 파일·라벨 이동 (Ctrl+P)"
           >
             <SilkIcon name="page_white_code" size={12} />
@@ -271,7 +333,7 @@ export function Toolbar() {
           })}
         </div>
 
-        {/* Right: Palette + Mode + Panel Toggles + Run Split-Control + Theme/Settings */}
+        {/* Right: Palette + Layout Presets + Quick Pane Toggles + Run Split + Theme/Settings */}
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
@@ -288,55 +350,43 @@ export function Toolbar() {
           {activeWorkspace === "editor" && (
             <>
               <span className="hidden md:block w-px h-4 bg-[var(--ui-border-strong)] mx-0.5 opacity-50" />
-              <div className="hidden md:flex items-center gap-0.5" role="group" aria-label="편집 모드">
-                {(
-                  [
-                    ["split", "분할", "application_view_columns", "Alt+1"],
-                    ["blocks", "블록", "application_view_list", "Alt+2"],
-                    ["code", "코드", "page_code", "Alt+3"],
-                  ] as const
-                ).map(([m, label, icon, sc]) => (
-                  <button
-                    key={m}
-                    type="button"
-                    aria-pressed={editorMode === m}
-                    className={`win98-btn-compact !min-h-[24px] !px-1.5 ${editorMode === m ? "is-active" : ""}`}
-                    onClick={() => setEditorMode(m)}
-                    title={`${label} 모드 (${sc})`}
-                  >
-                    <SilkIcon name={icon} size={13} />
-                    <span className="hidden xl:inline">{label}</span>
-                  </button>
-                ))}
-              </div>
+              <MenuButton
+                label={activePresetLabel}
+                ariaLabel="레이아웃 프리셋 및 창 표시 메뉴"
+                title="레이아웃 프리셋 · 사용자 배치 저장 · 7개 창 복원"
+                icon="layout"
+                align="right"
+                items={layoutMenuItems}
+                className="win98-btn-compact !min-h-[24px] !px-2 shrink-0"
+              />
 
-              <div className="hidden sm:flex items-center gap-0.5" role="group" aria-label="패널 표시">
+              <div className="hidden sm:flex items-center gap-0.5" role="group" aria-label="빠른 창 토글">
                 <button
                   type="button"
-                  aria-label="좌측 탐색기 패널 토글"
+                  aria-label="탐색기 창 토글"
                   aria-pressed={sidebarOpen}
-                  title="좌측 탐색기 토글 (Ctrl+B)"
-                  onClick={toggleSidebar}
+                  title="탐색기 토글 (Ctrl+B)"
+                  onClick={() => togglePane("sidebar")}
                   className={`win98-btn-compact !min-h-[24px] !px-1.5 ${sidebarOpen ? "is-active" : ""}`}
                 >
                   <SilkIcon name="application_side_expand" size={13} />
                 </button>
                 <button
                   type="button"
-                  aria-label="장면 프리뷰 토글"
+                  aria-label="장면 프리뷰 창 토글"
                   aria-pressed={previewOpen}
-                  title="16:9 장면 프리뷰 접기/펼치기 (Ctrl+Alt+P)"
-                  onClick={togglePreview}
+                  title="장면 프리뷰 토글 (Ctrl+Alt+P)"
+                  onClick={() => togglePane("preview")}
                   className={`win98-btn-compact !min-h-[24px] !px-1.5 ${previewOpen ? "is-active" : ""}`}
                 >
                   <SilkIcon name="eye" size={13} />
                 </button>
                 <button
                   type="button"
-                  aria-label="속성 인스펙터 패널 토글"
+                  aria-label="속성 인스펙터 창 토글"
                   aria-pressed={inspectorOpen}
-                  title="우측 속성 인스펙터 토글 (Ctrl+Alt+B)"
-                  onClick={toggleInspector}
+                  title="속성 인스펙터 토글 (Ctrl+Alt+B)"
+                  onClick={() => togglePane("inspector")}
                   className={`win98-btn-compact !min-h-[24px] !px-1.5 ${inspectorOpen ? "is-active" : ""}`}
                 >
                   <SilkIcon name="application_side_contract" size={13} />
@@ -347,7 +397,6 @@ export function Toolbar() {
 
           <span className="w-px h-4 bg-[var(--ui-border-strong)] mx-0.5 opacity-50" />
 
-          {/* Run Split Control */}
           <div className="inline-flex items-center">
             {running ? (
               <button
@@ -399,8 +448,8 @@ export function Toolbar() {
             type="button"
             className="win98-btn-compact !min-h-[24px] !px-1.5"
             onClick={() => openSettings("theme")}
-            aria-label="테마 및 엔진 설정 열기"
-            title="테마 / 엔진 설정 (Ctrl+,)"
+            aria-label="테마 및 레이아웃 설정 열기"
+            title="테마 / 화면 · 레이아웃 / 엔진 설정 (Ctrl+,)"
           >
             <SilkIcon name="cog" size={13} />
           </button>

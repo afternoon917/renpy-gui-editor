@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../../lib/a11y";
+import { getCssZoomFactor } from "../../lib/uiScale";
 import { type ContextMenuItem, useUiOverlayStore } from "../../store/uiOverlayStore";
 import { SilkIcon } from "../SilkIcon";
 
@@ -20,9 +21,14 @@ export function ContextMenu() {
 
   useLayoutEffect(() => {
     if (!contextMenu || !menuRef.current) return;
+    const z = getCssZoomFactor();
     const rect = menuRef.current.getBoundingClientRect();
-    const x = Math.min(Math.max(6, contextMenu.x), Math.max(6, window.innerWidth - rect.width - 8));
-    const y = Math.min(Math.max(6, contextMenu.y), Math.max(6, window.innerHeight - rect.height - 8));
+    const mw = rect.width / z;
+    const mh = rect.height / z;
+    const vw = window.innerWidth / z;
+    const vh = window.innerHeight / z;
+    const x = Math.min(Math.max(6, contextMenu.x / z), Math.max(6, vw - mw - 8));
+    const y = Math.min(Math.max(6, contextMenu.y / z), Math.max(6, vh - mh - 8));
     setCoords({ x, y });
   }, [contextMenu]);
 

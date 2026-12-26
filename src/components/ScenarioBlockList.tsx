@@ -73,7 +73,7 @@ function summarizeBlock(block: ScriptBlock): string {
 
 export function ScenarioBlockList() {
   const { blocks, selectedBlockIndex, cursorLine, projectIndex, selectBlock, applyEdit } = useEditorStore();
-  const setInspectorOpen = useLayoutStore((s) => s.setInspectorOpen);
+  const ensurePaneVisible = useLayoutStore((s) => s.ensurePaneVisible);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
@@ -159,7 +159,7 @@ export function ScenarioBlockList() {
 
   const focusInspectorFor = (idx: number) => {
     selectBlock(idx);
-    setInspectorOpen(true);
+    ensurePaneVisible("inspector");
     window.setTimeout(() => requestFocus("inspector"), 20);
   };
 
@@ -379,20 +379,7 @@ export function ScenarioBlockList() {
   ];
 
   return (
-    <div
-      id="pane-blocks"
-      data-pane-region="blocks"
-      aria-label="시나리오 블록 편집기"
-      className="flex flex-col h-full min-h-0 bg-[var(--ui-surface)] p-0.5 gap-0.5"
-    >
-      <div className="win98-titlebar-inactive px-2 py-0.5 text-[10px] flex items-center justify-between shrink-0">
-        <span className="inline-flex items-center gap-1">
-          <SilkIcon name="application_view_list" size={12} />
-          시나리오 블록
-        </span>
-        <span className="font-mono opacity-85">{blocks.length}개 · Alt+↑↓ 이동</span>
-      </div>
-
+    <div className="flex flex-col w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] p-0.5 gap-0.5 overflow-hidden">
       {/* Decluttered 1-row quick insert bar */}
       <div className="px-1 py-1 flex items-center gap-1 shrink-0 border-b border-[var(--ui-border)] overflow-x-auto">
         <button

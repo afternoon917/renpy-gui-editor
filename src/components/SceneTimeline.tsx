@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isImeComposing } from "../lib/a11y";
+import { isImeComposing, isTextInputElement } from "../lib/a11y";
 import { buildTimelineData, type TimelineFlag } from "../lib/timeline";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
@@ -19,10 +19,10 @@ export function SceneTimeline() {
     setAutoPlaying,
   } = useEditorStore();
 
-  const previewOpen = useLayoutStore((s) => s.previewOpen);
-  const togglePreview = useLayoutStore((s) => s.togglePreview);
+  const togglePane = useLayoutStore((s) => s.togglePane);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
+  const announce = useUiOverlayStore((s) => s.announce);
 
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
@@ -50,11 +50,8 @@ export function SceneTimeline() {
     const timer = window.setInterval(() => {
       const state = useEditorStore.getState();
       const nextFlag = data.flags.find((f) => f.line > state.cursorLine);
-      if (nextFlag) {
-        state.setCursorLine(nextFlag.line);
-      } else {
-        state.setAutoPlaying(false);
-      }
+      if (nextFlag) state.setCursorLine(nextFlag.line);
+      else state.setAutoPlaying(false);
     }, 1400);
     return () => window.clearInterval(timer);
   }, [autoPlaying, data.flags]);
@@ -68,17 +65,32 @@ export function SceneTimeline() {
     setCursorLine(targetLine);
   };
 
-  const jumpPrevFlag = () => {
+  const jumpPrevFlag = (visualOnly = false) => {
     const cur = useEditorStore.getState().cursorLine;
-    const prev = [...data.flags].reverse().find((f) => f.line < cur);
+    const pool = visualOnly ? data.flags.filter((f) => f.isVisualTransition) : data.flags;
+    const prev = [...pool].reverse().find((f) => f.line < cur);
     if (prev) setCursorLine(prev.line);
-    else if (data.flags[0]) setCursorLine(data.flags[0].line);
+    else if (pool[0]) setCursorLine(pool[0].line);
   };
 
-  const jumpNextFlag = () => {
+  const jumpNextFlag = (visualOnly = false) => {
     const cur = useEditorStore.getState().cursorLine;
-    const next = data.flags.find((f) => f.line > cur);
+    const pool = visualOnly ? data.flags.filter((f) => f.isVisualTransition) : data.flags;
+    const next = pool.find((f) => f.line > cur);
     if (next) setCursorLine(next.line);
+  };
+
+  const cycleFilter = () => {
+    const order: ("all" | "visual" | "dialogue")[] = ["all", "visual", "dialogue"];
+    const next = order[(order.indexOf(timelineFilter) + 1) % order.length];
+    setTimelineFilter(next);
+    announce(`타임라인 필터: ${next === "all" ? "전체 플래그" : next === "visual" ? "시각 전환만" : "대사+전환"}`);
+  };
+
+  const toggleScope = () => {
+    const next = timelineScope === "file" ? "label" : "file";
+    setTimelineScope(next);
+    announce(`타임라인 범위: ${next === "file" ? "파일 전체" : "현재 라벨"}`);
   };
 
   const activeFlag = useMemo(() => {
@@ -91,25 +103,28 @@ export function SceneTimeline() {
 
   const onTrackKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const cur = useEditorStore.getState().cursorLine;
-    if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+
+    // v0.5: Left/Right move between events (flags); Shift+Left/Right step ±1 line; Up/Down jump visual transitions
+    if (e.key === "ArrowLeft") {
       e.preventDefault();
       e.stopPropagation();
-      if (e.shiftKey) jumpPrevFlag();
-      else setCursorLine(Math.max(data.rangeStartLine, cur - 1));
-    } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+      if (e.shiftKey) setCursorLine(Math.max(data.rangeStartLine, cur - 1));
+      else jumpPrevFlag(false);
+    } else if (e.key === "ArrowRight") {
       e.preventDefault();
       e.stopPropagation();
-      if (e.shiftKey) jumpNextFlag();
-      else setCursorLine(Math.min(data.rangeEndLine, cur + 1));
-    } else if (e.key === "PageDown") {
+      if (e.shiftKey) setCursorLine(Math.min(data.rangeEndLine, cur + 1));
+      else jumpNextFlag(false);
+    } else if (e.key === "ArrowUp" || e.key === "PageDown") {
       e.preventDefault();
       e.stopPropagation();
-      jumpPrevFlag();
-    } else if (e.key === "PageUp") {
+      jumpPrevFlag(true);
+    } else if (e.key === "ArrowDown" || e.key === "PageUp") {
       e.preventDefault();
       e.stopPropagation();
-      jumpNextFlag();
+      jumpNextFlag(true);
     } else if (e.key === "Home") {
       e.preventDefault();
       e.stopPropagation();
@@ -122,6 +137,14 @@ export function SceneTimeline() {
       e.preventDefault();
       e.stopPropagation();
       setAutoPlaying(!useEditorStore.getState().autoPlaying);
+    } else if (e.key.toLowerCase() === "s" && !isTextInputElement(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleScope();
+    } else if (e.key.toLowerCase() === "v" && !isTextInputElement(e.target)) {
+      e.preventDefault();
+      e.stopPropagation();
+      cycleFilter();
     } else if ((e.shiftKey && e.key === "F10") || e.key === "ContextMenu") {
       e.preventDefault();
       const rect = trackRef.current?.getBoundingClientRect();
@@ -136,8 +159,10 @@ export function SceneTimeline() {
       label: "타임라인 메뉴",
       triggerEl,
       items: [
-        { id: "tl-prev", label: "이전 플래그로 이동", shortcut: "Shift+←", icon: "resultset_previous", onSelect: jumpPrevFlag },
-        { id: "tl-next", label: "다음 플래그로 이동", shortcut: "Shift+→", icon: "resultset_next", onSelect: jumpNextFlag },
+        { id: "tl-prev", label: "이전 이벤트로 이동", shortcut: "←", icon: "resultset_previous", onSelect: () => jumpPrevFlag(false) },
+        { id: "tl-next", label: "다음 이벤트로 이동", shortcut: "→", icon: "resultset_next", onSelect: () => jumpNextFlag(false) },
+        { id: "tl-vprev", label: "이전 시각 전환 이동", shortcut: "↑", icon: "flag_green", onSelect: () => jumpPrevFlag(true) },
+        { id: "tl-vnext", label: "다음 시각 전환 이동", shortcut: "↓", icon: "flag_blue", onSelect: () => jumpNextFlag(true) },
         {
           id: "tl-play",
           label: autoPlaying ? "자동 미리보기 정지" : "자동 미리보기 재생",
@@ -146,50 +171,29 @@ export function SceneTimeline() {
           onSelect: () => setAutoPlaying(!autoPlaying),
         },
         { type: "separator" },
-        { id: "tl-scope-file", label: "범위: 파일 전체", checked: timelineScope === "file", onSelect: () => setTimelineScope("file") },
-        { id: "tl-scope-label", label: "범위: 현재 라벨", checked: timelineScope === "label", onSelect: () => setTimelineScope("label") },
+        { id: "tl-scope-file", label: "범위: 파일 전체 (S)", checked: timelineScope === "file", onSelect: () => setTimelineScope("file") },
+        { id: "tl-scope-label", label: "범위: 현재 라벨 (S)", checked: timelineScope === "label", onSelect: () => setTimelineScope("label") },
         { type: "separator" },
-        { id: "tl-filter-all", label: "필터: 전체 플래그", checked: timelineFilter === "all", onSelect: () => setTimelineFilter("all") },
-        { id: "tl-filter-visual", label: "필터: 시각 전환만", checked: timelineFilter === "visual", onSelect: () => setTimelineFilter("visual") },
-        { id: "tl-filter-dlg", label: "필터: 대사+전환", checked: timelineFilter === "dialogue", onSelect: () => setTimelineFilter("dialogue") },
+        { id: "tl-filter-all", label: "필터: 전체 플래그 (V)", checked: timelineFilter === "all", onSelect: () => setTimelineFilter("all") },
+        { id: "tl-filter-visual", label: "필터: 시각 전환만 (V)", checked: timelineFilter === "visual", onSelect: () => setTimelineFilter("visual") },
+        { id: "tl-filter-dlg", label: "필터: 대사+전환 (V)", checked: timelineFilter === "dialogue", onSelect: () => setTimelineFilter("dialogue") },
         { type: "separator" },
-        {
-          id: "tl-preview-toggle",
-          label: previewOpen ? "16:9 장면 프리뷰 접기" : "16:9 장면 프리뷰 펼치기",
-          shortcut: "Ctrl+Alt+P",
-          icon: "eye",
-          onSelect: togglePreview,
-        },
+        { id: "tl-preview-toggle", label: "장면 프리뷰 표시 토글", shortcut: "Ctrl+Alt+P", icon: "eye", onSelect: () => togglePane("preview") },
       ],
     });
   };
 
   return (
-    <div className="shrink-0 win98-panel px-2 py-1 select-none flex flex-col gap-1">
-      {/* Compact single control strip */}
-      <div className="flex items-center justify-between gap-2 text-[11px] min-w-0">
+    <div className="w-full h-full min-h-0 bg-[var(--ui-surface)] px-2 py-1 select-none flex flex-col justify-center gap-1 overflow-hidden">
+      {/* Compact control strip */}
+      <div className="flex items-center justify-between gap-2 text-[11px] min-w-0 shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            className={`win98-btn-compact !min-h-[20px] !px-1.5 ${previewOpen ? "is-active" : ""}`}
-            onClick={togglePreview}
-            aria-label={previewOpen ? "장면 프리뷰 접기" : "장면 프리뷰 펼치기"}
-            aria-pressed={previewOpen}
-            title="16:9 장면 프리뷰 접기/펼치기 (Ctrl+Alt+P)"
-          >
-            <SilkIcon name="eye" size={12} />
-          </button>
-          <span className="font-bold text-[var(--ui-accent)] inline-flex items-center gap-1">
-            <SilkIcon name="timeline_marker" size={13} />
-            타임라인
-          </span>
           <span className="px-1.5 py-0.5 win98-inset text-[9.5px] font-mono leading-none">
             {data.scopeLabel} · L{cursorLine}/{data.rangeEndLine} · {data.flags.length}개
           </span>
         </div>
 
-        {/* Dedicated hovered / active flag info slot (replaces bottom legend strip) */}
-        <div className="flex-1 min-w-[80px] flex justify-center overflow-hidden">
+        <div className="flex-1 min-w-[60px] flex justify-center overflow-hidden">
           {displayInfo && (
             <div className="px-1.5 py-0.5 ui-tip text-[10px] truncate max-w-full leading-none">
               <b>L{displayInfo.line}</b> [{displayInfo.title}] {displayInfo.detail}
@@ -201,9 +205,9 @@ export function SceneTimeline() {
           <button
             type="button"
             className="win98-btn-compact !min-h-[20px] !px-1.5"
-            onClick={jumpPrevFlag}
-            aria-label="이전 플래그로 이동"
-            title="이전 전환 플래그 (Shift+← / 휠 ↑)"
+            onClick={() => jumpPrevFlag(false)}
+            aria-label="이전 이벤트로 이동"
+            title="이전 이벤트 (← / 휠 ↑)"
           >
             <SilkIcon name="resultset_previous" size={11} />
           </button>
@@ -219,9 +223,9 @@ export function SceneTimeline() {
           <button
             type="button"
             className="win98-btn-compact !min-h-[20px] !px-1.5"
-            onClick={jumpNextFlag}
-            aria-label="다음 플래그로 이동"
-            title="다음 전환 플래그 (Shift+→ / 휠 ↓)"
+            onClick={() => jumpNextFlag(false)}
+            aria-label="다음 이벤트로 이동"
+            title="다음 이벤트 (→ / 휠 ↓)"
           >
             <SilkIcon name="resultset_next" size={11} />
           </button>
@@ -231,6 +235,7 @@ export function SceneTimeline() {
             value={timelineScope}
             onChange={(e) => setTimelineScope(e.target.value as "label" | "file")}
             className="h-[20px] pl-1 pr-5 w-[84px] shrink-0 text-[10.5px] leading-none"
+            title="범위 전환 (S)"
           >
             <option value="file">파일 전체</option>
             <option value="label">현재 라벨</option>
@@ -240,7 +245,8 @@ export function SceneTimeline() {
             aria-label="타임라인 플래그 필터"
             value={timelineFilter}
             onChange={(e) => setTimelineFilter(e.target.value as "all" | "visual" | "dialogue")}
-            className="h-[20px] pl-1 pr-5 w-[92px] shrink-0 text-[10.5px] leading-none"
+            className="h-[20px] pl-1 pr-5 w-[90px] shrink-0 text-[10.5px] leading-none"
+            title="필터 순환 (V)"
           >
             <option value="all">전체 플래그</option>
             <option value="visual">시각 전환</option>
@@ -260,27 +266,29 @@ export function SceneTimeline() {
         aria-valuemax={data.rangeEndLine}
         aria-valuenow={cursorLine}
         aria-valuetext={`${data.scopeLabel}, ${cursorLine}번 줄${activeFlag ? `, ${activeFlag.title}` : ""}`}
-        title="드래그·방향키: 줄 이동 · Shift+방향키·마우스 휠: 플래그 이동 · Space: 자동 재생 · 우클릭: 메뉴"
+        title="←/→: 이벤트 이동 · Shift+←/→: 1줄 · ↑/↓: 시각 전환 · Space: 재생 · S: 범위 · V: 필터"
         onKeyDown={onTrackKeyDown}
         onWheel={(e) => {
+          if (e.ctrlKey || e.metaKey) return; // Allow Ctrl+Wheel UI Scale!
           e.preventDefault();
           const forward = e.deltaY > 0 || e.deltaX > 0;
           if (e.shiftKey) {
+            const cur = useEditorStore.getState().cursorLine;
             setCursorLine(
               forward
-                ? Math.min(data.rangeEndLine, cursorLine + 1)
-                : Math.max(data.rangeStartLine, cursorLine - 1),
+                ? Math.min(data.rangeEndLine, cur + 1)
+                : Math.max(data.rangeStartLine, cur - 1),
             );
           } else {
-            if (forward) jumpNextFlag();
-            else jumpPrevFlag();
+            if (forward) jumpNextFlag(false);
+            else jumpPrevFlag(false);
           }
         }}
         onContextMenu={(e) => {
           e.preventDefault();
           openTimelineMenu(e.clientX, e.clientY, e.currentTarget);
         }}
-        className="relative h-[34px] win98-inset overflow-visible cursor-ew-resize mx-0.5 ui-focus-inset"
+        className="relative h-[34px] shrink-0 win98-inset overflow-visible cursor-ew-resize mx-0.5 ui-focus-inset"
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           if ((e.target as HTMLElement).closest("[data-flag-pin='1']")) return;
@@ -297,7 +305,6 @@ export function SceneTimeline() {
           draggingRef.current = false;
         }}
       >
-        {/* Background scene color bands */}
         <div className="absolute inset-x-[2px] bottom-[2px] h-[9px] overflow-hidden flex pointer-events-none">
           {data.sceneBands.map((band, i) => (
             <div
@@ -316,7 +323,6 @@ export function SceneTimeline() {
           ))}
         </div>
 
-        {/* Lower rail: dialogue & audio ticks */}
         {lowerFlags.map((flag) => {
           const active = cursorLine >= flag.line && cursorLine <= flag.endLine;
           return (
@@ -335,7 +341,6 @@ export function SceneTimeline() {
           );
         })}
 
-        {/* Upper rail: visual transition flags */}
         {visualFlags.map((flag) => {
           const active = cursorLine >= flag.line && cursorLine <= flag.endLine;
           return (
@@ -359,7 +364,6 @@ export function SceneTimeline() {
           );
         })}
 
-        {/* Playhead needle */}
         <div
           style={{ left: `${playheadPct}%` }}
           className="absolute inset-y-[1px] -translate-x-1/2 w-[2px] bg-[#ff3b30] pointer-events-none z-40"
