@@ -18,9 +18,11 @@ export function RunConsole() {
             <span className="font-bold">실행 콘솔</span>
           </div>
           {running && (
-            <span className="px-1.5 py-0.5 bg-[#008000] text-white text-[10px] font-bold shrink-0">실행 중</span>
+            <span className="px-1.5 py-0.5 bg-[var(--ui-success)] text-white text-[10px] font-bold rounded-sm shrink-0">
+              실행 중
+            </span>
           )}
-          <div className="win98-inset-gray px-2 py-0.5 flex-1 truncate text-[#111]">
+          <div className="win98-inset-gray px-2 py-0.5 flex-1 truncate text-[var(--ui-text)]">
             {statusMessage ?? "준비됨"}
           </div>
         </div>
@@ -45,13 +47,18 @@ export function RunConsole() {
       </div>
 
       {consoleOpen && (
-        <div className="win98-inset flex-1 mx-1 mb-1 overflow-y-auto px-2 py-1 font-mono text-[11px] space-y-0.5 bg-white text-black">
+        <div className="win98-inset flex-1 mx-1 mb-1 overflow-y-auto px-2 py-1 font-mono text-[11px] space-y-0.5 bg-[var(--ui-inset-bg)] text-[var(--ui-text)]">
           {logs.length === 0 ? (
-            <div className="text-[#666]">실행 또는 Lint 로그가 여기에 표시됩니다.</div>
+            <div className="ui-muted">실행 또는 Lint 로그가 여기에 표시됩니다.</div>
           ) : (
             logs.map((entry) => {
               const m = entry.line.match(FILE_LINE_RE);
-              const color = entry.stream === "stderr" ? "text-[#b00000]" : entry.stream === "system" ? "text-[#000080]" : "text-black";
+              const color =
+                entry.stream === "stderr"
+                  ? "text-[var(--ui-danger)]"
+                  : entry.stream === "system"
+                    ? "text-[var(--ui-accent)]"
+                    : "text-[var(--ui-text)]";
               return (
                 <div key={entry.id} className={`${color} whitespace-pre-wrap break-all`}>
                   {m ? (

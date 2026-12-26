@@ -1,8 +1,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "98.css/dist/98.css";
 import "./index.css";
+import "./styles/themes.css";
+import { applyUiTheme } from "./lib/themeEngine";
+import { loadSavedThemeId } from "./lib/themes";
 import { App } from "./App";
+
+applyUiTheme(loadSavedThemeId());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

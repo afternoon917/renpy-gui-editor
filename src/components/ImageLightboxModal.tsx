@@ -85,9 +85,10 @@ export function ImageLightboxModal() {
 
         <div className="window-body flex-1 flex flex-col min-h-0 gap-2 p-2">
           {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[#808080]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[var(--ui-border)]">
             <div className="flex items-center gap-1">
               <button
+                type="button"
                 className={`win98-btn-compact ${zoom === "fit" ? "is-active" : ""}`}
                 onClick={() => setZoom("fit")}
               >
@@ -96,6 +97,7 @@ export function ImageLightboxModal() {
               {([50, 100, 150] as const).map((pct) => (
                 <button
                   key={pct}
+                  type="button"
                   className={`win98-btn-compact ${zoom === pct ? "is-active" : ""}`}
                   onClick={() => setZoom(pct)}
                 >
@@ -103,6 +105,7 @@ export function ImageLightboxModal() {
                 </button>
               ))}
               <button
+                type="button"
                 className="win98-btn-compact"
                 onClick={() => setZoom((z) => (z === "fit" ? 125 : Math.min(300, z + 25)))}
                 title="확대"
@@ -110,6 +113,7 @@ export function ImageLightboxModal() {
                 <SilkIcon name="zoom_in" size={12} />
               </button>
               <button
+                type="button"
                 className="win98-btn-compact"
                 onClick={() => setZoom((z) => (z === "fit" ? 75 : Math.max(25, z - 25)))}
                 title="축소"
@@ -117,6 +121,7 @@ export function ImageLightboxModal() {
                 <SilkIcon name="zoom_out" size={12} />
               </button>
               <button
+                type="button"
                 className={`win98-btn-compact ${checker ? "is-active" : ""}`}
                 onClick={() => setChecker((c) => !c)}
                 title="투명 배경 격자 토글"
@@ -126,10 +131,11 @@ export function ImageLightboxModal() {
             </div>
 
             <div className="flex items-center gap-1">
-              <button className="win98-btn-compact" onClick={() => void copyTag()}>
+              <button type="button" className="win98-btn-compact" onClick={() => void copyTag()}>
                 <SilkIcon name="page_copy" size={12} /> 태그 복사
               </button>
               <button
+                type="button"
                 className="win98-btn-compact"
                 onClick={() => {
                   void applyEdit(
@@ -149,6 +155,7 @@ export function ImageLightboxModal() {
               {(["left", "center", "right"] as const).map((pos) => (
                 <button
                   key={pos}
+                  type="button"
                   className="win98-btn-compact"
                   onClick={() => {
                     void applyEdit(
@@ -173,7 +180,7 @@ export function ImageLightboxModal() {
           <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-2">
             <div
               className={`md:col-span-8 win98-inset min-h-[320px] max-h-[60vh] overflow-auto flex items-center justify-center p-2 ${
-                checker ? "checkerboard-bg" : "bg-[#1a1a1a]"
+                checker ? "checkerboard-bg" : "bg-[#141720]"
               }`}
             >
               {url ? (
@@ -194,14 +201,14 @@ export function ImageLightboxModal() {
                   className="select-none"
                 />
               ) : (
-                <span className="text-xs text-[#666]">미리보기를 불러올 수 없습니다.</span>
+                <span className="text-xs ui-muted">미리보기를 불러올 수 없습니다.</span>
               )}
             </div>
 
             <div className="md:col-span-4 flex flex-col gap-2 min-h-0">
               <fieldset className="p-2 text-[11px] space-y-1">
                 <legend>이미지 정보</legend>
-                <div><b>태그:</b> <code className="font-mono text-[#000080]">{lightboxImage.spec}</code></div>
+                <div><b>태그:</b> <code className="font-mono text-[var(--ui-accent)]">{lightboxImage.spec}</code></div>
                 <div><b>파일:</b> <span className="font-mono break-all">{lightboxImage.rel_path}</span></div>
                 <div><b>해상도:</b> {naturalSize ? `${naturalSize.w} × ${naturalSize.h} px` : "로딩 중..."}</div>
                 <div><b>분류:</b> {lightboxImage.is_gui ? "GUI 리소스" : "게임 이미지"}</div>
@@ -211,7 +218,7 @@ export function ImageLightboxModal() {
                 <legend>사용된 스크립트 위치 ({usages.length})</legend>
                 <div className="win98-inset flex-1 overflow-y-auto p-1 space-y-1 text-[11px]">
                   {usages.length === 0 ? (
-                    <div className="p-2 text-[#666]">아직 스크립트에서 참조되지 않았습니다.</div>
+                    <div className="p-2 ui-muted">아직 스크립트에서 참조되지 않았습니다.</div>
                   ) : (
                     usages.map((u, i) => (
                       <button
@@ -221,7 +228,7 @@ export function ImageLightboxModal() {
                           void openFile(u.file, u.line);
                           closeImageLightbox();
                         }}
-                        className="win98-plain-btn w-full text-left px-1.5 py-1 hover:bg-[#000080] hover:text-white flex flex-col gap-0.5"
+                        className="win98-plain-btn w-full text-left px-1.5 py-1 text-[var(--ui-text)] hover:bg-[var(--ui-selection-bg)] hover:text-[var(--ui-selection-text)] flex flex-col gap-0.5 rounded-sm"
                       >
                         <span className="font-bold font-mono text-[10px]">
                           {u.file} : L{u.line}

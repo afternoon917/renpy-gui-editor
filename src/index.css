@@ -2,6 +2,75 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* Semantic default tokens (Blades Light fallback before JS applies saved theme) */
+  --ui-bg: #eef1f5;
+  --ui-surface: #f7f9fc;
+  --ui-surface-alt: #ffffff;
+  --ui-inset-bg: #ffffff;
+  --ui-well-bg: #e7ebf1;
+  --ui-text: #23262c;
+  --ui-text-muted: #5a6270;
+  --ui-border: #cfd6e2;
+  --ui-border-strong: #9aa6b8;
+  --ui-accent: #0172ad;
+  --ui-accent-hover: #015887;
+  --ui-accent-text: #ffffff;
+  --ui-selection-bg: #0172ad;
+  --ui-selection-text: #ffffff;
+  --ui-titlebar-bg: linear-gradient(90deg, #0172ad, #0284c7);
+  --ui-titlebar-text: #ffffff;
+  --ui-subbar-bg: #e5eaf2;
+  --ui-subbar-text: #1f2937;
+  --ui-tip-bg: #fef9c3;
+  --ui-tip-text: #3f3600;
+  --ui-tip-border: #d4b94c;
+  --ui-hover-bg: #e6ecf5;
+  --ui-radius: 5px;
+  --ui-radius-sm: 4px;
+  --ui-font: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  --ui-font-mono: ui-monospace, "Cascadia Mono", "Consolas", "D2Coding", monospace;
+  --ui-danger: #c62828;
+  --ui-success: #15803d;
+  --ui-warning: #b45309;
+  --ui-code-bg: #ffffff;
+  --ui-code-text: #1f2937;
+  --ui-code-gutter-bg: #f3f5f8;
+  --ui-code-gutter-text: #64748b;
+  --ui-code-active-line: #e8f3ff;
+  --ui-code-active-gutter: #d6e9ff;
+  --ui-code-selection: #0172ad33;
+  --ui-panel-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --ui-raised-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --ui-inset-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+  --ui-modal-shadow: 0 16px 40px rgba(15, 23, 42, 0.25);
+  --ui-btn-bg: #ffffff;
+  --ui-btn-hover-bg: #eaf2fb;
+  --ui-btn-active-bg: #dce8f5;
+  --ui-btn-text: #1e2430;
+  --ui-btn-border: #c5cedb;
+  --ui-btn-shadow: 0 1px 1px rgba(15, 23, 42, 0.05);
+  --ui-badge-purple: #6b21a8;
+  --ui-badge-green: #166534;
+  --ui-badge-blue: #1e40af;
+  --ui-badge-amber: #92400e;
+  --ui-badge-pink: #9d174d;
+  --ui-badge-orange: #9a3412;
+  --ui-badge-red: #991b1b;
+  --ui-badge-teal: #115e59;
+  --ui-badge-bg: #eef2f6;
+  --ui-badge-border: #cbd5e1;
+  --ui-graph-bg: #eef2f6;
+  --ui-graph-dot: #cbd5e1;
+  --ui-graph-minimap-bg: #f8fafc;
+  --ui-graph-minimap-mask: rgba(1, 114, 173, 0.12);
+  --ui-preview-bg: #141720;
+  --ui-checker-a: #ffffff;
+  --ui-checker-b: #e2e8f0;
+  --ui-kbd-bg: #f1f5f9;
+  --ui-kbd-text: #1e293b;
+}
+
 @layer base {
   html,
   body,
@@ -10,13 +79,12 @@
     width: 100%;
     margin: 0;
     padding: 0;
-    font-family: "Pixelated MS Sans Serif", "Malgun Gothic", "Dotum", "Gulim", Arial, sans-serif;
+    font-family: var(--ui-font);
     font-size: 12px;
-    color: #111111;
-    background-color: #c0c0c0;
+    color: var(--ui-text);
+    background-color: var(--ui-bg);
   }
 
-  /* Restore crisp Tailwind-compatible sizing where 98.css sets overly wide min-width or margins */
   p,
   h1,
   h2,
@@ -33,120 +101,198 @@
   input:not([type]),
   textarea,
   select {
-    font-family: "Pixelated MS Sans Serif", "Malgun Gothic", "Dotum", Arial, sans-serif;
+    font-family: var(--ui-font);
     font-size: 12px;
-    color: #000000;
-    background-color: #ffffff;
+    color: var(--ui-text);
+    background-color: var(--ui-inset-bg);
+    border: 1px solid var(--ui-border-strong);
+    border-radius: var(--ui-radius-sm);
+    box-shadow: var(--ui-inset-shadow);
+    box-sizing: border-box;
+  }
+
+  input[type="text"]:focus,
+  input[type="search"]:focus,
+  input:not([type]):focus,
+  textarea:focus,
+  select:focus {
+    outline: 1px solid var(--ui-accent);
+    outline-offset: -1px;
+  }
+
+  fieldset {
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius);
+    background-color: var(--ui-surface);
+  }
+
+  legend {
+    font-weight: 700;
+    color: var(--ui-text);
+    padding: 0 5px;
+    font-size: 11px;
   }
 
   button {
-    font-family: "Pixelated MS Sans Serif", "Malgun Gothic", "Dotum", Arial, sans-serif;
+    font-family: var(--ui-font);
     font-size: 11px;
-    color: #000000;
+    color: var(--ui-btn-text);
+  }
+
+  code {
+    font-family: var(--ui-font-mono);
   }
 }
 
-/* Windows 98 Authentic Chrome Helpers */
+/* Semantic UI Surface Helpers (keep class names backward-compatible across all 7 themes) */
 .win98-panel {
-  background-color: #c0c0c0;
-  box-shadow:
-    inset -1px -1px #0a0a0a,
-    inset 1px 1px #ffffff,
-    inset -2px -2px #808080,
-    inset 2px 2px #dfdfdf;
+  background-color: var(--ui-surface);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-panel-shadow);
 }
 
 .win98-raised {
-  background-color: #c0c0c0;
-  box-shadow:
-    inset -1px -1px #0a0a0a,
-    inset 1px 1px #dfdfdf,
-    inset -2px -2px #808080,
-    inset 2px 2px #ffffff;
+  background-color: var(--ui-surface-alt);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: var(--ui-raised-shadow);
 }
 
 .win98-inset {
-  background-color: #ffffff;
-  box-shadow:
-    inset -1px -1px #ffffff,
-    inset 1px 1px #808080,
-    inset -2px -2px #dfdfdf,
-    inset 2px 2px #0a0a0a;
+  background-color: var(--ui-inset-bg);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: var(--ui-inset-shadow);
 }
 
 .win98-inset-gray {
-  background-color: #c0c0c0;
-  box-shadow:
-    inset -1px -1px #ffffff,
-    inset 1px 1px #808080;
+  background-color: var(--ui-well-bg);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: var(--ui-inset-shadow);
 }
 
 .win98-titlebar-sm {
-  background: linear-gradient(90deg, #000080, #1084d0);
-  color: #ffffff;
+  background: var(--ui-titlebar-bg);
+  color: var(--ui-titlebar-text);
   font-weight: 700;
   font-size: 11px;
-  padding: 2px 6px;
+  padding: 3px 7px;
   letter-spacing: 0.01em;
+  border-radius: var(--ui-radius-sm) var(--ui-radius-sm) 0 0;
 }
 
 .win98-titlebar-inactive {
-  background: linear-gradient(90deg, #808080, #b5b5b5);
-  color: #dfdfdf;
+  background: var(--ui-subbar-bg);
+  color: var(--ui-subbar-text);
   font-weight: 700;
   font-size: 11px;
-  padding: 2px 6px;
+  padding: 3px 7px;
+  border-bottom: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm) var(--ui-radius-sm) 0 0;
 }
 
-/* Compact beveled Win98 button (overrides 98.css 75px min-width) */
+/* Modal / Floating Window Chrome */
+.window {
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-modal-shadow);
+  padding: 2px;
+}
+
+/* Guard against 7.css `.window { position: relative }` breaking fixed overlays/popups */
+.window.fixed {
+  position: fixed !important;
+}
+
+.title-bar {
+  background: var(--ui-titlebar-bg);
+  color: var(--ui-titlebar-text);
+  font-weight: 700;
+  font-size: 11px;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-radius: var(--ui-radius-sm) var(--ui-radius-sm) 0 0;
+}
+
+.title-bar-text {
+  color: var(--ui-titlebar-text);
+  font-weight: 700;
+}
+
+.title-bar-controls {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.window-body {
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  margin: 0;
+}
+
+/* Compact theme-aware button (overrides 98.css/7.css min-width bloat) */
 button.win98-btn-compact {
   min-width: 0;
-  min-height: 22px;
-  padding: 2px 7px;
+  min-height: 23px;
+  padding: 2px 8px;
   line-height: 1.2;
-  background-color: #c0c0c0;
-  color: #000000;
+  background: var(--ui-btn-bg);
+  color: var(--ui-btn-text);
   text-shadow: none;
-  border: none;
-  box-shadow:
-    inset -1px -1px #0a0a0a,
-    inset 1px 1px #ffffff,
-    inset -2px -2px #808080,
-    inset 2px 2px #dfdfdf;
+  border: 1px solid var(--ui-btn-border);
+  border-radius: var(--ui-radius-sm);
+  box-shadow: var(--ui-btn-shadow);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+button.win98-btn-compact:hover:not(:disabled) {
+  background: var(--ui-btn-hover-bg);
+  border-color: var(--ui-accent);
+  box-shadow: var(--ui-btn-shadow);
 }
 
 button.win98-btn-compact:active:not(:disabled),
 button.win98-btn-compact.is-active {
-  box-shadow:
-    inset -1px -1px #ffffff,
-    inset 1px 1px #0a0a0a,
-    inset -2px -2px #dfdfdf,
-    inset 2px 2px #808080;
-  padding: 3px 6px 1px 8px;
-}
-
-button.win98-btn-compact.is-active {
-  background-color: #d8d8d8;
+  background: var(--ui-btn-active-bg);
+  border-color: var(--ui-accent);
   font-weight: 700;
 }
 
 button.win98-btn-compact:disabled {
-  color: #808080;
-  text-shadow: 1px 1px #ffffff;
+  opacity: 0.5;
   cursor: default;
 }
 
 button.win98-btn-primary {
-  outline: 1px solid #000000;
+  background: var(--ui-accent);
+  color: var(--ui-accent-text);
+  border-color: var(--ui-accent);
   font-weight: 700;
 }
 
-/* Plain unstyled interactive button (protects custom cards, timeline pins, image thumbnails, list rows from 98.css without clobbering Tailwind utilities) */
+button.win98-btn-primary:hover:not(:disabled) {
+  background: var(--ui-accent-hover);
+  border-color: var(--ui-accent-hover);
+  color: var(--ui-accent-text);
+}
+
+/* Plain unstyled interactive button (low specificity so Tailwind bg/text/padding utilities win) */
 button:where(.win98-plain-btn) {
   min-width: 0;
   min-height: 0;
@@ -166,29 +312,83 @@ button.win98-plain-btn:not(:disabled):active {
 }
 
 button:where(.win98-plain-btn):focus-visible {
-  outline: 1px dotted #000000;
+  outline: 1px dotted var(--ui-accent);
   outline-offset: -2px;
+}
+
+/* Semantic UI utility classes for consistent dark/light contrast */
+.ui-selected {
+  background-color: var(--ui-selection-bg);
+  color: var(--ui-selection-text);
+}
+
+.ui-tip {
+  background-color: var(--ui-tip-bg);
+  color: var(--ui-tip-text);
+  border: 1px solid var(--ui-tip-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.ui-badge {
+  background-color: var(--ui-badge-bg);
+  border: 1px solid var(--ui-badge-border);
+  border-radius: var(--ui-radius-sm);
+}
+
+.ui-row-hover:hover {
+  background-color: var(--ui-hover-bg);
+}
+
+.ui-list-item-selected {
+  background-color: var(--ui-selection-bg);
+  color: var(--ui-selection-text);
+  border-color: var(--ui-selection-bg);
+}
+
+.ui-muted {
+  color: var(--ui-text-muted);
+}
+
+.ui-accent-text {
+  color: var(--ui-accent);
+}
+
+.ui-code-chip {
+  background-color: var(--ui-well-bg);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-radius: 3px;
+  padding: 0 4px;
+  font-family: var(--ui-font-mono);
+}
+
+.ui-kbd {
+  background-color: var(--ui-kbd-bg);
+  color: var(--ui-kbd-text);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: 3px;
+  box-shadow: 0 1px 0 var(--ui-border);
 }
 
 /* Checkerboard transparency preview for sprites in Lightbox & Sidebar */
 .checkerboard-bg {
-  background-color: #ffffff;
+  background-color: var(--ui-checker-a);
   background-image:
-    linear-gradient(45deg, #d8d8d8 25%, transparent 25%),
-    linear-gradient(-45deg, #d8d8d8 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #d8d8d8 75%),
-    linear-gradient(-45deg, transparent 75%, #d8d8d8 75%);
+    linear-gradient(45deg, var(--ui-checker-b) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--ui-checker-b) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--ui-checker-b) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--ui-checker-b) 75%);
   background-size: 16px 16px;
   background-position: 0 0, 0 8px, 8px -8px, -8px 0;
 }
 
-/* CodeMirror light Win98 classic IDE styling */
+/* CodeMirror semantic theme integration */
 .cm-editor {
   height: 100%;
-  font-family: "Fixedsys", "Consolas", "Cascadia Mono", "D2Coding", ui-monospace, monospace;
+  font-family: var(--ui-font-mono);
   font-size: 13px;
-  background: #ffffff !important;
-  color: #000000 !important;
+  background: var(--ui-code-bg) !important;
+  color: var(--ui-code-text) !important;
 }
 .cm-editor.cm-focused {
   outline: none;
@@ -197,15 +397,74 @@ button:where(.win98-plain-btn):focus-visible {
   overflow: auto;
 }
 
-/* Protect React Flow control buttons from 98.css min-width bloat */
+/* React Flow control buttons sized consistently across all themes */
 .react-flow__controls button {
   min-width: 26px !important;
   min-height: 26px !important;
   padding: 4px !important;
-  background: #c0c0c0 !important;
-  box-shadow:
-    inset -1px -1px #0a0a0a,
-    inset 1px 1px #ffffff,
-    inset -2px -2px #808080,
-    inset 2px 2px #dfdfdf !important;
+  background: var(--ui-btn-bg) !important;
+  color: var(--ui-btn-text) !important;
+  border: 1px solid var(--ui-btn-border) !important;
+  box-shadow: var(--ui-btn-shadow) !important;
+  text-shadow: none !important;
+}
+
+.react-flow__controls button:hover {
+  background: var(--ui-btn-hover-bg) !important;
+}
+
+.react-flow__controls button svg {
+  fill: currentColor !important;
+}
+
+/* Clean custom Close/Help glyphs for themes without 98.css / 7.css SVG window controls */
+:root:not([data-ui-theme="win98"]):not([data-ui-theme="win7"]) .title-bar-controls button {
+  min-width: 20px;
+  min-height: 20px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ui-titlebar-text);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+:root:not([data-ui-theme="win98"]):not([data-ui-theme="win7"]) .title-bar-controls button:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+:root:not([data-ui-theme="win98"]):not([data-ui-theme="win7"]) .title-bar-controls button[aria-label="Close"]::before {
+  content: "×";
+}
+
+:root:not([data-ui-theme="win98"]):not([data-ui-theme="win7"]) .title-bar-controls button[aria-label="Help"]::before {
+  content: "?";
+  font-size: 11px;
+}
+
+/* Native checkboxes/radios outside 98.css/7.css */
+:root:not([data-ui-theme="win98"]):not([data-ui-theme="win7"]) input[type="checkbox"],
+:root:not([data-ui-theme="win98"]):not([data-ui-theme="win7"]) input[type="radio"] {
+  accent-color: var(--ui-accent);
+  width: 14px;
+  height: 14px;
+  cursor: pointer;
+}
+
+:root:not([data-ui-theme="win98"]):not([data-ui-theme="win7"]) label:empty {
+  display: none;
+}
+
+:root:not([data-ui-theme="win98"]):not([data-ui-theme="win7"]) .field-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }

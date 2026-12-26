@@ -61,7 +61,7 @@ export function InspectorPanel() {
 
   if (!block) {
     return (
-      <aside className="w-[276px] shrink-0 win98-panel p-2 flex flex-col items-center justify-center text-center text-[11px] text-[#555]">
+      <aside className="w-[276px] shrink-0 win98-panel p-2 flex flex-col items-center justify-center text-center text-[11px] ui-muted">
         <SilkIcon name="wrench" size={16} className="mb-1.5" />
         <p>블록 또는 코드 줄을 선택하면</p>
         <p>여기서 속성을 편집할 수 있습니다.</p>

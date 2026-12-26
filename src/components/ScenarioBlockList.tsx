@@ -6,31 +6,31 @@ import { SilkIcon, type SilkIconName } from "./SilkIcon";
 function badgeFor(kind: BlockKind): { label: string; icon: SilkIconName; tint: string } {
   switch (kind.type) {
     case "label":
-      return { label: "라벨", icon: "flag_purple", tint: "text-[#6b0080]" };
+      return { label: "라벨", icon: "flag_purple", tint: "text-[var(--ui-badge-purple)]" };
     case "scene":
-      return { label: "배경", icon: "flag_green", tint: "text-[#006600]" };
+      return { label: "배경", icon: "flag_green", tint: "text-[var(--ui-badge-green)]" };
     case "show":
-      return { label: "등장", icon: "flag_blue", tint: "text-[#000080]" };
+      return { label: "등장", icon: "flag_blue", tint: "text-[var(--ui-badge-blue)]" };
     case "hide":
-      return { label: "퇴장", icon: "user", tint: "text-[#555555]" };
+      return { label: "퇴장", icon: "user", tint: "text-[var(--ui-text-muted)]" };
     case "transition":
-      return { label: "전환", icon: "wand", tint: "text-[#806000]" };
+      return { label: "전환", icon: "wand", tint: "text-[var(--ui-badge-amber)]" };
     case "audio":
-      return { label: kind.channel === "music" ? "BGM" : "SFX", icon: kind.channel === "music" ? "music" : "sound", tint: "text-[#901860]" };
+      return { label: kind.channel === "music" ? "BGM" : "SFX", icon: kind.channel === "music" ? "music" : "sound", tint: "text-[var(--ui-badge-pink)]" };
     case "dialogue":
-      return { label: kind.speaker ?? "나레이션", icon: "comment", tint: "text-[#1e3a8a]" };
+      return { label: kind.speaker ?? "나레이션", icon: "comment", tint: "text-[var(--ui-badge-blue)]" };
     case "menu":
-      return { label: "선택지", icon: "flag_orange", tint: "text-[#b04000]" };
+      return { label: "선택지", icon: "flag_orange", tint: "text-[var(--ui-badge-orange)]" };
     case "jump":
     case "call":
     case "return":
-      return { label: kind.type.toUpperCase(), icon: "flag_red", tint: "text-[#990000]" };
+      return { label: kind.type.toUpperCase(), icon: "flag_red", tint: "text-[var(--ui-badge-red)]" };
     case "define_character":
-      return { label: "캐릭터", icon: "group", tint: "text-[#4b0082]" };
+      return { label: "캐릭터", icon: "group", tint: "text-[var(--ui-badge-purple)]" };
     case "define_image":
-      return { label: "이미지", icon: "image", tint: "text-[#006666]" };
+      return { label: "이미지", icon: "image", tint: "text-[var(--ui-badge-teal)]" };
     default:
-      return { label: "코드", icon: "script_code", tint: "text-[#555555]" };
+      return { label: "코드", icon: "script_code", tint: "text-[var(--ui-text-muted)]" };
   }
 }
 
@@ -116,7 +116,7 @@ export function ScenarioBlockList() {
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[#c0c0c0] p-0.5 gap-0.5">
+    <div className="flex flex-col h-full min-h-0 bg-[var(--ui-surface)] p-0.5 gap-0.5">
       <div className="win98-titlebar-inactive px-2 py-0.5 text-[10px] flex items-center justify-between shrink-0">
         <span className="inline-flex items-center gap-1">
           <SilkIcon name="application_view_list" size={12} />
@@ -126,7 +126,7 @@ export function ScenarioBlockList() {
       </div>
 
       {/* Quick insert bar */}
-      <div className="px-1 py-1 flex flex-wrap items-center gap-1 shrink-0 border-b border-[#808080]">
+      <div className="px-1 py-1 flex flex-wrap items-center gap-1 shrink-0 border-b border-[var(--ui-border)]">
         <button
           type="button"
           className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
@@ -222,26 +222,26 @@ export function ScenarioBlockList() {
               }}
               onClick={() => selectBlock(idx)}
               style={{ marginLeft: `${Math.min(block.indent * 3, 20)}px` }}
-              className={`group px-1.5 py-1 cursor-pointer flex items-center gap-1.5 text-[11px] border ${
+              className={`group px-1.5 py-1 cursor-pointer flex items-center gap-1.5 text-[11px] border rounded-sm ${
                 dropOverIdx === idx
-                  ? "border-t-2 border-t-[#000080] bg-[#dce9ff]"
+                  ? "border-t-2 border-t-[var(--ui-accent)] bg-[var(--ui-hover-bg)]"
                   : isSelected
-                    ? "bg-[#000080] text-white border-[#000080]"
+                    ? "bg-[var(--ui-selection-bg)] text-[var(--ui-selection-text)] border-[var(--ui-selection-bg)]"
                     : isComment
-                      ? "bg-transparent border-transparent text-[#008000] hover:bg-[#f0f0f0]"
-                      : "bg-[#f8f8f8] border-[#d0d0d0] text-black hover:bg-[#e8eff8]"
+                      ? "bg-transparent border-transparent text-[var(--ui-success)] ui-row-hover"
+                      : "bg-[var(--ui-surface-alt)] border-[var(--ui-border)] text-[var(--ui-text)] ui-row-hover"
               }`}
             >
               <span
-                className={`inline-flex items-center gap-0.5 text-[10px] font-bold shrink-0 px-1 border ${
-                  isSelected ? "bg-white/20 text-white border-white/40" : `bg-[#ececec] border-[#b0b0b0] ${tint}`
+                className={`inline-flex items-center gap-0.5 text-[10px] font-bold shrink-0 px-1 border rounded-sm ${
+                  isSelected ? "bg-white/20 text-white border-white/40" : `ui-badge ${tint}`
                 }`}
               >
                 <SilkIcon name={icon} size={11} />
                 {label}
               </span>
               <span className="truncate flex-1">{summary}</span>
-              <span className={`text-[9px] font-mono shrink-0 group-hover:hidden ${isSelected ? "text-white/80" : "text-[#666]"}`}>
+              <span className={`text-[9px] font-mono shrink-0 group-hover:hidden ${isSelected ? "text-white/80" : "ui-muted"}`}>
                 L{block.start_line}
               </span>
               <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">

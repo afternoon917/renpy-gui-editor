@@ -49,10 +49,10 @@ export function App() {
   }, [saveActiveFile, openProjectPath, undo, redo]);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#c0c0c0] text-black overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] overflow-hidden">
       <Toolbar />
 
-      <main className="flex-1 flex min-h-0 overflow-hidden bg-[#c0c0c0]">
+      <main className="flex-1 flex min-h-0 overflow-hidden bg-[var(--ui-bg)]">
         {activeWorkspace === "editor" && (
           <>
             <AssetSidebar />
@@ -65,7 +65,7 @@ export function App() {
                 {(editorMode === "split" || editorMode === "blocks") && (
                   <div
                     className={`min-h-0 overflow-hidden ${
-                      editorMode === "split" ? "w-[44%] border-r-2 border-[#808080]" : "flex-1"
+                      editorMode === "split" ? "w-[44%] border-r border-[var(--ui-border)]" : "flex-1"
                     }`}
                   >
                     <ScenarioBlockList />

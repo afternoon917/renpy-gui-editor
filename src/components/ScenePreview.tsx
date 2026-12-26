@@ -53,7 +53,7 @@ export function ScenePreview() {
   };
 
   return (
-    <div className="shrink-0 win98-panel px-2 py-1.5 border-b border-[#808080] flex items-center justify-center">
+    <div className="shrink-0 win98-panel px-2 py-1.5 flex items-center justify-center">
       <div className="win98-inset p-[2px] w-full max-w-[720px]">
         <div className="relative w-full aspect-video overflow-hidden bg-[#14141c] select-none">
           {/* Background Layer (clickable -> jump to scene line) */}
@@ -92,7 +92,7 @@ export function ScenePreview() {
                 </span>
               )}
               {sceneState?.transition && (
-                <span className="px-1.5 py-0.5 bg-[#ffffe1] text-black border border-black text-[10px] inline-flex items-center gap-1">
+                <span className="px-1.5 py-0.5 ui-tip text-[10px] inline-flex items-center gap-1">
                   <SilkIcon name="wand" size={11} />
                   with {sceneState.transition}
                 </span>
@@ -103,7 +103,7 @@ export function ScenePreview() {
                 type="button"
                 onClick={() => sceneState.bgm_line && setCursorLine(sceneState.bgm_line)}
                 title={sceneState.bgm_line ? `클릭: BGM 코드(L${sceneState.bgm_line})로 이동` : undefined}
-                className="win98-plain-btn pointer-events-auto px-1.5 py-0.5 bg-[#ffffe1] text-black border border-black text-[10px] inline-flex items-center gap-1 max-w-[45%] truncate hover:bg-white"
+                className="win98-plain-btn pointer-events-auto px-1.5 py-0.5 ui-tip text-[10px] inline-flex items-center gap-1 max-w-[45%] truncate hover:opacity-90"
               >
                 <SilkIcon name="music" size={11} />
                 <span className="truncate">{sceneState.bgm_file.split("/").pop()}</span>
@@ -135,7 +135,7 @@ export function ScenePreview() {
                     className="h-full w-auto max-w-[260px] object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.55)] group-hover:outline group-hover:outline-2 group-hover:outline-cyan-300"
                   />
                 ) : (
-                  <div className="mb-24 px-3 py-1.5 bg-[#ffffe1] border border-black text-[11px] text-black">
+                  <div className="mb-24 px-3 py-1.5 ui-tip text-[11px]">
                     {ch.spec}
                   </div>
                 )}
@@ -147,7 +147,7 @@ export function ScenePreview() {
                       openSpriteInLightbox(ch.image_rel_path);
                     }}
                     title="스프라이트 크게 보기"
-                    className="win98-plain-btn absolute top-2 right-2 opacity-0 group-hover:opacity-100 p-1 bg-[#c0c0c0] border border-black shadow"
+                    className="win98-plain-btn absolute top-2 right-2 opacity-0 group-hover:opacity-100 p-1 bg-[var(--ui-surface)] border border-[var(--ui-border-strong)] shadow"
                   >
                     <SilkIcon name="magnifier_zoom_in" size={12} />
                   </button>
@@ -168,7 +168,7 @@ export function ScenePreview() {
                 >
                   <span className="truncate font-bold">{choice.text}</span>
                   {choice.jump_target && (
-                    <span className="text-[10px] text-[#000080] font-mono shrink-0">→ {choice.jump_target}</span>
+                    <span className="text-[10px] text-[var(--ui-accent)] font-mono shrink-0">→ {choice.jump_target}</span>
                   )}
                 </button>
               ))}

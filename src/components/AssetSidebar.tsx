@@ -152,19 +152,19 @@ export function AssetSidebar() {
           ) : (
             <SilkIcon name="picture" size={16} />
           )}
-          <span className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 px-1 py-0.5 bg-[#ffffe1] border border-black text-[9px] flex items-center gap-0.5 shadow-sm transition-opacity">
+          <span className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 px-1 py-0.5 ui-tip text-[9px] flex items-center gap-0.5 shadow-sm transition-opacity">
             <SilkIcon name="magnifier_zoom_in" size={11} />
             확대
           </span>
         </button>
 
         <div className="flex items-center justify-between gap-1 px-0.5">
-          <span className="text-[11px] font-bold font-mono text-[#000080] truncate" title={img.spec}>
+          <span className="text-[11px] font-bold font-mono text-[var(--ui-accent)] truncate" title={img.spec}>
             {img.spec}
           </span>
           <button
             type="button"
-            className="win98-plain-btn p-0.5 hover:bg-[#dfdfdf]"
+            className="win98-plain-btn p-0.5 ui-row-hover rounded-sm"
             onClick={() => openImageLightbox(img)}
             title="이미지 상세 보기"
           >
@@ -216,7 +216,7 @@ export function AssetSidebar() {
 
   return (
     <aside className="w-[264px] shrink-0 win98-panel flex flex-col min-h-0 p-1 gap-1">
-      {/* Win98 Tab Row */}
+      {/* Tab Row */}
       <div className="grid grid-cols-4 gap-0.5 shrink-0">
         {tabs.map((t) => {
           const active = sidebarTab === t.id;
@@ -226,7 +226,7 @@ export function AssetSidebar() {
               type="button"
               onClick={() => setSidebarTab(t.id)}
               className={`win98-btn-compact flex-col !py-1 !px-0.5 !gap-0.5 text-[10px] ${
-                active ? "is-active text-[#000080]" : ""
+                active ? "is-active text-[var(--ui-accent)]" : ""
               }`}
             >
               <SilkIcon name={t.icon} size={14} />
@@ -240,7 +240,7 @@ export function AssetSidebar() {
       <div className="flex-1 min-h-0 overflow-y-auto win98-inset p-1.5 space-y-1.5">
         {sidebarTab === "files" && (
           <div className="space-y-1.5">
-            <div className="text-[10px] font-bold text-[#000080] px-1 flex items-center gap-1 border-b border-[#c0c0c0] pb-1">
+            <div className="text-[10px] font-bold text-[var(--ui-accent)] px-1 flex items-center gap-1 border-b border-[var(--ui-border)] pb-1">
               <SilkIcon name="folder" size={13} />
               <span>game/ 스크립트 ({mainScripts.length})</span>
             </div>
@@ -251,21 +251,23 @@ export function AssetSidebar() {
                   <button
                     type="button"
                     onClick={() => void openFile(script.rel_path)}
-                    className={`win98-plain-btn w-full text-left px-1.5 py-1 text-[11px] flex items-center gap-1.5 ${
-                      isOpen ? "bg-[#000080] text-white font-bold" : "text-black hover:bg-[#dfdfdf]"
+                    className={`win98-plain-btn w-full text-left px-1.5 py-1 text-[11px] flex items-center gap-1.5 rounded-sm ${
+                      isOpen
+                        ? "bg-[var(--ui-selection-bg)] text-[var(--ui-selection-text)] font-bold"
+                        : "text-[var(--ui-text)] ui-row-hover"
                     }`}
                   >
                     <SilkIcon name="page_white_code" size={13} />
                     <span className="truncate">{script.rel_path}</span>
                   </button>
                   {script.labels.length > 0 && (
-                    <div className="pl-4 space-y-0.5 border-l border-dotted border-[#808080] ml-2">
+                    <div className="pl-4 space-y-0.5 border-l border-dotted border-[var(--ui-border-strong)] ml-2">
                       {script.labels.map((lbl) => (
                         <button
                           key={`${script.rel_path}:${lbl.name}:${lbl.line}`}
                           type="button"
                           onClick={() => void openFile(script.rel_path, lbl.line)}
-                          className="win98-plain-btn w-full text-left px-1.5 py-0.5 text-[11px] text-[#333] hover:bg-[#000080] hover:text-white flex items-center justify-between gap-1"
+                          className="win98-plain-btn w-full text-left px-1.5 py-0.5 text-[11px] text-[var(--ui-text-muted)] hover:bg-[var(--ui-selection-bg)] hover:text-[var(--ui-selection-text)] flex items-center justify-between gap-1 rounded-sm"
                         >
                           <span className="flex items-center gap-1 truncate">
                             <SilkIcon name="flag_purple" size={12} />
@@ -281,11 +283,11 @@ export function AssetSidebar() {
             })}
 
             {tlScripts.length > 0 && (
-              <div className="pt-1 border-t border-[#dfdfdf]">
+              <div className="pt-1 border-t border-[var(--ui-border)]">
                 <button
                   type="button"
                   onClick={() => setShowTlScripts((v) => !v)}
-                  className="win98-plain-btn w-full text-left px-1.5 py-1 text-[11px] text-[#444] hover:bg-[#dfdfdf] flex items-center gap-1.5"
+                  className="win98-plain-btn w-full text-left px-1.5 py-1 text-[11px] text-[var(--ui-text-muted)] ui-row-hover flex items-center gap-1.5 rounded-sm"
                 >
                   <SilkIcon name="folder_go" size={13} />
                   <span>번역 파일 tl/ ({tlScripts.length})</span>
@@ -298,8 +300,10 @@ export function AssetSidebar() {
                         key={sc.rel_path}
                         type="button"
                         onClick={() => void openFile(sc.rel_path)}
-                        className={`win98-plain-btn w-full text-left px-1.5 py-0.5 text-[10px] flex items-center gap-1 ${
-                          sc.rel_path === activeFile ? "bg-[#000080] text-white" : "text-[#444] hover:bg-[#dfdfdf]"
+                        className={`win98-plain-btn w-full text-left px-1.5 py-0.5 text-[10px] flex items-center gap-1 rounded-sm ${
+                          sc.rel_path === activeFile
+                            ? "bg-[var(--ui-selection-bg)] text-[var(--ui-selection-text)]"
+                            : "text-[var(--ui-text-muted)] ui-row-hover"
                         }`}
                       >
                         <SilkIcon name="script" size={12} />
@@ -338,7 +342,7 @@ export function AssetSidebar() {
                   type="button"
                   onClick={() => setImageFilter(mode)}
                   className={`win98-btn-compact flex-1 !px-1 !min-h-[20px] text-[10px] ${
-                    imageFilter === mode ? "is-active text-[#000080]" : ""
+                    imageFilter === mode ? "is-active text-[var(--ui-accent)]" : ""
                   }`}
                 >
                   {lbl}
@@ -346,14 +350,14 @@ export function AssetSidebar() {
               ))}
             </div>
 
-            <div className="text-[10px] text-[#555] px-0.5 bg-[#ffffe1] border border-[#b5b58c] py-0.5 px-1">
+            <div className="text-[10px] ui-tip py-0.5 px-1.5">
               클릭: 확대 보기 · 코드로 드래그: 삽입 추천
             </div>
 
             <div className="space-y-2">
               {filteredImages.map((img) => renderImageCard(img))}
               {filteredImages.length === 0 && (
-                <div className="text-center text-[11px] text-[#666] py-6">일치하는 이미지가 없습니다.</div>
+                <div className="text-center text-[11px] ui-muted py-6">일치하는 이미지가 없습니다.</div>
               )}
             </div>
           </div>
@@ -361,7 +365,7 @@ export function AssetSidebar() {
 
         {sidebarTab === "audio" && (
           <div className="space-y-1.5">
-            <div className="text-[10px] font-bold text-[#000080] px-1 border-b border-[#c0c0c0] pb-1">
+            <div className="text-[10px] font-bold text-[var(--ui-accent)] px-1 border-b border-[var(--ui-border)] pb-1">
               오디오 파일 ({projectIndex?.audio.length ?? 0}) · 드래그 가능
             </div>
             {(projectIndex?.audio ?? []).map((a) => {
@@ -384,7 +388,7 @@ export function AssetSidebar() {
                     </button>
                     <div className="min-w-0">
                       <div className="text-[11px] font-bold truncate">{a.name}</div>
-                      <div className="text-[9px] text-[#555] font-mono truncate">{a.rel_path}</div>
+                      <div className="text-[9px] ui-muted font-mono truncate">{a.rel_path}</div>
                     </div>
                   </div>
                   <div className="flex gap-1">
@@ -441,8 +445,8 @@ export function AssetSidebar() {
 
         {sidebarTab === "characters" && (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between px-0.5 border-b border-[#c0c0c0] pb-1">
-              <span className="text-[10px] font-bold text-[#000080]">
+            <div className="flex items-center justify-between px-0.5 border-b border-[var(--ui-border)] pb-1">
+              <span className="text-[10px] font-bold text-[var(--ui-accent)]">
                 캐릭터 ({projectIndex?.characters.length ?? 0})
               </span>
               <button
@@ -479,15 +483,15 @@ export function AssetSidebar() {
               >
                 <div className="flex items-center gap-1.5">
                   <span
-                    className="w-3 h-3 border border-black shrink-0"
+                    className="w-3 h-3 border border-[var(--ui-border-strong)] shrink-0"
                     style={{ backgroundColor: ch.color ?? "#808080" }}
                   />
                   <span className="text-[11px] font-bold truncate">{ch.display_name}</span>
-                  <code className="ml-auto px-1 bg-white border border-[#808080] text-[10px] font-mono text-[#000080]">
+                  <code className="ml-auto px-1 ui-code-chip text-[10px] text-[var(--ui-accent)]">
                     {ch.var_name}
                   </code>
                 </div>
-                <div className="flex items-center justify-between text-[10px] text-[#444]">
+                <div className="flex items-center justify-between text-[10px] ui-muted">
                   <span>대사 {charCounts[ch.var_name] ?? 0}줄</span>
                   <button
                     type="button"

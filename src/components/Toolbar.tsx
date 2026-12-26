@@ -1,4 +1,5 @@
 import * as api from "../lib/api";
+import { getThemeMeta } from "../lib/themes";
 import { useEditorStore } from "../store/editorStore";
 import { SilkIcon } from "./SilkIcon";
 
@@ -13,9 +14,11 @@ export function Toolbar() {
     editorMode,
     running,
     settings,
+    uiTheme,
     setWorkspace,
     setEditorMode,
-    setSettingsOpen,
+    openSettings,
+    toggleLightDark,
     openProjectPath,
     openSample,
     saveActiveFile,
@@ -26,6 +29,8 @@ export function Toolbar() {
     lintGame,
     stopGame,
   } = useEditorStore();
+
+  const themeMeta = getThemeMeta(uiTheme);
 
   const handleOpenFolder = async () => {
     const selected = await api.pickProjectFolder();
@@ -38,16 +43,19 @@ export function Toolbar() {
 
   return (
     <header className="shrink-0 win98-panel select-none">
-      {/* Classic Windows 98 Window Title Bar */}
+      {/* Window Title Bar */}
       <div className="title-bar !py-[3px] !px-[6px]">
-        <div className="title-bar-text flex items-center gap-1.5 text-[12px]">
+        <div className="title-bar-text flex items-center gap-1.5 text-[12px] min-w-0">
           <SilkIcon name="script_code" size={14} />
-          <span>
-            Ren&apos;Py Studio 98 — {projectIndex?.name ?? "프로젝트 없음"}
+          <span className="truncate">
+            Ren&apos;Py Studio — {projectIndex?.name ?? "프로젝트 없음"}
             {activeFile ? ` [${activeFile}${dirty ? "*" : ""}]` : ""}
           </span>
+          <span className="hidden md:inline-flex items-center px-1.5 py-0 text-[9.5px] font-normal bg-white/15 border border-white/30 rounded-sm shrink-0">
+            {themeMeta.shortName}
+          </span>
         </div>
-        <div className="title-bar-controls">
+        <div className="title-bar-controls shrink-0">
           <button
             type="button"
             aria-label="Help"
@@ -57,8 +65,8 @@ export function Toolbar() {
         </div>
       </div>
 
-      {/* Main Win98 Toolstrip */}
-      <div className="px-2 py-1 flex flex-wrap items-center justify-between gap-2 border-b border-[#808080]">
+      {/* Main Toolstrip */}
+      <div className="px-2 py-1 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ui-border)]">
         {/* Left: File Actions */}
         <div className="flex items-center gap-1">
           <button type="button" className="win98-btn-compact" onClick={() => void handleOpenFolder()} title="프로젝트 열기 (Ctrl+O)">
@@ -80,7 +88,7 @@ export function Toolbar() {
             <span>저장{dirty ? "*" : ""}</span>
           </button>
 
-          <span className="w-px h-5 bg-[#808080] mx-1" />
+          <span className="w-px h-5 bg-[var(--ui-border-strong)] mx-1 opacity-60" />
 
           <button
             type="button"
@@ -130,7 +138,7 @@ export function Toolbar() {
           </button>
         </div>
 
-        {/* Right: Mode + Runner */}
+        {/* Right: Mode + Theme + Runner */}
         <div className="flex items-center gap-1">
           {activeWorkspace === "editor" && (
             <div className="hidden xl:flex items-center gap-0.5 mr-1">
@@ -151,7 +159,7 @@ export function Toolbar() {
                   <span>{label}</span>
                 </button>
               ))}
-              <span className="w-px h-5 bg-[#808080] mx-1" />
+              <span className="w-px h-5 bg-[var(--ui-border-strong)] mx-1 opacity-60" />
             </div>
           )}
 
@@ -194,10 +202,31 @@ export function Toolbar() {
             </button>
           )}
 
+          <span className="w-px h-5 bg-[var(--ui-border-strong)] mx-0.5 opacity-60" />
+
           <button
             type="button"
             className="win98-btn-compact !px-1.5"
-            onClick={() => setSettingsOpen(true)}
+            onClick={toggleLightDark}
+            title="Blades 라이트 / 다크 빠르게 전환"
+          >
+            <SilkIcon name="contrast" size={14} />
+          </button>
+
+          <button
+            type="button"
+            className="win98-btn-compact !px-1.5"
+            onClick={() => openSettings("theme")}
+            title="테마 설정 (Blades / 7.css / 98.css / PSone / Paper / DS)"
+          >
+            <SilkIcon name="color_wheel" size={14} />
+            <span className="hidden xl:inline">테마</span>
+          </button>
+
+          <button
+            type="button"
+            className="win98-btn-compact !px-1.5"
+            onClick={() => openSettings("engine")}
             title="엔진 경로 및 환경 설정"
           >
             <SilkIcon name="cog" size={14} />

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { autocompletion, type CompletionContext } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { getThemeMeta } from "../lib/themes";
 import { useEditorStore } from "../store/editorStore";
 import { RENPY_ASSET_MIME, type DraggedAssetPayload } from "./AssetSidebar";
 import { SilkIcon } from "./SilkIcon";
@@ -37,28 +38,60 @@ const renpyLanguage = StreamLanguage.define({
   },
 });
 
-const classicHighlight = HighlightStyle.define([
+const lightHighlight = HighlightStyle.define([
   { tag: tags.comment, color: "#008000", fontStyle: "italic" },
   { tag: tags.string, color: "#a31515" },
   { tag: tags.keyword, color: "#0000c0", fontWeight: "700" },
-  { tag: tags.atom, color: "#008080", fontWeight: "600" },
+  { tag: tags.atom, color: "#007a7a", fontWeight: "600" },
   { tag: tags.number, color: "#800080" },
   { tag: tags.operator, color: "#795e26", fontWeight: "700" },
-  { tag: tags.variableName, color: "#000000" },
+  { tag: tags.variableName, color: "#111827" },
 ]);
 
-const win98Theme = EditorView.theme(
-  {
-    "&": { backgroundColor: "#ffffff", color: "#000000", height: "100%" },
-    ".cm-gutters": { backgroundColor: "#e8e8e8", color: "#555555", borderRight: "1px solid #808080" },
-    ".cm-activeLine": { backgroundColor: "#dce9ff" },
-    ".cm-activeLineGutter": { backgroundColor: "#c8dcf8", color: "#000080", fontWeight: "700" },
-    ".cm-cursor": { borderLeftColor: "#000000", borderLeftWidth: "2px" },
-    ".cm-selectionBackground, ::selection": { backgroundColor: "#00008044 !important" },
-    ".cm-tooltip-autocomplete": { backgroundColor: "#c0c0c0", border: "2px outset #ffffff", color: "#000000" },
-  },
-  { dark: false },
-);
+const darkHighlight = HighlightStyle.define([
+  { tag: tags.comment, color: "#7ee787", fontStyle: "italic" },
+  { tag: tags.string, color: "#f9c97a" },
+  { tag: tags.keyword, color: "#67c8ff", fontWeight: "700" },
+  { tag: tags.atom, color: "#5eead4", fontWeight: "600" },
+  { tag: tags.number, color: "#d8b4fe" },
+  { tag: tags.operator, color: "#fda4af", fontWeight: "700" },
+  { tag: tags.variableName, color: "#f1f5f9" },
+]);
+
+function makeEditorTheme(isDark: boolean) {
+  return EditorView.theme(
+    {
+      "&": {
+        backgroundColor: "var(--ui-code-bg)",
+        color: "var(--ui-code-text)",
+        height: "100%",
+      },
+      ".cm-gutters": {
+        backgroundColor: "var(--ui-code-gutter-bg)",
+        color: "var(--ui-code-gutter-text)",
+        borderRight: "1px solid var(--ui-border)",
+      },
+      ".cm-activeLine": { backgroundColor: "var(--ui-code-active-line)" },
+      ".cm-activeLineGutter": {
+        backgroundColor: "var(--ui-code-active-gutter)",
+        color: "var(--ui-accent)",
+        fontWeight: "700",
+      },
+      ".cm-cursor": { borderLeftColor: "var(--ui-code-text)", borderLeftWidth: "2px" },
+      ".cm-selectionBackground, ::selection": { backgroundColor: "var(--ui-code-selection) !important" },
+      ".cm-tooltip-autocomplete": {
+        backgroundColor: "var(--ui-surface)",
+        border: "1px solid var(--ui-border-strong)",
+        color: "var(--ui-text)",
+      },
+      ".cm-tooltip-autocomplete ul li[aria-selected]": {
+        backgroundColor: "var(--ui-selection-bg)",
+        color: "var(--ui-selection-text)",
+      },
+    },
+    { dark: isDark },
+  );
+}
 
 interface DropSuggestion {
   title: string;
@@ -112,10 +145,13 @@ export function CodeEditor() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const themeCompartmentRef = useRef(new Compartment());
+  const highlightCompartmentRef = useRef(new Compartment());
   const syncingRef = useRef(false);
 
   const content = useEditorStore((s) => s.content);
   const jumpRequest = useEditorStore((s) => s.jumpRequest);
+  const uiTheme = useEditorStore((s) => s.uiTheme);
   const setContentFromEditor = useEditorStore((s) => s.setContentFromEditor);
   const setCursorLine = useEditorStore((s) => s.setCursorLine);
   const applyEdit = useEditorStore((s) => s.applyEdit);
@@ -125,6 +161,7 @@ export function CodeEditor() {
 
   useEffect(() => {
     if (!containerRef.current) return;
+    const isDark = getThemeMeta(useEditorStore.getState().uiTheme).isDark;
 
     const completionSource = (ctx: CompletionContext) => {
       const word = ctx.matchBefore(/[\w가-힣]+/);
@@ -151,8 +188,8 @@ export function CodeEditor() {
         highlightActiveLine(),
         history(),
         renpyLanguage,
-        syntaxHighlighting(classicHighlight),
-        win98Theme,
+        highlightCompartmentRef.current.of(syntaxHighlighting(isDark ? darkHighlight : lightHighlight)),
+        themeCompartmentRef.current.of(makeEditorTheme(isDark)),
         autocompletion({ override: [completionSource] }),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
@@ -183,6 +220,19 @@ export function CodeEditor() {
       viewRef.current = null;
     };
   }, [setContentFromEditor, setCursorLine]);
+
+  // Dynamically reconfigure syntax highlight & theme when user switches UI theme
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const isDark = getThemeMeta(uiTheme).isDark;
+    view.dispatch({
+      effects: [
+        highlightCompartmentRef.current.reconfigure(syntaxHighlighting(isDark ? darkHighlight : lightHighlight)),
+        themeCompartmentRef.current.reconfigure(makeEditorTheme(isDark)),
+      ],
+    });
+  }, [uiTheme]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -287,7 +337,7 @@ export function CodeEditor() {
         if (!wrapperRef.current?.contains(e.relatedTarget as Node)) setDragInfo(null);
       }}
       onDrop={handleDrop}
-      className="relative h-full w-full min-h-0 flex flex-col bg-[#c0c0c0] p-0.5"
+      className="relative h-full w-full min-h-0 flex flex-col bg-[var(--ui-surface)] p-0.5"
     >
       <div className="win98-titlebar-inactive px-2 py-0.5 text-[10px] flex items-center justify-between shrink-0">
         <span className="inline-flex items-center gap-1">
@@ -298,7 +348,7 @@ export function CodeEditor() {
       </div>
 
       {dragInfo && (
-        <div className="px-2 py-0.5 bg-[#ffffe1] border-b border-black text-[10px] font-bold text-[#000080] flex items-center gap-1 shrink-0">
+        <div className="px-2 py-0.5 ui-tip text-[10px] font-bold flex items-center gap-1 shrink-0">
           <SilkIcon name="bullet_go" size={12} />
           L{dragInfo.line} 아래에 삽입 — 놓으면 추천 코드 선택 창이 열립니다
         </div>
@@ -333,7 +383,7 @@ export function CodeEditor() {
                   );
                   setPendingDrop(null);
                 }}
-                className="win98-plain-btn w-full text-left px-1.5 py-1 bg-white text-black border border-[#808080] hover:bg-[#000080] hover:text-white focus:bg-[#000080] focus:text-white group block"
+                className="win98-plain-btn w-full text-left px-1.5 py-1 bg-[var(--ui-inset-bg)] text-[var(--ui-text)] border border-[var(--ui-border)] hover:bg-[var(--ui-selection-bg)] hover:text-[var(--ui-selection-text)] focus:bg-[var(--ui-selection-bg)] focus:text-[var(--ui-selection-text)] group block"
               >
                 <div className="text-[10.5px] font-bold flex items-center justify-between gap-2 leading-tight">
                   <span className="truncate">{idx + 1}. {sug.title}</span>
@@ -342,7 +392,7 @@ export function CodeEditor() {
                 <pre className="text-[9.5px] font-mono opacity-90 whitespace-nowrap overflow-hidden text-ellipsis leading-snug mt-0.5">{sug.code.trim()}</pre>
               </button>
             ))}
-            <div className="text-[9px] text-[#333333] text-right pt-0.5">숫자키 1–5 선택 · Esc 취소</div>
+            <div className="text-[9px] ui-muted text-right pt-0.5">숫자키 1–5 선택 · Esc 취소</div>
           </div>
         </div>
       )}

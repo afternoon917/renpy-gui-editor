@@ -69,12 +69,12 @@ export function SceneTimeline() {
   const lowerFlags = data.flags.filter((f) => !f.isVisualTransition);
 
   return (
-    <div className="shrink-0 win98-panel px-2 py-1.5 border-b border-[#808080] select-none flex flex-col gap-1">
+    <div className="shrink-0 win98-panel px-2 py-1.5 select-none flex flex-col gap-1">
       {/* Control strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-1.5 shrink-0">
           <SilkIcon name="timeline_marker" size={14} />
-          <span className="font-bold text-[#000080]">타임라인</span>
+          <span className="font-bold text-[var(--ui-accent)]">타임라인</span>
           <span className="px-1.5 py-0.5 win98-inset text-[10px] font-mono leading-none">
             {data.scopeLabel} · L{cursorLine} / L{data.rangeEndLine}
           </span>
@@ -83,7 +83,7 @@ export function SceneTimeline() {
         {/* Dedicated hover tooltip slot (never overlaps buttons) */}
         <div className="flex-1 min-w-[120px] flex justify-center overflow-hidden">
           {hovered && (
-            <div className="px-1.5 py-0.5 bg-[#ffffe1] border border-[#000000] text-[#000000] text-[10px] truncate max-w-full leading-none">
+            <div className="px-1.5 py-0.5 ui-tip text-[10px] truncate max-w-full leading-none">
               <b>L{hovered.line}</b> [{hovered.title}] {hovered.detail}
             </div>
           )}
@@ -118,7 +118,7 @@ export function SceneTimeline() {
             <SilkIcon name="resultset_next" size={12} />
           </button>
 
-          <span className="w-px h-4 bg-[#808080] mx-1" />
+          <span className="w-px h-4 bg-[var(--ui-border-strong)] mx-1 opacity-60" />
 
           <select
             value={timelineScope}
@@ -191,8 +191,8 @@ export function SceneTimeline() {
               onClick={() => setCursorLine(flag.line)}
               onMouseEnter={() => setHovered(flag)}
               onMouseLeave={() => setHovered((cur) => (cur?.id === flag.id ? null : cur))}
-              style={{ left: `${flag.pct}%`, backgroundColor: active ? "#000080" : flag.color }}
-              className="win98-plain-btn absolute bottom-[12px] -translate-x-1/2 w-[3px] h-[8px] opacity-75 hover:opacity-100 hover:w-[5px] z-10"
+              style={{ left: `${flag.pct}%`, backgroundColor: active ? "#ff3b30" : flag.color }}
+              className="win98-plain-btn absolute bottom-[12px] -translate-x-1/2 w-[3px] h-[8px] opacity-80 hover:opacity-100 hover:w-[5px] z-10"
               title={`L${flag.line} · ${flag.title}: ${flag.detail}`}
             />
           );
@@ -218,7 +218,7 @@ export function SceneTimeline() {
               <SilkIcon name={flag.icon} size={13} />
               <span
                 className="w-[1px] h-[11px]"
-                style={{ backgroundColor: active ? "#ff0000" : flag.color }}
+                style={{ backgroundColor: active ? "#ff3b30" : flag.color }}
               />
             </button>
           );
@@ -227,14 +227,14 @@ export function SceneTimeline() {
         {/* Playhead needle */}
         <div
           style={{ left: `${playheadPct}%` }}
-          className="absolute inset-y-[1px] -translate-x-1/2 w-[2px] bg-[#ff0000] pointer-events-none z-40"
+          className="absolute inset-y-[1px] -translate-x-1/2 w-[2px] bg-[#ff3b30] pointer-events-none z-40"
         >
-          <div className="w-[8px] h-[5px] bg-[#ff0000] border border-[#000000] -ml-[3px]" />
+          <div className="w-[8px] h-[5px] bg-[#ff3b30] border border-[#000000] -ml-[3px]" />
         </div>
       </div>
 
       {/* Tiny legend */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#333333]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] ui-muted">
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-0.5"><SilkIcon name="flag_purple" size={11} /> 라벨</span>
           <span className="inline-flex items-center gap-0.5"><SilkIcon name="flag_green" size={11} /> 배경</span>

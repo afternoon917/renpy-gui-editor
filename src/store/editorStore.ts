@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import * as api from "../lib/api";
+import { applyUiTheme } from "../lib/themeEngine";
+import { getThemeMeta, loadSavedThemeId, type UiThemeId } from "../lib/themes";
 import type { TimelineFilter, TimelineScope } from "../lib/timeline";
 import type {
   BlockEditPatch,
@@ -15,6 +17,7 @@ import type {
 export type WorkspaceTab = "editor" | "graph" | "learn";
 export type EditorMode = "split" | "blocks" | "code";
 export type SidebarTab = "files" | "images" | "audio" | "characters";
+export type SettingsTab = "theme" | "engine";
 
 const CHECKLIST_KEY = "renpy-studio-learn-checklist-v1";
 
@@ -49,6 +52,8 @@ interface EditorState {
   sidebarTab: SidebarTab;
   consoleOpen: boolean;
   settingsOpen: boolean;
+  settingsTab: SettingsTab;
+  uiTheme: UiThemeId;
   lightboxImage: ImageAsset | null;
   timelineScope: TimelineScope;
   timelineFilter: TimelineFilter;
@@ -82,6 +87,10 @@ interface EditorState {
   setSidebarTab: (tab: SidebarTab) => void;
   setConsoleOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  setSettingsTab: (tab: SettingsTab) => void;
+  openSettings: (tab?: SettingsTab) => void;
+  setUiTheme: (theme: UiThemeId) => void;
+  toggleLightDark: () => void;
   openImageLightbox: (img: ImageAsset) => void;
   closeImageLightbox: () => void;
   setTimelineScope: (scope: TimelineScope) => void;
@@ -124,6 +133,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   sidebarTab: "files",
   consoleOpen: false,
   settingsOpen: false,
+  settingsTab: "theme",
+  uiTheme: loadSavedThemeId(),
   lightboxImage: null,
   timelineScope: "file",
   timelineFilter: "all",
@@ -403,6 +414,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setSidebarTab: (tab) => set({ sidebarTab: tab }),
   setConsoleOpen: (open) => set({ consoleOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+  setSettingsTab: (tab) => set({ settingsTab: tab }),
+  openSettings: (tab = "theme") => set({ settingsTab: tab, settingsOpen: true }),
+  setUiTheme: (theme) => {
+    applyUiTheme(theme);
+    const meta = getThemeMeta(theme);
+    set({ uiTheme: theme, statusMessage: `테마 변경됨: ${meta.name}` });
+  },
+  toggleLightDark: () => {
+    const next: UiThemeId = get().uiTheme === "blades-dark" ? "blades-light" : "blades-dark";
+    applyUiTheme(next);
+    const meta = getThemeMeta(next);
+    set({ uiTheme: next, statusMessage: `테마 변경됨: ${meta.name}` });
+  },
   openImageLightbox: (img) => set({ lightboxImage: img }),
   closeImageLightbox: () => set({ lightboxImage: null }),
   setTimelineScope: (scope) => set({ timelineScope: scope }),

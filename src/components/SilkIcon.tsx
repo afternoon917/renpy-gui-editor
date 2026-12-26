@@ -13,7 +13,10 @@ import book_open from "famfamfam-silk/dist/png/book_open.png";
 import bullet_go from "famfamfam-silk/dist/png/bullet_go.png";
 import chart_organisation from "famfamfam-silk/dist/png/chart_organisation.png";
 import cog from "famfamfam-silk/dist/png/cog.png";
+import color_wheel from "famfamfam-silk/dist/png/color_wheel.png";
 import comment from "famfamfam-silk/dist/png/comment.png";
+import contrast from "famfamfam-silk/dist/png/contrast.png";
+import controller from "famfamfam-silk/dist/png/controller.png";
 import control_fastforward_blue from "famfamfam-silk/dist/png/control_fastforward_blue.png";
 import control_pause_blue from "famfamfam-silk/dist/png/control_pause_blue.png";
 import control_play_blue from "famfamfam-silk/dist/png/control_play_blue.png";
@@ -35,6 +38,7 @@ import flag_yellow from "famfamfam-silk/dist/png/flag_yellow.png";
 import folder from "famfamfam-silk/dist/png/folder.png";
 import folder_explore from "famfamfam-silk/dist/png/folder_explore.png";
 import folder_go from "famfamfam-silk/dist/png/folder_go.png";
+import folder_palette from "famfamfam-silk/dist/png/folder_palette.png";
 import group from "famfamfam-silk/dist/png/group.png";
 import help from "famfamfam-silk/dist/png/help.png";
 import image from "famfamfam-silk/dist/png/image.png";
@@ -85,7 +89,10 @@ export const SILK_ICONS = {
   bullet_go,
   chart_organisation,
   cog,
+  color_wheel,
   comment,
+  contrast,
+  controller,
   control_fastforward_blue,
   control_pause_blue,
   control_play_blue,
@@ -107,6 +114,7 @@ export const SILK_ICONS = {
   folder,
   folder_explore,
   folder_go,
+  folder_palette,
   group,
   help,
   image,
