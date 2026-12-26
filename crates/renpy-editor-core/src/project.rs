@@ -7,20 +7,35 @@ use walkdir::WalkDir;
 use crate::model::{AudioAsset, BlockKind, CharacterDef, ImageAsset, LabelRef, ProjectIndex, ScriptSummary};
 use crate::parser::parse_script;
 
+/// Strip Windows extended-length verbatim path prefixes (`\\?\` and `\\?\UNC\`)
+/// produced by `std::fs::canonicalize()` so external tools like Ren'Py can safely
+/// join paths using `/` without triggering `os.path.exists() == False`.
+pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
 pub fn resolve_game_dir(root_path: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let root_path = strip_windows_verbatim_prefix(root_path);
     if !root_path.exists() {
         return Err(format!("경로가 존재하지 않습니다: {}", root_path.display()));
     }
     let game_candidate = root_path.join("game");
     if game_candidate.is_dir() {
-        return Ok((root_path.to_path_buf(), game_candidate));
+        return Ok((root_path, game_candidate));
     }
     if root_path.file_name().and_then(|s| s.to_str()) == Some("game") && root_path.is_dir() {
-        let parent = root_path.parent().unwrap_or(root_path);
-        return Ok((parent.to_path_buf(), root_path.to_path_buf()));
+        let parent = root_path.parent().unwrap_or(&root_path).to_path_buf();
+        return Ok((parent, root_path));
     }
     // Fallback: treat root itself as game dir if it contains .rpy files directly
-    Ok((root_path.to_path_buf(), root_path.to_path_buf()))
+    Ok((root_path.clone(), root_path))
 }
 
 fn is_hidden_or_ignored(entry: &walkdir::DirEntry, game_dir: &Path) -> bool {

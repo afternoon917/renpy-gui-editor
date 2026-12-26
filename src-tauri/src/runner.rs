@@ -1,11 +1,17 @@
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+use renpy_editor_core::strip_windows_verbatim_prefix;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
+
+fn clean_path_str(raw: &str) -> PathBuf {
+    let trimmed = raw.trim().trim_matches('"');
+    strip_windows_verbatim_prefix(Path::new(trimmed))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EditorSettings {
@@ -89,50 +95,68 @@ impl RenpyRunner {
     ) -> Result<(), String> {
         self.stop(&app)?;
 
+        let clean_project_root = clean_path_str(project_root);
+
         let mut cmd = if settings.engine_mode == "sdk_exe" && !settings.sdk_exe_path.trim().is_empty()
         {
-            let exe = settings.sdk_exe_path.trim();
-            if !Path::new(exe).exists() {
-                return Err(format!("지정한 Ren'Py 실행 파일을 찾을 수 없습니다: {exe}"));
+            let mut exe_path = clean_path_str(&settings.sdk_exe_path);
+            if !exe_path.exists() {
+                return Err(format!(
+                    "지정한 Ren'Py 실행 파일을 찾을 수 없습니다: {}",
+                    exe_path.display()
+                ));
             }
-            let mut c = Command::new(exe);
-            c.arg(project_root);
+            if exe_path.is_dir() {
+                #[cfg(windows)]
+                let candidate = exe_path.join("renpy.exe");
+                #[cfg(not(windows))]
+                let candidate = exe_path.join("renpy.sh");
+                if candidate.is_file() {
+                    exe_path = candidate;
+                } else {
+                    return Err(format!(
+                        "폴더가 아니라 실행 파일(renpy.exe) 경로를 지정해 주세요: {}",
+                        exe_path.display()
+                    ));
+                }
+            }
+            let mut c = Command::new(&exe_path);
+            c.arg(&clean_project_root);
             if let Some(sub) = subcommand {
                 c.arg(sub);
             }
             c
         } else {
-            let dir = settings.rust_loader_dir.trim();
-            if dir.is_empty() {
+            let dir_raw = settings.rust_loader_dir.trim();
+            if dir_raw.is_empty() {
                 return Err(
                     "엔진 설정에서 renpy-rust-loader 폴더 경로 또는 Ren'Py SDK 실행 파일(renpy.exe)을 먼저 지정해 주세요."
                         .to_string(),
                 );
             }
-            let renpy_py = Path::new(dir).join("renpy.py");
+            let dir = clean_path_str(dir_raw);
+            let renpy_py = dir.join("renpy.py");
             if !renpy_py.exists() {
                 return Err(format!("renpy.py를 찾을 수 없습니다: {}", renpy_py.display()));
             }
             let mut c = if !settings.python_exe.trim().is_empty() {
-                let mut py = Command::new(settings.python_exe.trim());
-                py.args(["-X", "utf8", renpy_py.to_string_lossy().as_ref(), project_root]);
+                let py_exe = clean_path_str(&settings.python_exe);
+                let mut py = Command::new(&py_exe);
+                py.args(["-X", "utf8"]);
+                py.arg(&renpy_py);
+                py.arg(&clean_project_root);
                 py
             } else {
                 let mut uv = Command::new("uv");
-                uv.args([
-                    "run",
-                    "python",
-                    "-X",
-                    "utf8",
-                    renpy_py.to_string_lossy().as_ref(),
-                    project_root,
-                ]);
+                uv.args(["run", "python", "-X", "utf8"]);
+                uv.arg(&renpy_py);
+                uv.arg(&clean_project_root);
                 uv
             };
             if let Some(sub) = subcommand {
                 c.arg(sub);
             }
-            c.current_dir(dir);
+            c.current_dir(&dir);
             c.env(
                 "RENPY_RUST_DISABLE",
                 if settings.rust_accel_enabled { "0" } else { "1" },
@@ -150,8 +174,10 @@ impl RenpyRunner {
             LogEvent {
                 stream: "system".into(),
                 line: format!(
-                    "[Ren'Py Studio] 실행 시작 ({label}) — mode={}, rust_accel={}",
-                    settings.engine_mode, settings.rust_accel_enabled
+                    "[Ren'Py Studio] 실행 시작 ({label}) — mode={}, rust_accel={}, project={}",
+                    settings.engine_mode,
+                    settings.rust_accel_enabled,
+                    clean_project_root.display()
                 ),
             },
         );

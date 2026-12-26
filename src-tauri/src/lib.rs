@@ -6,8 +6,8 @@ use std::sync::Mutex;
 
 use renpy_editor_core::{
     apply_edit_patch, build_flow_graph, evaluate_scene_state, parse_script, read_text_lossy,
-    resolve_game_dir, scan_project, BlockEditPatch, FlowGraph, ProjectIndex, SceneState,
-    ScriptBlock,
+    resolve_game_dir, scan_project, strip_windows_verbatim_prefix, BlockEditPatch, FlowGraph,
+    ProjectIndex, SceneState, ScriptBlock,
 };
 use runner::{EditorSettings, RenpyRunner};
 use serde::Serialize;
@@ -68,7 +68,7 @@ fn open_sample_project(app: AppHandle) -> Result<ProjectIndex, String> {
     }
     for cand in candidates {
         if cand.join("game").is_dir() {
-            let canonical = cand.canonicalize().unwrap_or(cand);
+            let canonical = strip_windows_verbatim_prefix(&cand.canonicalize().unwrap_or(cand));
             let index = scan_project(&canonical)?;
             allow_project_assets(&app, &index.root_path);
             return Ok(index);

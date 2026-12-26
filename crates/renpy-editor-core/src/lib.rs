@@ -7,7 +7,10 @@ pub mod scene_state;
 pub use graph::build_flow_graph;
 pub use model::*;
 pub use parser::{apply_edit_patch, delete_lines, format_block, insert_lines_after, move_block, parse_script, patch_block};
-pub use project::{derive_image_spec, read_text_lossy, resolve_game_dir, resolve_image_asset, scan_project};
+pub use project::{
+    derive_image_spec, read_text_lossy, resolve_game_dir, resolve_image_asset, scan_project,
+    strip_windows_verbatim_prefix,
+};
 pub use scene_state::evaluate_scene_state;
 
 #[cfg(test)]
@@ -151,5 +154,26 @@ label start:
         assert!(graph.warnings.iter().any(|w| w.kind == "broken_jump"));
         assert!(graph.warnings.iter().any(|w| w.kind == "orphan_label"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_strip_windows_verbatim_prefix() {
+        use std::path::Path;
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\C:\Users\test\sample-project")),
+            Path::new(r"C:\Users\test\sample-project")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\game")),
+            Path::new(r"\\server\share\game")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"C:\Users\test\sample-project")),
+            Path::new(r"C:\Users\test\sample-project")
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new("/home/user/game")),
+            Path::new("/home/user/game")
+        );
     }
 }
