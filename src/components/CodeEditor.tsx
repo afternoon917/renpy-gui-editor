@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { autocompletion, type CompletionContext } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from "@codemirror/commands";
+import { HighlightStyle, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { getThemeMeta } from "../lib/themes";
 import { useEditorStore } from "../store/editorStore";
+import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { RENPY_ASSET_MIME, type DraggedAssetPayload } from "./AssetSidebar";
 import { SilkIcon } from "./SilkIcon";
 
 const renpyLanguage = StreamLanguage.define({
+  languageData: {
+    commentTokens: { line: "#" },
+  },
   token(stream) {
     if (stream.sol()) stream.eatSpace();
     if (stream.match("#")) {
@@ -113,51 +119,61 @@ function buildSuggestions(payload: DraggedAssetPayload, indent: number): DropSug
   if (payload.kind === "image") {
     if (payload.isBg) {
       return [
-        { title: "배경 전환 (fade)", code: `${pad}scene ${payload.spec}\n${pad}with fade`, desc: "이전 캐릭터를 정리하고 페이드 전환" },
-        { title: "배경 전환 (dissolve)", code: `${pad}scene ${payload.spec} with dissolve`, desc: "한 줄 인라인 디졸브 전환" },
-        { title: "배경 즉시 교체", code: `${pad}scene ${payload.spec}`, desc: "전환 효과 없이 즉시 변경" },
+        { title: "배경 전환 (fade)", code: `${pad}scene ${payload.spec}\n${pad}with fade`, desc: "이전 캐릭터 정리 + 페이드" },
+        { title: "배경 전환 (dissolve)", code: `${pad}scene ${payload.spec} with dissolve`, desc: "한 줄 인라인 디졸브" },
+        { title: "배경 즉시 교체", code: `${pad}scene ${payload.spec}`, desc: "전환 효과 없음" },
         { title: "이미지 정의 추가", code: `image ${payload.spec} = "${payload.relPath}"`, desc: "상단 정의용 image 구문" },
       ];
     }
     return [
-      { title: "중앙에 등장 (dissolve)", code: `${pad}show ${payload.spec} at center with dissolve`, desc: "기본 중앙 배치 + 부드러운 등장" },
+      { title: "중앙에 등장 (dissolve)", code: `${pad}show ${payload.spec} at center with dissolve`, desc: "기본 중앙 배치" },
       { title: "왼쪽에 등장 (left)", code: `${pad}show ${payload.spec} at left with dissolve`, desc: "좌측 스탠딩 배치" },
       { title: "오른쪽에 등장 (right)", code: `${pad}show ${payload.spec} at right with dissolve`, desc: "우측 스탠딩 배치" },
-      { title: "표정만 교체", code: `${pad}show ${payload.spec}`, desc: "현재 위치 그대로 표정/복장 변경" },
-      { title: "배경으로 사용 (scene)", code: `${pad}scene ${payload.spec} with fade`, desc: "전체 화면 배경으로 표시" },
+      { title: "표정만 교체", code: `${pad}show ${payload.spec}`, desc: "현재 위치 그대로 교체" },
+      { title: "배경으로 사용 (scene)", code: `${pad}scene ${payload.spec} with fade`, desc: "전체 화면 배경" },
     ];
   }
   if (payload.kind === "audio") {
     return [
-      { title: "BGM 재생 (fadein 1.0)", code: `${pad}play music "${payload.relPath}" fadein 1.0`, desc: "반복 재생 배경음악으로 삽입" },
-      { title: "효과음 1회 재생 (SFX)", code: `${pad}play sound "${payload.relPath}"`, desc: "한 번 재생되는 효과음" },
-      { title: "BGM 전환 정지", code: `${pad}stop music fadeout 1.5`, desc: "기존 배경음악을 서서히 정지" },
+      { title: "BGM 재생 (fadein 1.0)", code: `${pad}play music "${payload.relPath}" fadein 1.0`, desc: "반복 재생 배경음악" },
+      { title: "효과음 1회 재생 (SFX)", code: `${pad}play sound "${payload.relPath}"`, desc: "단발 효과음" },
+      { title: "BGM 전환 정지", code: `${pad}stop music fadeout 1.5`, desc: "배경음악 서서히 정지" },
     ];
   }
   return [
     { title: "대사 줄 삽입", code: `${pad}${payload.varName} "여기에 대사를 입력하세요."`, desc: `${payload.displayName}의 새 대사` },
-    { title: "표정 강조 대사", code: `${pad}${payload.varName} happy "반가워!"`, desc: "표정 속성과 함께 대사" },
-    { title: "연출 포함 대사 (vpunch)", code: `${pad}${payload.varName} "어?!" with vpunch`, desc: "화면 흔들림 효과 포함" },
+    { title: "표정 강조 대사", code: `${pad}${payload.varName} happy "반가워!"`, desc: "표정 속성 포함" },
+    { title: "연출 포함 대사 (vpunch)", code: `${pad}${payload.varName} "어?!" with vpunch`, desc: "화면 흔들림 효과" },
   ];
 }
 
 export function CodeEditor() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const dropMenuRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartmentRef = useRef(new Compartment());
   const highlightCompartmentRef = useRef(new Compartment());
   const syncingRef = useRef(false);
+  const tabFocusModeRef = useRef(false);
 
+  const activeFile = useEditorStore((s) => s.activeFile);
   const content = useEditorStore((s) => s.content);
+  const cursorLine = useEditorStore((s) => s.cursorLine);
+  const cursorCol = useEditorStore((s) => s.cursorCol);
   const jumpRequest = useEditorStore((s) => s.jumpRequest);
   const uiTheme = useEditorStore((s) => s.uiTheme);
   const setContentFromEditor = useEditorStore((s) => s.setContentFromEditor);
-  const setCursorLine = useEditorStore((s) => s.setCursorLine);
+  const setCursorPos = useEditorStore((s) => s.setCursorPos);
+  const setStatus = useEditorStore((s) => s.setStatus);
   const applyEdit = useEditorStore((s) => s.applyEdit);
 
+  const focusRequest = useUiOverlayStore((s) => s.focusRequest);
+
+  const [tabFocusMode, setTabFocusMode] = useState(false);
   const [dragInfo, setDragInfo] = useState<{ line: number; assetName: string } | null>(null);
   const [pendingDrop, setPendingDrop] = useState<PendingDrop | null>(null);
+  const [activeDropIdx, setActiveDropIdx] = useState(0);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -187,11 +203,55 @@ export function CodeEditor() {
         lineNumbers(),
         highlightActiveLine(),
         history(),
+        indentUnit.of("    "),
+        EditorState.tabSize.of(4),
         renpyLanguage,
         highlightCompartmentRef.current.of(syntaxHighlighting(isDark ? darkHighlight : lightHighlight)),
         themeCompartmentRef.current.of(makeEditorTheme(isDark)),
+        search({ top: true }),
+        highlightSelectionMatches(),
         autocompletion({ override: [completionSource] }),
-        keymap.of([...defaultKeymap, ...historyKeymap]),
+        keymap.of([
+          {
+            key: "Mod-m",
+            run: () => {
+              const next = !tabFocusModeRef.current;
+              tabFocusModeRef.current = next;
+              setTabFocusMode(next);
+              setStatus(next ? "Tab 키 모드: 포커스 이동 (Ctrl+M 해제)" : "Tab 키 모드: 들여쓰기 (Ctrl+M 전환)");
+              return true;
+            },
+          },
+          {
+            key: "Escape",
+            run: (view) => {
+              if (searchPanelOpen(view.state)) {
+                closeSearchPanel(view);
+                return true;
+              }
+              wrapperRef.current?.focus();
+              return true;
+            },
+          },
+          {
+            key: "Tab",
+            run: (view) => {
+              if (tabFocusModeRef.current) return false;
+              return indentWithTab.run!(view);
+            },
+            shift: (view) => {
+              if (tabFocusModeRef.current) return false;
+              return indentWithTab.shift!(view);
+            },
+          },
+          {
+            key: "Mod-/",
+            run: toggleComment,
+          },
+          ...searchKeymap.filter((b) => b.key !== "Mod-g" && b.key !== "Mod-Shift-l"),
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
         EditorView.lineWrapping,
         EditorView.domEventHandlers({
           drop(event) {
@@ -206,8 +266,9 @@ export function CodeEditor() {
           if (syncingRef.current) return;
           if (update.docChanged) setContentFromEditor(update.state.doc.toString());
           if (update.selectionSet || update.docChanged) {
-            const line = update.state.doc.lineAt(update.state.selection.main.head).number;
-            setCursorLine(line, true);
+            const head = update.state.selection.main.head;
+            const lineObj = update.state.doc.lineAt(head);
+            setCursorPos(lineObj.number, head - lineObj.from + 1, true);
           }
         }),
       ],
@@ -219,7 +280,7 @@ export function CodeEditor() {
       view.destroy();
       viewRef.current = null;
     };
-  }, [setContentFromEditor, setCursorLine]);
+  }, [setContentFromEditor, setCursorPos, setStatus]);
 
   // Dynamically reconfigure syntax highlight & theme when user switches UI theme
   useEffect(() => {
@@ -258,25 +319,74 @@ export function CodeEditor() {
     syncingRef.current = false;
   }, [jumpRequest]);
 
-  // Keyboard shortcuts (1-5 or Esc) when suggestion popup is open
+  // Cross-pane focus requests
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !focusRequest) return;
+    if (focusRequest.target === "code") {
+      view.focus();
+    } else if (focusRequest.target === "code-search" || focusRequest.target === "code-replace") {
+      view.focus();
+      openSearchPanel(view);
+    }
+  }, [focusRequest]);
+
+  // APG Menu focus + outside click dismissal for DnD popup
   useEffect(() => {
     if (!pendingDrop) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+    setActiveDropIdx(0);
+    const timer = window.setTimeout(() => {
+      dropMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[0]?.focus();
+    }, 0);
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (dropMenuRef.current && !dropMenuRef.current.contains(e.target as Node)) {
         setPendingDrop(null);
-      } else if (/^[1-5]$/.test(e.key)) {
-        const idx = Number(e.key) - 1;
-        const choice = pendingDrop.suggestions[idx];
-        if (choice) {
-          e.preventDefault();
-          void applyEdit({ op: "insert_after", after_line: pendingDrop.line, text: choice.code }, pendingDrop.line + 1);
-          setPendingDrop(null);
-        }
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [pendingDrop, applyEdit]);
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [pendingDrop]);
+
+  const applyDropSuggestion = (choice: DropSuggestion | undefined) => {
+    if (!pendingDrop || !choice) return;
+    const line = pendingDrop.line;
+    setPendingDrop(null);
+    void applyEdit({ op: "insert_after", after_line: line, text: choice.code }, line + 1);
+    window.setTimeout(() => viewRef.current?.focus(), 0);
+  };
+
+  const onDropMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!pendingDrop || isImeComposing(e)) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setPendingDrop(null);
+      viewRef.current?.focus();
+      return;
+    }
+    if (/^[1-5]$/.test(e.key)) {
+      const idx = Number(e.key) - 1;
+      if (pendingDrop.suggestions[idx]) {
+        e.preventDefault();
+        applyDropSuggestion(pendingDrop.suggestions[idx]);
+      }
+      return;
+    }
+    const next = computeRovingIndex(activeDropIdx, pendingDrop.suggestions.length, e.key, {
+      orientation: "vertical",
+      wrap: true,
+    });
+    if (next !== null) {
+      e.preventDefault();
+      setActiveDropIdx(next);
+      const btns = dropMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
+      btns?.[next]?.focus();
+    }
+  };
 
   const computeDropLine = (clientX: number, clientY: number): { line: number; indent: number } => {
     const view = viewRef.current;
@@ -285,11 +395,12 @@ export function CodeEditor() {
     const lineObj = pos !== null ? view.state.doc.lineAt(pos) : view.state.doc.line(view.state.doc.lines);
     const trimmed = lineObj.text.trim();
     const baseIndent = lineObj.text.match(/^\s*/)?.[0].replace(/\t/g, "    ").length ?? 0;
-    const indent = trimmed.startsWith("label ") && trimmed.endsWith(":")
-      ? baseIndent + 4
-      : trimmed === "menu:"
+    const indent =
+      trimmed.startsWith("label ") && trimmed.endsWith(":")
         ? baseIndent + 4
-        : baseIndent || (lineObj.number === 1 ? 0 : 4);
+        : trimmed === "menu:"
+          ? baseIndent + 4
+          : baseIndent || (lineObj.number === 1 ? 0 : 4);
     return { line: lineObj.number, indent };
   };
 
@@ -313,8 +424,8 @@ export function CodeEditor() {
       return;
     }
     const { line, indent } = computeDropLine(e.clientX, e.clientY);
-    const popupW = 320;
-    const popupH = 340;
+    const popupW = 324;
+    const popupH = 320;
     const x = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - popupW - 12));
     const y = Math.min(Math.max(8, e.clientY), Math.max(8, window.innerHeight - popupH - 12));
     const assetName =
@@ -331,68 +442,108 @@ export function CodeEditor() {
 
   return (
     <div
+      id="pane-code"
       ref={wrapperRef}
+      tabIndex={-1}
+      data-pane-region="code"
+      aria-label="Ren'Py 코드 에디터"
       onDragOver={handleDragOver}
       onDragLeave={(e) => {
         if (!wrapperRef.current?.contains(e.relatedTarget as Node)) setDragInfo(null);
       }}
       onDrop={handleDrop}
-      className="relative h-full w-full min-h-0 flex flex-col bg-[var(--ui-surface)] p-0.5"
+      className="relative h-full w-full min-h-0 flex flex-col bg-[var(--ui-surface)] p-0.5 outline-none"
     >
-      <div className="win98-titlebar-inactive px-2 py-0.5 text-[10px] flex items-center justify-between shrink-0">
-        <span className="inline-flex items-center gap-1">
+      <div className="win98-titlebar-inactive px-2 py-0.5 text-[10px] flex items-center justify-between gap-2 shrink-0">
+        <span className="inline-flex items-center gap-1 min-w-0">
           <SilkIcon name="page_code" size={12} />
-          .rpy 코드 에디터 (한글 IME · 에셋 드래그 삽입)
+          <span className="font-mono truncate">{activeFile ?? ".rpy 코드"}</span>
         </span>
-        <span className="font-mono hidden sm:inline">Ctrl+Space</span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="font-mono opacity-85">Ln {cursorLine}, Col {cursorCol}</span>
+          {tabFocusMode && (
+            <span className="px-1 ui-tip text-[9px] font-bold">Tab→포커스</span>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const view = viewRef.current;
+              if (!view) return;
+              view.focus();
+              openSearchPanel(view);
+            }}
+            className="win98-btn-compact !min-h-[16px] !py-0 !px-1 text-[9.5px]"
+            aria-label="코드 찾기 열기"
+            title="찾기 / 바꾸기 (Ctrl+F / Ctrl+H)"
+          >
+            <SilkIcon name="find" size={10} />
+          </button>
+        </div>
       </div>
 
       {dragInfo && (
         <div className="px-2 py-0.5 ui-tip text-[10px] font-bold flex items-center gap-1 shrink-0">
           <SilkIcon name="bullet_go" size={12} />
-          L{dragInfo.line} 아래에 삽입 — 놓으면 추천 코드 선택 창이 열립니다
+          L{dragInfo.line} 아래에 삽입 — 놓으면 추천 코드 메뉴가 열립니다
         </div>
       )}
 
       <div ref={containerRef} className="win98-inset flex-1 min-h-0 overflow-hidden" />
 
-      {/* Smart Asset Drop Recommendation Popup */}
+      {/* Smart Asset Drop Recommendation APG Menu */}
       {pendingDrop && (
         <div
+          ref={dropMenuRef}
+          role="menu"
+          aria-label={`L${pendingDrop.line} 아래에 ${pendingDrop.assetName} 삽입`}
+          onKeyDown={onDropMenuKeyDown}
           style={{ left: pendingDrop.x, top: pendingDrop.y, maxHeight: "340px" }}
-          className="window fixed z-50 w-[320px] flex flex-col overflow-hidden shadow-2xl"
+          className="ui-menu fixed z-[100] w-[324px] flex flex-col overflow-hidden"
         >
-          <div className="title-bar !py-[2px] !px-[5px] shrink-0">
-            <div className="title-bar-text flex items-center gap-1 text-[10px] truncate">
+          <div className="px-2.5 py-1.5 border-b border-[var(--ui-border)] flex items-center justify-between gap-2 text-[10.5px] font-bold bg-[var(--ui-subbar-bg)] text-[var(--ui-subbar-text)] shrink-0">
+            <span className="inline-flex items-center gap-1 truncate">
               <SilkIcon name="wand" size={12} />
-              <span className="truncate">L{pendingDrop.line} 아래에 '{pendingDrop.assetName}' 삽입</span>
-            </div>
-            <div className="title-bar-controls">
-              <button type="button" aria-label="Close" onClick={() => setPendingDrop(null)} />
-            </div>
+              <span className="truncate">L{pendingDrop.line} 아래에 &apos;{pendingDrop.assetName}&apos; 삽입</span>
+            </span>
+            <button
+              type="button"
+              aria-label="닫기"
+              onClick={() => {
+                setPendingDrop(null);
+                viewRef.current?.focus();
+              }}
+              className="win98-plain-btn px-1 text-[12px] leading-none"
+            >
+              ×
+            </button>
           </div>
-          <div className="window-body !m-1 p-1 space-y-1 overflow-y-auto flex-1 min-h-0">
+          <div className="p-1 space-y-0.5 overflow-y-auto flex-1 min-h-0">
             {pendingDrop.suggestions.map((sug, idx) => (
               <button
                 key={sug.title}
                 type="button"
-                onClick={() => {
-                  void applyEdit(
-                    { op: "insert_after", after_line: pendingDrop.line, text: sug.code },
-                    pendingDrop.line + 1,
-                  );
-                  setPendingDrop(null);
-                }}
-                className="win98-plain-btn w-full text-left px-1.5 py-1 bg-[var(--ui-inset-bg)] text-[var(--ui-text)] border border-[var(--ui-border)] hover:bg-[var(--ui-selection-bg)] hover:text-[var(--ui-selection-text)] focus:bg-[var(--ui-selection-bg)] focus:text-[var(--ui-selection-text)] group block"
+                role="menuitem"
+                tabIndex={idx === activeDropIdx ? 0 : -1}
+                onMouseEnter={() => setActiveDropIdx(idx)}
+                onClick={() => applyDropSuggestion(sug)}
+                className={`ui-menu-item w-full text-left px-2 py-1.5 flex flex-col gap-0.5 rounded-sm ${
+                  idx === activeDropIdx ? "is-active" : ""
+                }`}
               >
-                <div className="text-[10.5px] font-bold flex items-center justify-between gap-2 leading-tight">
-                  <span className="truncate">{idx + 1}. {sug.title}</span>
+                <div className="text-[10.5px] font-bold flex items-center justify-between gap-2 w-full">
+                  <span className="truncate">
+                    {idx + 1}. {sug.title}
+                  </span>
                   <span className="text-[9px] font-normal opacity-80 shrink-0">{sug.desc}</span>
                 </div>
-                <pre className="text-[9.5px] font-mono opacity-90 whitespace-nowrap overflow-hidden text-ellipsis leading-snug mt-0.5">{sug.code.trim()}</pre>
+                <pre className="text-[9.5px] font-mono opacity-90 whitespace-nowrap overflow-hidden text-ellipsis w-full">
+                  {sug.code.trim()}
+                </pre>
               </button>
             ))}
-            <div className="text-[9px] ui-muted text-right pt-0.5">숫자키 1–5 선택 · Esc 취소</div>
+          </div>
+          <div className="px-2 py-1 border-t border-[var(--ui-border)] text-[9.5px] ui-muted text-right shrink-0">
+            ↑↓ / 1–5 선택 · Enter 삽입 · Esc 취소
           </div>
         </div>
       )}

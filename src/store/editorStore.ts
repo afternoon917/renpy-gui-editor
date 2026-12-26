@@ -42,6 +42,7 @@ interface EditorState {
   undoStack: string[];
   redoStack: string[];
   cursorLine: number;
+  cursorCol: number;
   jumpRequest: { line: number; token: number } | null;
   selectedBlockIndex: number | null;
   sceneState: SceneState | null;
@@ -76,6 +77,7 @@ interface EditorState {
   undo: () => void;
   redo: () => void;
   setCursorLine: (line: number, fromCodeEditor?: boolean) => void;
+  setCursorPos: (line: number, col: number, fromCodeEditor?: boolean) => void;
   selectBlock: (idx: number) => void;
   refreshScene: () => Promise<void>;
   refreshGraph: () => Promise<void>;
@@ -123,6 +125,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   undoStack: [],
   redoStack: [],
   cursorLine: 1,
+  cursorCol: 1,
   jumpRequest: null,
   selectedBlockIndex: null,
   sceneState: null,
@@ -358,12 +361,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setCursorLine: (line: number, fromCodeEditor = false) => {
+    get().setCursorPos(line, get().cursorCol, fromCodeEditor);
+  },
+
+  setCursorPos: (line: number, col: number, fromCodeEditor = false) => {
     const safeLine = Math.max(1, line);
-    if (safeLine === get().cursorLine && fromCodeEditor) return;
+    const safeCol = Math.max(1, col);
+    if (safeLine === get().cursorLine && safeCol === get().cursorCol && fromCodeEditor) return;
     const blocks = get().blocks;
     const sel = blocks.findIndex((b) => safeLine >= b.start_line && safeLine <= b.end_line);
     set((s) => ({
       cursorLine: safeLine,
+      cursorCol: safeCol,
       selectedBlockIndex: sel >= 0 ? sel : s.selectedBlockIndex,
       jumpRequest: fromCodeEditor ? s.jumpRequest : { line: safeLine, token: (s.jumpRequest?.token ?? 0) + 1 },
     }));

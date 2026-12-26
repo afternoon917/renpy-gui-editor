@@ -1,16 +1,23 @@
 import accept from "famfamfam-silk/dist/png/accept.png";
 import add from "famfamfam-silk/dist/png/add.png";
+import application_side_contract from "famfamfam-silk/dist/png/application_side_contract.png";
+import application_side_expand from "famfamfam-silk/dist/png/application_side_expand.png";
 import application_split from "famfamfam-silk/dist/png/application_split.png";
 import application_view_columns from "famfamfam-silk/dist/png/application_view_columns.png";
 import application_view_list from "famfamfam-silk/dist/png/application_view_list.png";
 import application_xp_terminal from "famfamfam-silk/dist/png/application_xp_terminal.png";
 import arrow_down from "famfamfam-silk/dist/png/arrow_down.png";
+import arrow_left from "famfamfam-silk/dist/png/arrow_left.png";
 import arrow_redo from "famfamfam-silk/dist/png/arrow_redo.png";
 import arrow_refresh from "famfamfam-silk/dist/png/arrow_refresh.png";
+import arrow_right from "famfamfam-silk/dist/png/arrow_right.png";
 import arrow_undo from "famfamfam-silk/dist/png/arrow_undo.png";
 import arrow_up from "famfamfam-silk/dist/png/arrow_up.png";
 import book_open from "famfamfam-silk/dist/png/book_open.png";
+import bullet_arrow_down from "famfamfam-silk/dist/png/bullet_arrow_down.png";
 import bullet_go from "famfamfam-silk/dist/png/bullet_go.png";
+import bullet_toggle_minus from "famfamfam-silk/dist/png/bullet_toggle_minus.png";
+import bullet_toggle_plus from "famfamfam-silk/dist/png/bullet_toggle_plus.png";
 import chart_organisation from "famfamfam-silk/dist/png/chart_organisation.png";
 import cog from "famfamfam-silk/dist/png/cog.png";
 import color_wheel from "famfamfam-silk/dist/png/color_wheel.png";
@@ -27,7 +34,9 @@ import del from "famfamfam-silk/dist/png/delete.png";
 import disk from "famfamfam-silk/dist/png/disk.png";
 import error from "famfamfam-silk/dist/png/error.png";
 import exclamation from "famfamfam-silk/dist/png/exclamation.png";
+import eye from "famfamfam-silk/dist/png/eye.png";
 import film from "famfamfam-silk/dist/png/film.png";
+import find from "famfamfam-silk/dist/png/find.png";
 import flag_blue from "famfamfam-silk/dist/png/flag_blue.png";
 import flag_green from "famfamfam-silk/dist/png/flag_green.png";
 import flag_orange from "famfamfam-silk/dist/png/flag_orange.png";
@@ -45,6 +54,7 @@ import image from "famfamfam-silk/dist/png/image.png";
 import images from "famfamfam-silk/dist/png/images.png";
 import information from "famfamfam-silk/dist/png/information.png";
 import keyboard from "famfamfam-silk/dist/png/keyboard.png";
+import layout from "famfamfam-silk/dist/png/layout.png";
 import lightbulb from "famfamfam-silk/dist/png/lightbulb.png";
 import lightning from "famfamfam-silk/dist/png/lightning.png";
 import magnifier from "famfamfam-silk/dist/png/magnifier.png";
@@ -76,17 +86,24 @@ import zoom_out from "famfamfam-silk/dist/png/zoom_out.png";
 export const SILK_ICONS = {
   accept,
   add,
+  application_side_contract,
+  application_side_expand,
   application_split,
   application_view_columns,
   application_view_list,
   application_xp_terminal,
   arrow_down,
+  arrow_left,
   arrow_redo,
   arrow_refresh,
+  arrow_right,
   arrow_undo,
   arrow_up,
   book_open,
+  bullet_arrow_down,
   bullet_go,
+  bullet_toggle_minus,
+  bullet_toggle_plus,
   chart_organisation,
   cog,
   color_wheel,
@@ -103,7 +120,9 @@ export const SILK_ICONS = {
   disk,
   error,
   exclamation,
+  eye,
   film,
+  find,
   flag_blue,
   flag_green,
   flag_orange,
@@ -121,6 +140,7 @@ export const SILK_ICONS = {
   images,
   information,
   keyboard,
+  layout,
   lightbulb,
   lightning,
   magnifier,

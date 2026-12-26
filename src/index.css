@@ -16,6 +16,7 @@
   --ui-accent: #0172ad;
   --ui-accent-hover: #015887;
   --ui-accent-text: #ffffff;
+  --ui-focus-ring: #0172ad;
   --ui-selection-bg: #0172ad;
   --ui-selection-text: #ffffff;
   --ui-titlebar-bg: linear-gradient(90deg, #0172ad, #0284c7);
@@ -468,3 +469,254 @@ button:where(.win98-plain-btn):focus-visible {
   align-items: center;
   gap: 6px;
 }
+
+/* ============================================================================
+   Desktop Editor Ergonomics: Focus Modality, Splitters, Menus, Palette, Search
+   ============================================================================ */
+
+/* React Aria–style input modality: crisp focus rings ONLY on keyboard navigation */
+:root[data-focus-modality="keyboard"] :focus-visible {
+  outline: 2px solid var(--ui-focus-ring);
+  outline-offset: 1px;
+}
+
+:root[data-focus-modality="keyboard"] .ui-focus-inset:focus-visible {
+  outline: 2px solid var(--ui-focus-ring);
+  outline-offset: -2px;
+}
+
+:root[data-focus-modality="pointer"] button:focus:not(:focus-visible),
+:root[data-focus-modality="pointer"] [role="option"]:focus,
+:root[data-focus-modality="pointer"] [role="treeitem"]:focus,
+:root[data-focus-modality="pointer"] [role="slider"]:focus,
+:root[data-focus-modality="pointer"] [role="separator"]:focus,
+:root[data-focus-modality="pointer"] [role="radio"]:focus,
+:root[data-focus-modality="pointer"] [role="tab"]:focus {
+  outline: none;
+}
+
+/* Subtle active landmark cue without layout shift */
+[data-pane-region]:focus-within {
+  box-shadow: inset 0 2px 0 var(--ui-focus-ring);
+}
+
+/* WAI-ARIA Window Splitter */
+.ui-splitter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--ui-bg);
+  touch-action: none;
+  z-index: 15;
+}
+
+.ui-splitter::before {
+  content: "";
+  display: block;
+  background-color: var(--ui-border-strong);
+  opacity: 0.45;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.ui-splitter-vertical {
+  width: 5px;
+  cursor: col-resize;
+}
+
+.ui-splitter-vertical::before {
+  width: 1px;
+  height: 100%;
+}
+
+.ui-splitter-horizontal {
+  height: 5px;
+  cursor: row-resize;
+}
+
+.ui-splitter-horizontal::before {
+  height: 1px;
+  width: 100%;
+}
+
+.ui-splitter:hover::before,
+.ui-splitter.is-dragging::before,
+.ui-splitter:focus-visible::before {
+  background-color: var(--ui-focus-ring);
+  opacity: 1;
+}
+
+.ui-splitter-vertical:hover::before,
+.ui-splitter-vertical.is-dragging::before {
+  width: 2px;
+}
+
+.ui-splitter-horizontal:hover::before,
+.ui-splitter-horizontal.is-dragging::before {
+  height: 2px;
+}
+
+/* Floating APG Menu / Context Menu / Command Palette (isolated from 98.css/7.css bloat) */
+.ui-menu,
+.ui-palette {
+  background-color: var(--ui-surface);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-modal-shadow);
+}
+
+button.ui-menu-item {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  border: none;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  background-image: none;
+  color: var(--ui-text);
+  box-shadow: none;
+  text-shadow: none;
+  cursor: pointer;
+  line-height: 1.3;
+}
+
+button.ui-menu-item:hover:not([aria-disabled="true"]),
+button.ui-menu-item.is-active:not([aria-disabled="true"]),
+button.ui-menu-item:focus-visible:not([aria-disabled="true"]) {
+  background: var(--ui-selection-bg);
+  color: var(--ui-selection-text);
+  box-shadow: none;
+  text-shadow: none;
+  outline: none;
+}
+
+button.ui-menu-item.is-active .ui-badge {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.35);
+  color: var(--ui-selection-text);
+}
+
+.ui-menu-kbd {
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid currentColor;
+  opacity: 0.72;
+}
+
+.ui-menu-sep {
+  height: 1px;
+  background-color: var(--ui-border);
+  margin-left: 6px;
+  margin-right: 6px;
+}
+
+/* CodeMirror @codemirror/search panel — immune to 98.css / 7.css button min-width bloat */
+.cm-panels {
+  background-color: var(--ui-surface) !important;
+  color: var(--ui-text) !important;
+  border-color: var(--ui-border) !important;
+}
+
+.cm-panels.cm-panels-top {
+  border-bottom: 1px solid var(--ui-border-strong) !important;
+}
+
+.cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  position: relative !important;
+  padding: 4px 30px 4px 6px !important;
+  font-family: var(--ui-font) !important;
+  font-size: 11px !important;
+  color: var(--ui-text) !important;
+}
+
+.cm-search .cm-textfield {
+  height: 22px;
+  padding: 1px 6px !important;
+  background-color: var(--ui-inset-bg) !important;
+  color: var(--ui-text) !important;
+  border: 1px solid var(--ui-border-strong) !important;
+  border-radius: var(--ui-radius-sm) !important;
+  font-family: var(--ui-font-mono) !important;
+  font-size: 11px !important;
+  margin: 0 !important;
+}
+
+.cm-search .cm-button,
+.cm-search button[name="close"] {
+  min-width: 0 !important;
+  min-height: 22px !important;
+  height: 22px;
+  padding: 1px 7px !important;
+  margin: 0 !important;
+  background: var(--ui-btn-bg) !important;
+  background-image: none !important;
+  color: var(--ui-btn-text) !important;
+  border: 1px solid var(--ui-btn-border) !important;
+  border-radius: var(--ui-radius-sm) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  font-family: var(--ui-font) !important;
+  font-size: 10.5px !important;
+  cursor: pointer;
+}
+
+.cm-search button[name="close"] {
+  top: 4px !important;
+  right: 5px !important;
+  width: 20px !important;
+  height: 20px !important;
+  min-height: 20px !important;
+  padding: 0 !important;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.cm-search .cm-button:hover,
+.cm-search button[name="close"]:hover {
+  background: var(--ui-btn-hover-bg) !important;
+  border-color: var(--ui-accent) !important;
+}
+
+.cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--ui-text);
+  margin: 0 2px !important;
+}
+
+.cm-searchMatch {
+  background-color: rgba(250, 204, 21, 0.35) !important;
+  outline: 1px solid rgba(180, 83, 9, 0.55);
+}
+
+.cm-searchMatch.cm-searchMatch-selected {
+  background-color: rgba(249, 115, 22, 0.55) !important;
+  outline: 1px solid #c2410c;
+}
+
+.cm-selectionMatch {
+  background-color: rgba(56, 189, 248, 0.22) !important;
+}
+
+/* Visually hidden helper for aria-live announcements */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+

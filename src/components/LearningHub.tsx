@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { deriveImageSpec } from "../lib/renpyParser";
 import { useEditorStore } from "../store/editorStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
@@ -258,6 +259,8 @@ export function LearningHub() {
   const [tab, setTab] = useState<LearnTab>("structure");
   const [selectedFolderId, setSelectedFolderId] = useState("script");
   const [samplePath, setSamplePath] = useState("images/sylvie green normal.png");
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const folderRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const selectedFolder = FOLDER_ENTRIES.find((f) => f.id === selectedFolderId) ?? FOLDER_ENTRIES[0];
   const convertedTag = useMemo(() => deriveImageSpec(samplePath), [samplePath]);
@@ -282,8 +285,18 @@ export function LearningHub() {
     }
   };
 
+  const learnTabs: [LearnTab, string, SilkIconName][] = [
+    ["structure", "1. Ren'Py 구조 이해", "folder"],
+    ["syntax", "2. 핵심 문법 6단계 실습", "page_code"],
+    ["guide", "3. 에디터 사용법 · 단축키", "lightbulb"],
+  ];
+
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[var(--ui-bg)] text-[var(--ui-text)] overflow-hidden p-1.5 gap-1.5">
+    <div
+      data-pane-region="learn"
+      aria-label="초보자 학습 가이드"
+      className="flex-1 flex flex-col min-h-0 bg-[var(--ui-bg)] text-[var(--ui-text)] overflow-hidden p-1.5 gap-1.5"
+    >
       {/* Header window strip */}
       <div className="win98-panel shrink-0">
         <div className="win98-titlebar-sm flex items-center justify-between gap-2">
@@ -298,22 +311,35 @@ export function LearningHub() {
           <div className="flex items-center gap-2 text-[11px]">
             <SilkIcon name="help" size={16} />
             <span>
-              코드를 몰라도 Ren&apos;Py 프로젝트 구조, 핵심 문법, <b>이미지 확대·드래그 추천 삽입·씬 타임라인·테마 전환</b>을 직접 눌러 보며 배울 수 있습니다.
+              코드를 몰라도 Ren&apos;Py 프로젝트 구조, 핵심 문법, <b>이미지 확대·드래그 추천 삽입·씬 타임라인·단축키</b>를 직접 눌러 보며 배울 수 있습니다.
             </span>
           </div>
 
-          <div className="flex items-center gap-1">
-            {(
-              [
-                ["structure", "1. Ren'Py 구조 이해", "folder"],
-                ["syntax", "2. 핵심 문법 6단계 실습", "page_code"],
-                ["guide", "3. 에디터 사용법 · 단축키", "lightbulb"],
-              ] as [LearnTab, string, SilkIconName][]
-            ).map(([id, label, icon]) => (
+          <div role="tablist" aria-label="학습 섹션" className="flex items-center gap-1">
+            {learnTabs.map(([id, label, icon], idx) => (
               <button
                 key={id}
+                ref={(el) => {
+                  tabRefs.current[id] = el;
+                }}
+                id={`learn-tab-${id}`}
                 type="button"
+                role="tab"
+                data-pane-focus={tab === id ? "" : undefined}
+                aria-selected={tab === id}
+                aria-controls={`learn-panel-${id}`}
+                tabIndex={tab === id ? 0 : -1}
                 onClick={() => setTab(id)}
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
+                  const next = computeRovingIndex(idx, learnTabs.length, e.key, { orientation: "horizontal", wrap: true });
+                  if (next !== null) {
+                    e.preventDefault();
+                    const nextId = learnTabs[next][0];
+                    setTab(nextId);
+                    tabRefs.current[nextId]?.focus();
+                  }
+                }}
                 className={`win98-btn-compact text-[11px] ${tab === id ? "is-active" : ""}`}
               >
                 <SilkIcon name={icon} size={14} />
@@ -325,7 +351,12 @@ export function LearningHub() {
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 overflow-y-auto win98-inset-gray p-3">
+      <div
+        id={`learn-panel-${tab}`}
+        role="tabpanel"
+        aria-labelledby={`learn-tab-${tab}`}
+        className="flex-1 overflow-y-auto win98-inset-gray p-3"
+      >
         <div className="max-w-6xl mx-auto space-y-3">
           {tab === "structure" && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
@@ -333,18 +364,39 @@ export function LearningHub() {
               <fieldset className="lg:col-span-5 p-2.5 space-y-2">
                 <legend className="flex items-center gap-1 font-bold text-[11px] px-1">
                   <SilkIcon name="folder_explore" size={14} />
-                  <span>폴더 / 파일을 클릭해서 역할 보기</span>
+                  <span>폴더 / 파일을 클릭 또는 방향키로 탐색</span>
                 </legend>
-                <div className="win98-inset bg-[var(--ui-inset-bg)] p-1.5 space-y-0.5">
+                <div
+                  role="listbox"
+                  aria-label="Ren'Py 프로젝트 구조"
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    const idx = FOLDER_ENTRIES.findIndex((f) => f.id === selectedFolderId);
+                    const next = computeRovingIndex(idx, FOLDER_ENTRIES.length, e.key, { orientation: "vertical", wrap: false });
+                    if (next !== null) {
+                      e.preventDefault();
+                      const nextId = FOLDER_ENTRIES[next].id;
+                      setSelectedFolderId(nextId);
+                      folderRefs.current[nextId]?.focus();
+                    }
+                  }}
+                  className="win98-inset bg-[var(--ui-inset-bg)] p-1.5 space-y-0.5"
+                >
                   {FOLDER_ENTRIES.map((item) => {
                     const active = item.id === selectedFolderId;
                     return (
                       <button
                         key={item.id}
+                        ref={(el) => {
+                          folderRefs.current[item.id] = el;
+                        }}
                         type="button"
+                        role="option"
+                        aria-selected={active}
+                        tabIndex={active ? 0 : -1}
                         onClick={() => setSelectedFolderId(item.id)}
                         style={{ paddingLeft: `${8 + item.depth * 18}px` }}
-                        className={`win98-plain-btn w-full text-left pr-2 py-1 text-[11px] flex items-center justify-between gap-2 rounded-sm ${
+                        className={`win98-plain-btn w-full text-left pr-2 py-1 text-[11px] flex items-center justify-between gap-2 rounded-sm ui-focus-inset ${
                           active
                             ? "bg-[var(--ui-selection-bg)] text-[var(--ui-selection-text)]"
                             : "text-[var(--ui-text)] ui-row-hover"
@@ -566,12 +618,25 @@ export function LearningHub() {
                     <table className="w-full border-collapse">
                       <tbody>
                         {[
-                          ["Ctrl + S", "현재 스크립트 저장"],
-                          ["Ctrl + Z / Y", "실행 취소 / 다시 실행"],
-                          ["Ctrl + Space", "캐릭터·이미지·라벨 자동완성"],
-                          ["Ctrl + O", "Ren'Py 프로젝트 폴더 열기"],
-                          ["드래그 → 에디터", "에셋 추천 코드 팝업 (1~5, Esc)"],
-                          ["Shift + 클릭 (프리뷰)", "등장 캐릭터 이미지 확대 보기"],
+                          ["Ctrl + K / Shift+P", "명령 팔레트 열기 (테마·작업·실행)"],
+                          ["Ctrl + P / G", "빠른 파일·라벨 이동 / 줄 번호 이동"],
+                          ["F6 / Shift + F6", "편집기 주요 영역 순환 이동"],
+                          ["Ctrl + 1 / 2 / 3", "편집 / 플로우차트 / 학습 전환"],
+                          ["Alt + 1 / 2 / 3", "분할 / 블록 / 코드 모드 전환"],
+                          ["Ctrl + B / Alt+B", "좌측 탐색기 / 우측 인스펙터 토글"],
+                          ["Ctrl + Alt+P / J", "장면 프리뷰 / 실행 콘솔 토글"],
+                          ["Ctrl + S / O", "현재 스크립트 저장 / 폴더 열기"],
+                          ["Ctrl + F / H / /", "코드 찾기 / 바꾸기 / 주석 토글"],
+                          ["Ctrl + M", "코드 에디터 Tab 포커스 이동 모드"],
+                          ["Alt + ↑ / ↓", "선택 블록 위·아래 순서 이동"],
+                          ["Ctrl + D / Del / Ins", "블록 복제 / 삭제 / 대사 추가"],
+                          ["Enter / Ctrl+Enter", "인스펙터 편집 포커스 / 즉시 반영"],
+                          ["←/→ · Shift+←/→ · 휠", "타임라인 줄 / 전환 플래그 이동"],
+                          ["Space (타임라인)", "전환 지점 자동 미리보기 토글"],
+                          ["←/→ · +/- · 0 · 휠", "Lightbox 이미지 이동 / 확대·맞춤"],
+                          ["F5 / Shift+F5 / Ctrl+Shift+L", "게임 실행 / 중지 / 문법 검사 Lint"],
+                          ["Shift + F10 / 우클릭", "현재 항목 컨텍스트 메뉴 열기"],
+                          ["Ctrl + ,", "테마 / 엔진 설정 창 열기"],
                         ].map(([key, desc]) => (
                           <tr key={key} className="border-b border-[var(--ui-border)] last:border-0">
                             <td className="py-1 pr-2 whitespace-nowrap">

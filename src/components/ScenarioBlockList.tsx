@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import type { BlockKind, ScriptBlock } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
+import { useLayoutStore } from "../store/layoutStore";
+import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
+import { MenuButton } from "./ui/MenuButton";
 
 function badgeFor(kind: BlockKind): { label: string; icon: SilkIconName; tint: string } {
   switch (kind.type) {
@@ -69,6 +73,12 @@ function summarizeBlock(block: ScriptBlock): string {
 
 export function ScenarioBlockList() {
   const { blocks, selectedBlockIndex, cursorLine, projectIndex, selectBlock, applyEdit } = useEditorStore();
+  const setInspectorOpen = useLayoutStore((s) => s.setInspectorOpen);
+  const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
+  const requestFocus = useUiOverlayStore((s) => s.requestFocus);
+  const focusRequest = useUiOverlayStore((s) => s.focusRequest);
+  const announce = useUiOverlayStore((s) => s.announce);
+
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropOverIdx, setDropOverIdx] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -81,6 +91,13 @@ export function ScenarioBlockList() {
     }
   }, [selectedBlockIndex]);
 
+  useEffect(() => {
+    if (focusRequest?.target !== "blocks") return;
+    const targetIdx = selectedBlockIndex ?? 0;
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-block-idx="${targetIdx}"]`);
+    el?.focus();
+  }, [focusRequest, selectedBlockIndex]);
+
   const currentBlock = selectedBlockIndex !== null ? blocks[selectedBlockIndex] : undefined;
   const insertAfter = currentBlock?.end_line ?? cursorLine;
   const insertIndent = currentBlock?.kind.type === "label" ? currentBlock.indent + 4 : (currentBlock?.indent ?? 4);
@@ -90,12 +107,141 @@ export function ScenarioBlockList() {
       { op: "insert_kind_after", after_line: insertAfter, indent: indentOverride ?? insertIndent, kind },
       insertAfter + 1,
     );
+    announce("새 블록이 삽입되었습니다");
   };
 
   const firstBg = projectIndex?.images.find((i) => !i.is_gui && i.tag === "bg")?.spec ?? "bg lecturehall";
   const firstChar = projectIndex?.images.find((i) => !i.is_gui && i.tag !== "bg")?.spec ?? "sylvie green normal";
   const firstSpeaker = projectIndex?.characters[0]?.var_name ?? null;
   const firstMusic = projectIndex?.audio[0]?.rel_path ?? "illurock.opus";
+
+  const moveBlockUp = (idx: number) => {
+    const block = blocks[idx];
+    const prev = blocks[idx - 1];
+    if (!block || !prev) return;
+    void applyEdit(
+      { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: prev.start_line - 1 },
+      prev.start_line,
+    );
+    announce("블록을 위로 이동했습니다");
+  };
+
+  const moveBlockDown = (idx: number) => {
+    const block = blocks[idx];
+    const next = blocks[idx + 1];
+    if (!block || !next) return;
+    void applyEdit(
+      { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: next.end_line },
+      next.start_line,
+    );
+    announce("블록을 아래로 이동했습니다");
+  };
+
+  const duplicateBlock = (idx: number) => {
+    const block = blocks[idx];
+    if (!block) return;
+    void applyEdit(
+      { op: "insert_after", after_line: block.end_line, text: block.raw_text },
+      block.end_line + 1,
+    );
+    announce("블록이 복제되었습니다");
+  };
+
+  const deleteBlock = (idx: number) => {
+    const block = blocks[idx];
+    if (!block) return;
+    void applyEdit(
+      { op: "delete", start_line: block.start_line, end_line: block.end_line },
+      Math.max(1, block.start_line - 1),
+    );
+    announce("블록이 삭제되었습니다");
+  };
+
+  const focusInspectorFor = (idx: number) => {
+    selectBlock(idx);
+    setInspectorOpen(true);
+    window.setTimeout(() => requestFocus("inspector"), 20);
+  };
+
+  const openBlockContextMenu = (idx: number, x: number, y: number, triggerEl?: HTMLElement | null) => {
+    const block = blocks[idx];
+    if (!block) return;
+    selectBlock(idx);
+    openContextMenu({
+      x,
+      y,
+      label: `블록 L${block.start_line} 메뉴`,
+      triggerEl,
+      items: [
+        {
+          id: "blk-edit",
+          label: "인스펙터에서 편집",
+          shortcut: "Enter",
+          icon: "wrench",
+          onSelect: () => focusInspectorFor(idx),
+        },
+        {
+          id: "blk-code",
+          label: "코드 에디터로 포커스",
+          icon: "page_code",
+          onSelect: () => {
+            selectBlock(idx);
+            requestFocus("code");
+          },
+        },
+        { type: "separator" },
+        {
+          id: "blk-insert-dlg",
+          label: "아래에 대사 추가",
+          shortcut: "Ins",
+          icon: "comment",
+          onSelect: () =>
+            void applyEdit(
+              {
+                op: "insert_kind_after",
+                after_line: block.end_line,
+                indent: block.kind.type === "label" ? block.indent + 4 : block.indent,
+                kind: { type: "dialogue", speaker: firstSpeaker, attrs: [], text: "새 대사", transition: null },
+              },
+              block.end_line + 1,
+            ),
+        },
+        {
+          id: "blk-dup",
+          label: "블록 복제",
+          shortcut: "Ctrl+D",
+          icon: "page_copy",
+          onSelect: () => duplicateBlock(idx),
+        },
+        { type: "separator" },
+        {
+          id: "blk-up",
+          label: "위로 이동",
+          shortcut: "Alt+↑",
+          icon: "arrow_up",
+          disabled: idx === 0,
+          onSelect: () => moveBlockUp(idx),
+        },
+        {
+          id: "blk-down",
+          label: "아래로 이동",
+          shortcut: "Alt+↓",
+          icon: "arrow_down",
+          disabled: idx === blocks.length - 1,
+          onSelect: () => moveBlockDown(idx),
+        },
+        { type: "separator" },
+        {
+          id: "blk-del",
+          label: "블록 삭제",
+          shortcut: "Del",
+          icon: "delete",
+          danger: true,
+          onSelect: () => deleteBlock(idx),
+        },
+      ],
+    });
+  };
 
   const handleDropOnBlock = (targetIdx: number) => {
     if (dragIdx === null || dragIdx === targetIdx) {
@@ -115,42 +261,167 @@ export function ScenarioBlockList() {
     );
   };
 
+  const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e) || blocks.length === 0) return;
+    const currentIdx = selectedBlockIndex ?? 0;
+
+    if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      if (e.key === "ArrowUp") moveBlockUp(currentIdx);
+      else moveBlockDown(currentIdx);
+      return;
+    }
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      duplicateBlock(currentIdx);
+      return;
+    }
+
+    if (e.key === "Insert") {
+      e.preventDefault();
+      void quickInsert({ type: "dialogue", speaker: firstSpeaker, attrs: [], text: "새 대사", transition: null });
+      return;
+    }
+
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      deleteBlock(currentIdx);
+      return;
+    }
+
+    if (e.key === "Enter") {
+      e.preventDefault();
+      focusInspectorFor(currentIdx);
+      return;
+    }
+
+    if ((e.shiftKey && e.key === "F10") || e.key === "ContextMenu") {
+      e.preventDefault();
+      const el = listRef.current?.querySelector<HTMLElement>(`[data-block-idx="${currentIdx}"]`);
+      const rect = el?.getBoundingClientRect();
+      openBlockContextMenu(currentIdx, rect ? rect.left + 24 : 280, rect ? rect.bottom : 240, el);
+      return;
+    }
+
+    const nextIdx = computeRovingIndex(currentIdx, blocks.length, e.key, {
+      orientation: "vertical",
+      wrap: false,
+      pageSize: 10,
+    });
+    if (nextIdx !== null) {
+      e.preventDefault();
+      selectBlock(nextIdx);
+      window.setTimeout(() => {
+        const el = listRef.current?.querySelector<HTMLElement>(`[data-block-idx="${nextIdx}"]`);
+        el?.focus();
+      }, 0);
+    }
+  };
+
+  const moreInsertItems = [
+    {
+      id: "ins-bgm",
+      label: "BGM 재생 (play music)",
+      icon: "music" as const,
+      onSelect: () =>
+        void quickInsert({
+          type: "audio",
+          action: "play",
+          channel: "music",
+          file: firstMusic,
+          fadein: "1.0",
+          fadeout: null,
+          loop_audio: null,
+        }),
+    },
+    {
+      id: "ins-sfx",
+      label: "효과음 재생 (play sound)",
+      icon: "sound" as const,
+      onSelect: () =>
+        void quickInsert({
+          type: "audio",
+          action: "play",
+          channel: "sound",
+          file: firstMusic,
+          fadein: null,
+          fadeout: null,
+          loop_audio: null,
+        }),
+    },
+    { type: "separator" as const },
+    {
+      id: "ins-label",
+      label: "새 라벨 (label)",
+      icon: "flag_purple" as const,
+      onSelect: () => void quickInsert({ type: "label", name: "new_scene" }, 0),
+    },
+    {
+      id: "ins-jump",
+      label: "장면 점프 (jump)",
+      icon: "flag_red" as const,
+      onSelect: () => void quickInsert({ type: "jump", target: "start" }),
+    },
+    { type: "separator" as const },
+    {
+      id: "ins-trans",
+      label: "화면 전환 (with dissolve)",
+      icon: "wand" as const,
+      onSelect: () => void quickInsert({ type: "transition", effect: "dissolve" }),
+    },
+    {
+      id: "ins-hide",
+      label: "캐릭터 퇴장 (hide)",
+      icon: "user" as const,
+      onSelect: () => void quickInsert({ type: "hide", tag: firstChar.split(" ")[0] ?? "sylvie", transition: "dissolve" }),
+    },
+  ];
+
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[var(--ui-surface)] p-0.5 gap-0.5">
+    <div
+      id="pane-blocks"
+      data-pane-region="blocks"
+      aria-label="시나리오 블록 편집기"
+      className="flex flex-col h-full min-h-0 bg-[var(--ui-surface)] p-0.5 gap-0.5"
+    >
       <div className="win98-titlebar-inactive px-2 py-0.5 text-[10px] flex items-center justify-between shrink-0">
         <span className="inline-flex items-center gap-1">
           <SilkIcon name="application_view_list" size={12} />
-          시나리오 블록 (드래그로 순서 변경)
+          시나리오 블록
         </span>
-        <span className="font-mono">{blocks.length}개</span>
+        <span className="font-mono opacity-85">{blocks.length}개 · Alt+↑↓ 이동</span>
       </div>
 
-      {/* Quick insert bar */}
-      <div className="px-1 py-1 flex flex-wrap items-center gap-1 shrink-0 border-b border-[var(--ui-border)]">
+      {/* Decluttered 1-row quick insert bar */}
+      <div className="px-1 py-1 flex items-center gap-1 shrink-0 border-b border-[var(--ui-border)] overflow-x-auto">
         <button
           type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
+          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] shrink-0"
           onClick={() => void quickInsert({ type: "dialogue", speaker: firstSpeaker, attrs: [], text: "새 대사", transition: null })}
+          title="대사 블록 추가 (Ins)"
         >
           <SilkIcon name="comment" size={11} /> 대사
         </button>
         <button
           type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
+          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] shrink-0"
           onClick={() => void quickInsert({ type: "scene", image_spec: firstBg, transition: "fade" })}
+          title="배경 전환 블록 추가"
         >
           <SilkIcon name="image" size={11} /> 배경
         </button>
         <button
           type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
+          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] shrink-0"
           onClick={() => void quickInsert({ type: "show", image_spec: firstChar, position: "center", transition: "dissolve" })}
+          title="캐릭터 등장 블록 추가"
         >
           <SilkIcon name="user" size={11} /> 캐릭터
         </button>
         <button
           type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
+          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] shrink-0"
           onClick={() =>
             void quickInsert({
               type: "menu",
@@ -162,53 +433,43 @@ export function ScenarioBlockList() {
               ],
             })
           }
+          title="선택지 분기 블록 추가"
         >
           <SilkIcon name="flag_orange" size={11} /> 선택지
         </button>
-        <button
-          type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
-          onClick={() =>
-            void quickInsert({
-              type: "audio",
-              action: "play",
-              channel: "music",
-              file: firstMusic,
-              fadein: "1.0",
-              fadeout: null,
-              loop_audio: null,
-            })
-          }
-        >
-          <SilkIcon name="music" size={11} /> 음악
-        </button>
-        <button
-          type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
-          onClick={() => void quickInsert({ type: "label", name: "new_scene" }, 0)}
-        >
-          <SilkIcon name="flag_purple" size={11} /> 라벨
-        </button>
-        <button
-          type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
-          onClick={() => void quickInsert({ type: "jump", target: "start" })}
-        >
-          <SilkIcon name="flag_red" size={11} /> 점프
-        </button>
+
+        <MenuButton
+          label="더보기"
+          ariaLabel="기타 블록 삽입 메뉴"
+          icon="add"
+          align="right"
+          items={moreInsertItems}
+          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] ml-auto shrink-0"
+        />
       </div>
 
-      {/* Block List */}
-      <div ref={listRef} className="win98-inset flex-1 overflow-y-auto p-1 space-y-0.5">
+      {/* APG Listbox */}
+      <div
+        ref={listRef}
+        role="listbox"
+        aria-label="시나리오 블록 목록"
+        onKeyDown={onListKeyDown}
+        className="win98-inset flex-1 overflow-y-auto p-1 space-y-0.5"
+      >
         {blocks.map((block, idx) => {
           const isSelected = idx === selectedBlockIndex;
+          const isTabStop = isSelected || (selectedBlockIndex === null && idx === 0);
           const isComment = block.kind.type === "raw_code" && block.kind.summary.trim().startsWith("#");
           const { label, icon, tint } = badgeFor(block.kind);
           const summary = summarizeBlock(block);
           return (
             <div
               key={`${block.start_line}-${block.end_line}-${idx}`}
+              role="option"
+              aria-selected={isSelected}
+              tabIndex={isTabStop ? 0 : -1}
               data-block-idx={idx}
+              data-pane-focus={isTabStop ? "" : undefined}
               draggable
               onDragStart={() => setDragIdx(idx)}
               onDragOver={(e) => {
@@ -221,8 +482,13 @@ export function ScenarioBlockList() {
                 handleDropOnBlock(idx);
               }}
               onClick={() => selectBlock(idx)}
+              onDoubleClick={() => focusInspectorFor(idx)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                openBlockContextMenu(idx, e.clientX, e.clientY, e.currentTarget);
+              }}
               style={{ marginLeft: `${Math.min(block.indent * 3, 20)}px` }}
-              className={`group px-1.5 py-1 cursor-pointer flex items-center gap-1.5 text-[11px] border rounded-sm ${
+              className={`group px-1.5 py-1 cursor-pointer flex items-center gap-1.5 text-[11px] border rounded-sm ui-focus-inset ${
                 dropOverIdx === idx
                   ? "border-t-2 border-t-[var(--ui-accent)] bg-[var(--ui-hover-bg)]"
                   : isSelected
@@ -241,52 +507,52 @@ export function ScenarioBlockList() {
                 {label}
               </span>
               <span className="truncate flex-1">{summary}</span>
-              <span className={`text-[9px] font-mono shrink-0 group-hover:hidden ${isSelected ? "text-white/80" : "ui-muted"}`}>
+              <span
+                className={`text-[9px] font-mono shrink-0 group-hover:hidden group-focus-within:hidden ${
+                  isSelected ? "text-white/80" : "ui-muted"
+                }`}
+              >
                 L{block.start_line}
               </span>
-              <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+              <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
+                  tabIndex={-1}
                   onClick={(e) => {
                     e.stopPropagation();
-                    const prev = blocks[idx - 1];
-                    if (!prev) return;
-                    void applyEdit(
-                      { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: prev.start_line - 1 },
-                      prev.start_line,
-                    );
+                    moveBlockUp(idx);
                   }}
                   disabled={idx === 0}
                   className="win98-btn-compact !min-h-[16px] !px-0.5"
-                  title="위로 이동"
+                  aria-label="위로 이동"
+                  title="위로 이동 (Alt+↑)"
                 >
                   <SilkIcon name="arrow_up" size={11} />
                 </button>
                 <button
                   type="button"
+                  tabIndex={-1}
                   onClick={(e) => {
                     e.stopPropagation();
-                    const next = blocks[idx + 1];
-                    if (!next) return;
-                    void applyEdit(
-                      { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: next.end_line },
-                      next.start_line,
-                    );
+                    moveBlockDown(idx);
                   }}
                   disabled={idx === blocks.length - 1}
                   className="win98-btn-compact !min-h-[16px] !px-0.5"
-                  title="아래로 이동"
+                  aria-label="아래로 이동"
+                  title="아래로 이동 (Alt+↓)"
                 >
                   <SilkIcon name="arrow_down" size={11} />
                 </button>
                 <button
                   type="button"
+                  tabIndex={-1}
                   onClick={(e) => {
                     e.stopPropagation();
-                    void applyEdit({ op: "delete", start_line: block.start_line, end_line: block.end_line }, Math.max(1, block.start_line - 1));
+                    deleteBlock(idx);
                   }}
                   className="win98-btn-compact !min-h-[16px] !px-0.5"
-                  title="삭제"
+                  aria-label="삭제"
+                  title="삭제 (Del)"
                 >
                   <SilkIcon name="delete" size={11} />
                 </button>

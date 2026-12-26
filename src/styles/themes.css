@@ -70,6 +70,7 @@
   --ui-accent: #01aaff;
   --ui-accent-hover: #38bdf8;
   --ui-accent-text: #04131c;
+  --ui-focus-ring: #38bdf8;
   --ui-selection-bg: #0172ad;
   --ui-selection-text: #ffffff;
   --ui-titlebar-bg: linear-gradient(90deg, #0d2236, #015f92);
@@ -148,6 +149,7 @@
   --ui-accent: #000080;
   --ui-accent-hover: #1084d0;
   --ui-accent-text: #ffffff;
+  --ui-focus-ring: #000080;
   --ui-selection-bg: #000080;
   --ui-selection-text: #ffffff;
   --ui-titlebar-bg: linear-gradient(90deg, #000080, #1084d0);
@@ -271,6 +273,7 @@
   --ui-accent: #1d6ca8;
   --ui-accent-hover: #2c88cc;
   --ui-accent-text: #ffffff;
+  --ui-focus-ring: #2c628b;
   --ui-selection-bg: #3399ff;
   --ui-selection-text: #ffffff;
   --ui-titlebar-bg: linear-gradient(180deg, #b8d3ee 0%, #6ba1d6 45%, #3d7bbd 50%, #5b9ad6 100%);
@@ -365,6 +368,18 @@
   border-radius: 2px;
 }
 
+/* Neutralize 7.css `.window[role=dialog]` (which hides dialogs unless matched by :target) */
+:root[data-ui-theme="win7"] .window[role="dialog"] {
+  position: relative;
+  left: auto;
+  top: auto;
+  transform: none;
+  opacity: 1;
+  visibility: visible;
+  z-index: auto;
+  transition: none;
+}
+
 /* Neutralize 7.css `.group` form-stack rule so Tailwind `group` markers never turn rows vertical */
 :root[data-ui-theme="win7"] .group {
   flex-direction: row;
@@ -397,6 +412,7 @@
   --ui-accent: #c6c843;
   --ui-accent-hover: #e5e858;
   --ui-accent-text: #06092b;
+  --ui-focus-ring: #c6c843;
   --ui-selection-bg: #3e8ca5;
   --ui-selection-text: #ffffff;
   --ui-titlebar-bg: linear-gradient(180deg, #1b3cc4 0%, #0d2289 55%, #06093b 100%);
@@ -504,6 +520,7 @@
   --ui-accent: #0b74d5;
   --ui-accent-hover: #085ba8;
   --ui-accent-text: #ffffff;
+  --ui-focus-ring: #0b74d5;
   --ui-selection-bg: #0b74d5;
   --ui-selection-text: #ffffff;
   --ui-titlebar-bg: #41403e;
@@ -588,6 +605,7 @@
   --ui-accent: #e36100;
   --ui-accent-hover: #fb9200;
   --ui-accent-text: #ffffff;
+  --ui-focus-ring: #e36100;
   --ui-selection-bg: #0059f3;
   --ui-selection-text: #ffffff;
   --ui-titlebar-bg: #282828;

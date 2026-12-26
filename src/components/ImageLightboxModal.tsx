@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { isImeComposing, useFocusTrap } from "../lib/a11y";
 import { assetUrl } from "../lib/api";
 import { useEditorStore } from "../store/editorStore";
 import { SilkIcon } from "./SilkIcon";
@@ -6,6 +7,7 @@ import { SilkIcon } from "./SilkIcon";
 export function ImageLightboxModal() {
   const {
     lightboxImage,
+    openImageLightbox,
     closeImageLightbox,
     projectIndex,
     allScriptContents,
@@ -16,6 +18,9 @@ export function ImageLightboxModal() {
     setStatus,
   } = useEditorStore();
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
   const [zoom, setZoom] = useState<"fit" | number>("fit");
   const [checker, setChecker] = useState(true);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
@@ -25,14 +30,28 @@ export function ImageLightboxModal() {
     setNaturalSize(null);
   }, [lightboxImage?.rel_path]);
 
-  useEffect(() => {
-    if (!lightboxImage) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeImageLightbox();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxImage, closeImageLightbox]);
+  useFocusTrap(dialogRef, Boolean(lightboxImage), {
+    initialFocusRef: closeBtnRef,
+    restoreFocus: true,
+    onEscape: closeImageLightbox,
+  });
+
+  const gallery = useMemo(() => {
+    if (!lightboxImage || !projectIndex) return [];
+    return projectIndex.images.filter((i) => i.is_gui === lightboxImage.is_gui);
+  }, [lightboxImage, projectIndex]);
+
+  const galleryIdx = lightboxImage ? gallery.findIndex((i) => i.rel_path === lightboxImage.rel_path) : -1;
+
+  const goPrev = () => {
+    if (gallery.length <= 1 || galleryIdx < 0) return;
+    openImageLightbox(gallery[(galleryIdx - 1 + gallery.length) % gallery.length]);
+  };
+
+  const goNext = () => {
+    if (gallery.length <= 1 || galleryIdx < 0) return;
+    openImageLightbox(gallery[(galleryIdx + 1) % gallery.length]);
+  };
 
   const usages = useMemo(() => {
     if (!lightboxImage) return [];
@@ -64,22 +83,53 @@ export function ImageLightboxModal() {
     }
   };
 
+  const onDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e)) return;
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      goPrev();
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      goNext();
+    } else if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      setZoom((z) => (z === "fit" ? 125 : Math.min(300, z + 25)));
+    } else if (e.key === "-") {
+      e.preventDefault();
+      setZoom((z) => (z === "fit" ? 75 : Math.max(25, z - 25)));
+    } else if (e.key === "0") {
+      e.preventDefault();
+      setZoom("fit");
+    } else if (e.key === " " && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      setChecker((c) => !c);
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[85] bg-black/45 flex items-center justify-center p-4"
       onClick={closeImageLightbox}
     >
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="lightbox-modal-title"
+        onKeyDown={onDialogKeyDown}
         className="window w-full max-w-[920px] max-h-[88vh] flex flex-col shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="title-bar">
-          <div className="title-bar-text flex items-center gap-1.5">
+        <div className="title-bar shrink-0">
+          <div id="lightbox-modal-title" className="title-bar-text flex items-center gap-1.5">
             <SilkIcon name="picture" size={14} />
-            <span>이미지 미리보기 — {lightboxImage.spec}</span>
+            <span>
+              이미지 미리보기 — {lightboxImage.spec}
+              {gallery.length > 0 && galleryIdx >= 0 ? ` (${galleryIdx + 1}/${gallery.length})` : ""}
+            </span>
           </div>
           <div className="title-bar-controls">
-            <button aria-label="Close" onClick={closeImageLightbox} />
+            <button ref={closeBtnRef} type="button" aria-label="Close" onClick={closeImageLightbox} />
           </div>
         </div>
 
@@ -89,8 +139,30 @@ export function ImageLightboxModal() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
+                className="win98-btn-compact !px-1.5"
+                disabled={gallery.length <= 1}
+                onClick={goPrev}
+                aria-label="이전 이미지"
+                title="이전 이미지 (←)"
+              >
+                <SilkIcon name="arrow_left" size={12} />
+              </button>
+              <button
+                type="button"
+                className="win98-btn-compact !px-1.5"
+                disabled={gallery.length <= 1}
+                onClick={goNext}
+                aria-label="다음 이미지"
+                title="다음 이미지 (→)"
+              >
+                <SilkIcon name="arrow_right" size={12} />
+              </button>
+              <span className="w-px h-4 bg-[var(--ui-border-strong)] mx-0.5 opacity-50" />
+              <button
+                type="button"
                 className={`win98-btn-compact ${zoom === "fit" ? "is-active" : ""}`}
                 onClick={() => setZoom("fit")}
+                title="화면 맞춤 (0)"
               >
                 <SilkIcon name="zoom" size={12} /> 맞춤
               </button>
@@ -106,27 +178,30 @@ export function ImageLightboxModal() {
               ))}
               <button
                 type="button"
-                className="win98-btn-compact"
+                className="win98-btn-compact !px-1.5"
                 onClick={() => setZoom((z) => (z === "fit" ? 125 : Math.min(300, z + 25)))}
-                title="확대"
+                aria-label="확대"
+                title="확대 (+ / 휠 ↑)"
               >
                 <SilkIcon name="zoom_in" size={12} />
               </button>
               <button
                 type="button"
-                className="win98-btn-compact"
+                className="win98-btn-compact !px-1.5"
                 onClick={() => setZoom((z) => (z === "fit" ? 75 : Math.max(25, z - 25)))}
-                title="축소"
+                aria-label="축소"
+                title="축소 (- / 휠 ↓)"
               >
                 <SilkIcon name="zoom_out" size={12} />
               </button>
               <button
                 type="button"
+                aria-pressed={checker}
                 className={`win98-btn-compact ${checker ? "is-active" : ""}`}
                 onClick={() => setChecker((c) => !c)}
-                title="투명 배경 격자 토글"
+                title="투명 배경 격자 토글 (Space)"
               >
-                투명 격자
+                격자
               </button>
             </div>
 
@@ -150,7 +225,7 @@ export function ImageLightboxModal() {
                   closeImageLightbox();
                 }}
               >
-                <SilkIcon name="image" size={12} /> scene 삽입
+                <SilkIcon name="image" size={12} /> scene
               </button>
               {(["left", "center", "right"] as const).map((pos) => (
                 <button
@@ -170,7 +245,7 @@ export function ImageLightboxModal() {
                     closeImageLightbox();
                   }}
                 >
-                  show {pos === "left" ? "좌" : pos === "center" ? "중" : "우"}
+                  {pos === "left" ? "좌" : pos === "center" ? "중" : "우"}
                 </button>
               ))}
             </div>
@@ -179,6 +254,13 @@ export function ImageLightboxModal() {
           {/* Main preview + side metadata/usages */}
           <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-2">
             <div
+              onWheel={(e) => {
+                e.preventDefault();
+                if (e.deltaY < 0) setZoom((z) => (z === "fit" ? 125 : Math.min(300, z + 25)));
+                else setZoom((z) => (z === "fit" ? 75 : Math.max(25, z - 25)));
+              }}
+              onDoubleClick={() => setZoom((z) => (z === "fit" ? 100 : "fit"))}
+              title="휠: 확대/축소 · 더블클릭: 맞춤/100% · ←/→: 이전/다음 이미지"
               className={`md:col-span-8 win98-inset min-h-[320px] max-h-[60vh] overflow-auto flex items-center justify-center p-2 ${
                 checker ? "checkerboard-bg" : "bg-[#141720]"
               }`}

@@ -7,12 +7,15 @@ import {
   MiniMap,
   Position,
   ReactFlow,
+  ReactFlowProvider,
+  useReactFlow,
   type Edge,
   type Node,
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import dagre from "@dagrejs/dagre";
+import { isImeComposing, isTextInputElement } from "../lib/a11y";
 import { getThemeMeta } from "../lib/themes";
 import type { FlowNode } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
@@ -59,8 +62,9 @@ function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
 
 const nodeTypes = { labelNode: LabelNode };
 
-export function FlowGraphView() {
+function FlowGraphInner() {
   const { graph, uiTheme, openFile, refreshGraph } = useEditorStore();
+  const { fitView, zoomIn, zoomOut } = useReactFlow();
   const themeMeta = getThemeMeta(uiTheme);
   const isDark = themeMeta.isDark;
 
@@ -133,15 +137,39 @@ export function FlowGraphView() {
     return { nodes: rfNodes, edges: rfEdges };
   }, [graph, isDark]);
 
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(e) || isTextInputElement(e.target)) return;
+    if (e.key.toLowerCase() === "f" || e.key === "0") {
+      e.preventDefault();
+      void fitView({ duration: 200 });
+    } else if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      void zoomIn();
+    } else if (e.key === "-") {
+      e.preventDefault();
+      void zoomOut();
+    } else if (e.key.toLowerCase() === "r") {
+      e.preventDefault();
+      void refreshGraph();
+    }
+  };
+
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[var(--ui-bg)] p-1 gap-1">
+    <div
+      tabIndex={0}
+      data-pane-region="graph"
+      data-pane-focus
+      aria-label="전체 프로젝트 분기 플로우차트"
+      onKeyDown={onKeyDown}
+      className="flex-1 flex flex-col min-h-0 bg-[var(--ui-bg)] p-1 gap-1 outline-none"
+    >
       <div className="win98-raised px-2 py-1 flex items-center justify-between gap-2 shrink-0 text-[11px]">
-        <div className="flex items-center gap-3">
-          <span className="font-bold text-[var(--ui-accent)] inline-flex items-center gap-1">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="font-bold text-[var(--ui-accent)] inline-flex items-center gap-1 shrink-0">
             <SilkIcon name="chart_organisation" size={14} />
-            전체 프로젝트 분기 플로우차트
+            분기 플로우차트
           </span>
-          <span className="ui-muted">노드 {graph?.nodes.length ?? 0}개 · 연결 {graph?.edges.length ?? 0}개</span>
+          <span className="ui-muted shrink-0">노드 {graph?.nodes.length ?? 0} · 연결 {graph?.edges.length ?? 0}</span>
           <span className="hidden md:inline-flex items-center gap-2 text-[10px]">
             <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#67c8ff" : "#000080" }} />jump</span>
             <span><i className="w-3 h-0.5 border-t-2 border-dashed inline-block align-middle mr-0.5" style={{ borderColor: isDark ? "#5eead4" : "#008080" }} />call</span>
@@ -149,9 +177,15 @@ export function FlowGraphView() {
             <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#f87171" : "#c00000" }} />깨진 점프</span>
           </span>
         </div>
-        <button type="button" className="win98-btn-compact" onClick={() => void refreshGraph()}>
-          <SilkIcon name="arrow_refresh" size={12} /> 새로고침
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="hidden lg:inline text-[10px] ui-muted font-mono">F 맞춤 · +/- 확대 · R 새로고침</span>
+          <button type="button" className="win98-btn-compact" onClick={() => void fitView({ duration: 200 })}>
+            맞춤 (F)
+          </button>
+          <button type="button" className="win98-btn-compact" onClick={() => void refreshGraph()}>
+            <SilkIcon name="arrow_refresh" size={12} /> 새로고침
+          </button>
+        </div>
       </div>
 
       {graph && graph.warnings.length > 0 && (
@@ -197,5 +231,13 @@ export function FlowGraphView() {
         </ReactFlow>
       </div>
     </div>
+  );
+}
+
+export function FlowGraphView() {
+  return (
+    <ReactFlowProvider>
+      <FlowGraphInner />
+    </ReactFlowProvider>
   );
 }
