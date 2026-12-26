@@ -72,6 +72,7 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
       tag,
       attrs,
       explicit_def: false,
+      is_gui: rel.startsWith("gui/"),
     };
   });
 
@@ -81,11 +82,13 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
     name: rel.split("/").pop()?.replace(/\.[^.]+$/, "") ?? rel,
   }));
 
-  const characters = extractCharactersFromFiles(Object.fromEntries(browserFiles));
+  const characters = extractCharactersFromFiles(
+    Object.fromEntries(Array.from(browserFiles.entries()).filter(([k]) => !k.startsWith("tl/"))),
+  );
   browserIndex = {
     root_path: "/sample-project",
     game_path: "/sample-project/game",
-    name: "별빛 방과후 샘플",
+    name: manifest.name || "The Question (Ren'Py 공식 예제)",
     scripts,
     images,
     audio,

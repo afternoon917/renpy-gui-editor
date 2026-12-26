@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { autocompletion, type CompletionContext } from "@codemirror/autocomplete";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
@@ -6,6 +6,8 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { useEditorStore } from "../store/editorStore";
+import { RENPY_ASSET_MIME, type DraggedAssetPayload } from "./AssetSidebar";
+import { SilkIcon } from "./SilkIcon";
 
 const renpyLanguage = StreamLanguage.define({
   token(stream) {
@@ -17,51 +19,98 @@ const renpyLanguage = StreamLanguage.define({
     if (stream.match(/"(?:\\.|[^"\\])*"/) || stream.match(/'(?:\\.|[^'\\])*'/)) {
       return "string";
     }
-    if (stream.match(/\b(?:label|jump|call|return|menu|scene|show|hide|at|with|play|stop|queue|music|sound|voice|fadein|fadeout|loop|noloop|define|default|image|init|python|if|elif|else|while|for|in|and|or|not|pass|screen|transform|style|use|window|pause)\b/)) {
+    if (
+      stream.match(
+        /\b(?:label|jump|call|return|menu|scene|show|hide|at|with|play|stop|queue|music|sound|voice|fadein|fadeout|loop|noloop|define|default|image|init|python|if|elif|else|while|for|in|and|or|not|pass|screen|transform|style|use|window|pause)\b/,
+      )
+    ) {
       return "keyword";
     }
     if (stream.match(/\b(?:Character|True|False|None|fade|dissolve|vpunch|hpunch|left|center|right|truecenter)\b/)) {
       return "atom";
     }
-    if (stream.match(/^\$/)) {
-      return "operator";
-    }
-    if (stream.match(/\b\d+(?:\.\d+)?\b/)) {
-      return "number";
-    }
-    if (stream.match(/[A-Za-z_][A-Za-z0-9_]*/)) {
-      return "variableName";
-    }
+    if (stream.match(/^\$/)) return "operator";
+    if (stream.match(/\b\d+(?:\.\d+)?\b/)) return "number";
+    if (stream.match(/[A-Za-z_][A-Za-z0-9_]*/)) return "variableName";
     stream.next();
     return null;
   },
 });
 
-const studioHighlight = HighlightStyle.define([
-  { tag: tags.comment, color: "#64748b", fontStyle: "italic" },
-  { tag: tags.string, color: "#fcd34d" },
-  { tag: tags.keyword, color: "#c084fc", fontWeight: "600" },
-  { tag: tags.atom, color: "#22d3ee" },
-  { tag: tags.number, color: "#f9a8d4" },
-  { tag: tags.operator, color: "#34d399" },
-  { tag: tags.variableName, color: "#e2e8f0" },
+const classicHighlight = HighlightStyle.define([
+  { tag: tags.comment, color: "#008000", fontStyle: "italic" },
+  { tag: tags.string, color: "#a31515" },
+  { tag: tags.keyword, color: "#0000c0", fontWeight: "700" },
+  { tag: tags.atom, color: "#008080", fontWeight: "600" },
+  { tag: tags.number, color: "#800080" },
+  { tag: tags.operator, color: "#795e26", fontWeight: "700" },
+  { tag: tags.variableName, color: "#000000" },
 ]);
 
-const studioTheme = EditorView.theme(
+const win98Theme = EditorView.theme(
   {
-    "&": { backgroundColor: "#0c1018", color: "#e2e8f0", height: "100%" },
-    ".cm-gutters": { backgroundColor: "#0a0e16", color: "#475569", borderRight: "1px solid #1e293b" },
-    ".cm-activeLine": { backgroundColor: "#1e293b55" },
-    ".cm-activeLineGutter": { backgroundColor: "#1e293b88", color: "#cbd5e1" },
-    ".cm-cursor": { borderLeftColor: "#38bdf8" },
-    ".cm-selectionBackground, ::selection": { backgroundColor: "#4f46e555 !important" },
-    ".cm-tooltip-autocomplete": { backgroundColor: "#111827", border: "1px solid #334155", color: "#e2e8f0" },
+    "&": { backgroundColor: "#ffffff", color: "#000000", height: "100%" },
+    ".cm-gutters": { backgroundColor: "#e8e8e8", color: "#555555", borderRight: "1px solid #808080" },
+    ".cm-activeLine": { backgroundColor: "#dce9ff" },
+    ".cm-activeLineGutter": { backgroundColor: "#c8dcf8", color: "#000080", fontWeight: "700" },
+    ".cm-cursor": { borderLeftColor: "#000000", borderLeftWidth: "2px" },
+    ".cm-selectionBackground, ::selection": { backgroundColor: "#00008044 !important" },
+    ".cm-tooltip-autocomplete": { backgroundColor: "#c0c0c0", border: "2px outset #ffffff", color: "#000000" },
   },
-  { dark: true },
+  { dark: false },
 );
+
+interface DropSuggestion {
+  title: string;
+  code: string;
+  desc: string;
+}
+
+interface PendingDrop {
+  line: number;
+  indent: number;
+  x: number;
+  y: number;
+  assetName: string;
+  suggestions: DropSuggestion[];
+}
+
+function buildSuggestions(payload: DraggedAssetPayload, indent: number): DropSuggestion[] {
+  const pad = " ".repeat(indent);
+  if (payload.kind === "image") {
+    if (payload.isBg) {
+      return [
+        { title: "배경 전환 (fade)", code: `${pad}scene ${payload.spec}\n${pad}with fade`, desc: "이전 캐릭터를 정리하고 페이드 전환" },
+        { title: "배경 전환 (dissolve)", code: `${pad}scene ${payload.spec} with dissolve`, desc: "한 줄 인라인 디졸브 전환" },
+        { title: "배경 즉시 교체", code: `${pad}scene ${payload.spec}`, desc: "전환 효과 없이 즉시 변경" },
+        { title: "이미지 정의 추가", code: `image ${payload.spec} = "${payload.relPath}"`, desc: "상단 정의용 image 구문" },
+      ];
+    }
+    return [
+      { title: "중앙에 등장 (dissolve)", code: `${pad}show ${payload.spec} at center with dissolve`, desc: "기본 중앙 배치 + 부드러운 등장" },
+      { title: "왼쪽에 등장 (left)", code: `${pad}show ${payload.spec} at left with dissolve`, desc: "좌측 스탠딩 배치" },
+      { title: "오른쪽에 등장 (right)", code: `${pad}show ${payload.spec} at right with dissolve`, desc: "우측 스탠딩 배치" },
+      { title: "표정만 교체", code: `${pad}show ${payload.spec}`, desc: "현재 위치 그대로 표정/복장 변경" },
+      { title: "배경으로 사용 (scene)", code: `${pad}scene ${payload.spec} with fade`, desc: "전체 화면 배경으로 표시" },
+    ];
+  }
+  if (payload.kind === "audio") {
+    return [
+      { title: "BGM 재생 (fadein 1.0)", code: `${pad}play music "${payload.relPath}" fadein 1.0`, desc: "반복 재생 배경음악으로 삽입" },
+      { title: "효과음 1회 재생 (SFX)", code: `${pad}play sound "${payload.relPath}"`, desc: "한 번 재생되는 효과음" },
+      { title: "BGM 전환 정지", code: `${pad}stop music fadeout 1.5`, desc: "기존 배경음악을 서서히 정지" },
+    ];
+  }
+  return [
+    { title: "대사 줄 삽입", code: `${pad}${payload.varName} "여기에 대사를 입력하세요."`, desc: `${payload.displayName}의 새 대사` },
+    { title: "표정 강조 대사", code: `${pad}${payload.varName} happy "반가워!"`, desc: "표정 속성과 함께 대사" },
+    { title: "연출 포함 대사 (vpunch)", code: `${pad}${payload.varName} "어?!" with vpunch`, desc: "화면 흔들림 효과 포함" },
+  ];
+}
 
 export function CodeEditor() {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const syncingRef = useRef(false);
 
@@ -69,6 +118,10 @@ export function CodeEditor() {
   const jumpRequest = useEditorStore((s) => s.jumpRequest);
   const setContentFromEditor = useEditorStore((s) => s.setContentFromEditor);
   const setCursorLine = useEditorStore((s) => s.setCursorLine);
+  const applyEdit = useEditorStore((s) => s.applyEdit);
+
+  const [dragInfo, setDragInfo] = useState<{ line: number; assetName: string } | null>(null);
+  const [pendingDrop, setPendingDrop] = useState<PendingDrop | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -78,32 +131,17 @@ export function CodeEditor() {
       if (!word && !ctx.explicit) return null;
       const idx = useEditorStore.getState().projectIndex;
       const options = [
-        ...["label", "scene", "show", "hide", "menu:", "jump", "call", "return", "play music", "play sound", "stop music", "define", "default", "with dissolve", "with fade", "with vpunch"].map((w) => ({
+        ...["label", "scene", "show", "hide", "with", "menu:", "jump", "call", "return", "play music", "play sound", "stop music", "define", "default", "with dissolve", "with fade", "with vpunch"].map((w) => ({
           label: w,
           type: "keyword",
         })),
-        ...(idx?.characters ?? []).map((c) => ({
-          label: c.var_name,
-          detail: c.display_name,
-          type: "variable",
-        })),
-        ...(idx?.images ?? []).map((img) => ({
-          label: img.spec,
-          detail: "image",
-          type: "constant",
-        })),
-        ...(idx?.scripts ?? []).flatMap((s) =>
-          s.labels.map((l) => ({
-            label: l.name,
-            detail: s.rel_path,
-            type: "class",
-          })),
+        ...(idx?.characters ?? []).map((c) => ({ label: c.var_name, detail: c.display_name, type: "variable" })),
+        ...(idx?.images ?? []).filter((i) => !i.is_gui).map((img) => ({ label: img.spec, detail: "image", type: "constant" })),
+        ...(idx?.scripts ?? []).filter((s) => !s.rel_path.startsWith("tl/")).flatMap((s) =>
+          s.labels.map((l) => ({ label: l.name, detail: s.rel_path, type: "class" })),
         ),
       ];
-      return {
-        from: word ? word.from : ctx.pos,
-        options,
-      };
+      return { from: word ? word.from : ctx.pos, options };
     };
 
     const state = EditorState.create({
@@ -113,16 +151,23 @@ export function CodeEditor() {
         highlightActiveLine(),
         history(),
         renpyLanguage,
-        syntaxHighlighting(studioHighlight),
-        studioTheme,
+        syntaxHighlighting(classicHighlight),
+        win98Theme,
         autocompletion({ override: [completionSource] }),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
+        EditorView.domEventHandlers({
+          drop(event) {
+            if (event.dataTransfer?.types.includes(RENPY_ASSET_MIME)) {
+              event.preventDefault();
+              return true;
+            }
+            return false;
+          },
+        }),
         EditorView.updateListener.of((update) => {
           if (syncingRef.current) return;
-          if (update.docChanged) {
-            setContentFromEditor(update.state.doc.toString());
-          }
+          if (update.docChanged) setContentFromEditor(update.state.doc.toString());
           if (update.selectionSet || update.docChanged) {
             const line = update.state.doc.lineAt(update.state.selection.main.head).number;
             setCursorLine(line, true);
@@ -139,20 +184,16 @@ export function CodeEditor() {
     };
   }, [setContentFromEditor, setCursorLine]);
 
-  // Sync external edits (Inspector / Quick Insert / Open File) into CodeMirror
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     const current = view.state.doc.toString();
     if (current === content) return;
     syncingRef.current = true;
-    view.dispatch({
-      changes: { from: 0, to: current.length, insert: content },
-    });
+    view.dispatch({ changes: { from: 0, to: current.length, insert: content } });
     syncingRef.current = false;
   }, [content]);
 
-  // Handle jump requests from ScenarioBlockList, AssetSidebar, Flowchart, RunConsole, or LearningHub
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !jumpRequest) return;
@@ -167,13 +208,144 @@ export function CodeEditor() {
     syncingRef.current = false;
   }, [jumpRequest]);
 
+  // Keyboard shortcuts (1-5 or Esc) when suggestion popup is open
+  useEffect(() => {
+    if (!pendingDrop) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPendingDrop(null);
+      } else if (/^[1-5]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        const choice = pendingDrop.suggestions[idx];
+        if (choice) {
+          e.preventDefault();
+          void applyEdit({ op: "insert_after", after_line: pendingDrop.line, text: choice.code }, pendingDrop.line + 1);
+          setPendingDrop(null);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pendingDrop, applyEdit]);
+
+  const computeDropLine = (clientX: number, clientY: number): { line: number; indent: number } => {
+    const view = viewRef.current;
+    if (!view) return { line: 1, indent: 4 };
+    const pos = view.posAtCoords({ x: clientX, y: clientY });
+    const lineObj = pos !== null ? view.state.doc.lineAt(pos) : view.state.doc.line(view.state.doc.lines);
+    const trimmed = lineObj.text.trim();
+    const baseIndent = lineObj.text.match(/^\s*/)?.[0].replace(/\t/g, "    ").length ?? 0;
+    const indent = trimmed.startsWith("label ") && trimmed.endsWith(":")
+      ? baseIndent + 4
+      : trimmed === "menu:"
+        ? baseIndent + 4
+        : baseIndent || (lineObj.number === 1 ? 0 : 4);
+    return { line: lineObj.number, indent };
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes(RENPY_ASSET_MIME)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    const { line } = computeDropLine(e.clientX, e.clientY);
+    setDragInfo({ line, assetName: "에셋" });
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    const raw = e.dataTransfer.getData(RENPY_ASSET_MIME);
+    setDragInfo(null);
+    if (!raw) return;
+    e.preventDefault();
+    let payload: DraggedAssetPayload;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const { line, indent } = computeDropLine(e.clientX, e.clientY);
+    const popupW = 320;
+    const popupH = 340;
+    const x = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - popupW - 12));
+    const y = Math.min(Math.max(8, e.clientY), Math.max(8, window.innerHeight - popupH - 12));
+    const assetName =
+      payload.kind === "image" ? payload.spec : payload.kind === "audio" ? payload.name : payload.displayName;
+    setPendingDrop({
+      line,
+      indent,
+      x,
+      y,
+      assetName,
+      suggestions: buildSuggestions(payload, indent),
+    });
+  };
+
   return (
-    <div className="h-full w-full min-h-0 flex flex-col bg-[#0c1018]">
-      <div className="px-2.5 py-1 border-b border-studio-border text-[10px] text-studio-muted flex items-center justify-between bg-studio-bg/60 shrink-0">
-        <span>.rpy 코드 에디터 (한글 IME · 자동완성 지원)</span>
-        <span className="font-mono">Ctrl+Space 자동완성</span>
+    <div
+      ref={wrapperRef}
+      onDragOver={handleDragOver}
+      onDragLeave={(e) => {
+        if (!wrapperRef.current?.contains(e.relatedTarget as Node)) setDragInfo(null);
+      }}
+      onDrop={handleDrop}
+      className="relative h-full w-full min-h-0 flex flex-col bg-[#c0c0c0] p-0.5"
+    >
+      <div className="win98-titlebar-inactive px-2 py-0.5 text-[10px] flex items-center justify-between shrink-0">
+        <span className="inline-flex items-center gap-1">
+          <SilkIcon name="page_code" size={12} />
+          .rpy 코드 에디터 (한글 IME · 에셋 드래그 삽입)
+        </span>
+        <span className="font-mono hidden sm:inline">Ctrl+Space</span>
       </div>
-      <div ref={containerRef} className="flex-1 min-h-0 overflow-hidden" />
+
+      {dragInfo && (
+        <div className="px-2 py-0.5 bg-[#ffffe1] border-b border-black text-[10px] font-bold text-[#000080] flex items-center gap-1 shrink-0">
+          <SilkIcon name="bullet_go" size={12} />
+          L{dragInfo.line} 아래에 삽입 — 놓으면 추천 코드 선택 창이 열립니다
+        </div>
+      )}
+
+      <div ref={containerRef} className="win98-inset flex-1 min-h-0 overflow-hidden" />
+
+      {/* Smart Asset Drop Recommendation Popup */}
+      {pendingDrop && (
+        <div
+          style={{ left: pendingDrop.x, top: pendingDrop.y, maxHeight: "340px" }}
+          className="window fixed z-50 w-[320px] flex flex-col overflow-hidden shadow-2xl"
+        >
+          <div className="title-bar !py-[2px] !px-[5px] shrink-0">
+            <div className="title-bar-text flex items-center gap-1 text-[10px] truncate">
+              <SilkIcon name="wand" size={12} />
+              <span className="truncate">L{pendingDrop.line} 아래에 '{pendingDrop.assetName}' 삽입</span>
+            </div>
+            <div className="title-bar-controls">
+              <button type="button" aria-label="Close" onClick={() => setPendingDrop(null)} />
+            </div>
+          </div>
+          <div className="window-body !m-1 p-1 space-y-1 overflow-y-auto flex-1 min-h-0">
+            {pendingDrop.suggestions.map((sug, idx) => (
+              <button
+                key={sug.title}
+                type="button"
+                onClick={() => {
+                  void applyEdit(
+                    { op: "insert_after", after_line: pendingDrop.line, text: sug.code },
+                    pendingDrop.line + 1,
+                  );
+                  setPendingDrop(null);
+                }}
+                className="win98-plain-btn w-full text-left px-1.5 py-1 bg-white text-black border border-[#808080] hover:bg-[#000080] hover:text-white focus:bg-[#000080] focus:text-white group block"
+              >
+                <div className="text-[10.5px] font-bold flex items-center justify-between gap-2 leading-tight">
+                  <span className="truncate">{idx + 1}. {sug.title}</span>
+                  <span className="text-[9px] font-normal opacity-80 shrink-0">{sug.desc}</span>
+                </div>
+                <pre className="text-[9.5px] font-mono opacity-90 whitespace-nowrap overflow-hidden text-ellipsis leading-snug mt-0.5">{sug.code.trim()}</pre>
+              </button>
+            ))}
+            <div className="text-[9px] text-[#333333] text-right pt-0.5">숫자키 1–5 선택 · Esc 취소</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

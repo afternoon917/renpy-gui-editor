@@ -18,6 +18,52 @@ fn infer_position(raw_pos: Option<&str>) -> String {
     }
 }
 
+fn apply_speaker_highlight(
+    index: &ProjectIndex,
+    state: &mut SceneState,
+    speaker: Option<&str>,
+    attrs: &[String],
+) {
+    for ch in &mut state.characters {
+        ch.speaking = false;
+    }
+    state.speaker_var = speaker.map(|s| s.to_string());
+
+    if let Some(sp) = speaker {
+        if let Some(def) = index.characters.iter().find(|c| c.var_name == sp) {
+            state.speaker_name = Some(def.display_name.clone());
+            state.speaker_color = def.color.clone();
+            // Match explicit image_tag first, then fall back to normalized display_name (e.g. "Sylvie" -> "sylvie").
+            let tag_key = def
+                .image_tag
+                .as_deref()
+                .map(normalize_spec)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| normalize_spec(&def.display_name));
+            if !tag_key.is_empty() {
+                if let Some(stage_ch) = state.characters.iter_mut().find(|c| c.tag == tag_key) {
+                    stage_ch.speaking = true;
+                    if !attrs.is_empty() {
+                        let updated_spec = format!("{} {}", tag_key, attrs.join(" "));
+                        if let Some(img) = resolve_image_asset(index, &updated_spec) {
+                            stage_ch.spec = updated_spec;
+                            stage_ch.attrs = attrs.to_vec();
+                            stage_ch.image_path = Some(img.abs_path.clone());
+                            stage_ch.image_rel_path = Some(img.rel_path.clone());
+                        }
+                    }
+                }
+            }
+        } else {
+            state.speaker_name = Some(sp.to_string());
+            state.speaker_color = None;
+        }
+    } else {
+        state.speaker_name = None;
+        state.speaker_color = None;
+    }
+}
+
 pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usize) -> SceneState {
     let blocks = parse_script(source);
     let mut state = SceneState {
@@ -34,6 +80,53 @@ pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usi
         if matches!(b.kind, BlockKind::Label { .. }) {
             start_idx = idx;
         }
+    }
+
+    // Carry forward active background and BGM declared before the enclosing label
+    // (real Ren'Py scripts like the_question continue seamlessly after jump into `rightaway`).
+    let mut carried_bgm: Option<(String, usize)> = None;
+    let mut carried_bg: Option<(String, Option<String>, Option<String>, usize)> = None;
+    for b in &blocks[..start_idx] {
+        match &b.kind {
+            BlockKind::Audio {
+                action,
+                channel,
+                file,
+                ..
+            } if channel == "music" => {
+                if action == "stop" {
+                    carried_bgm = None;
+                } else if let Some(f) = file {
+                    carried_bgm = Some((f.clone(), b.start_line));
+                }
+            }
+            BlockKind::Scene { image_spec, .. } => {
+                let norm = normalize_spec(image_spec);
+                if norm == "black" || norm == "white" {
+                    carried_bg = Some((image_spec.clone(), None, None, b.start_line));
+                } else if let Some(img) = resolve_image_asset(index, image_spec) {
+                    carried_bg = Some((
+                        image_spec.clone(),
+                        Some(img.abs_path.clone()),
+                        Some(img.rel_path.clone()),
+                        b.start_line,
+                    ));
+                } else {
+                    carried_bg = Some((image_spec.clone(), None, None, b.start_line));
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some((f, ln)) = carried_bgm {
+        state.bgm_file = Some(f);
+        state.bgm_line = Some(ln);
+    }
+    if let Some((spec, path, rel, ln)) = carried_bg {
+        state.background_spec = Some(spec);
+        state.background_path = path;
+        state.background_rel_path = rel;
+        state.background_line = Some(ln);
     }
 
     for b in &blocks[start_idx..] {
@@ -56,6 +149,7 @@ pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usi
                 state.active_menu_choices.clear();
                 let norm = normalize_spec(image_spec);
                 state.background_spec = Some(image_spec.clone());
+                state.background_line = Some(b.start_line);
                 if norm == "black" || norm == "white" {
                     state.background_path = None;
                     state.background_rel_path = None;
@@ -90,6 +184,7 @@ pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usi
                     }
                     existing.image_path = resolved.map(|i| i.abs_path.clone());
                     existing.image_rel_path = resolved.map(|i| i.rel_path.clone());
+                    existing.source_line = b.start_line;
                 } else if !tag.is_empty() {
                     state.characters.push(StageCharacter {
                         tag,
@@ -99,6 +194,7 @@ pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usi
                         image_path: resolved.map(|i| i.abs_path.clone()),
                         image_rel_path: resolved.map(|i| i.rel_path.clone()),
                         speaking: false,
+                        source_line: b.start_line,
                     });
                 }
                 if b.start_line <= cursor_line && cursor_line <= b.end_line {
@@ -116,6 +212,11 @@ pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usi
                     state.transition = transition.clone();
                 }
             }
+            BlockKind::Transition { effect } => {
+                if b.start_line == cursor_line {
+                    state.transition = Some(effect.clone());
+                }
+            }
             BlockKind::Audio {
                 action,
                 channel,
@@ -125,8 +226,10 @@ pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usi
                 if channel == "music" {
                     if action == "stop" {
                         state.bgm_file = None;
+                        state.bgm_line = None;
                     } else if let Some(f) = file {
                         state.bgm_file = Some(f.clone());
+                        state.bgm_line = Some(b.start_line);
                     }
                 } else if channel == "sound" && b.start_line == cursor_line {
                     state.last_sfx = file.clone();
@@ -139,47 +242,21 @@ pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usi
                 transition,
             } => {
                 state.active_menu_choices.clear();
-                for ch in &mut state.characters {
-                    ch.speaking = false;
-                }
-                state.speaker_var = speaker.clone();
                 state.dialogue_text = Some(text.clone());
                 if b.start_line == cursor_line {
                     state.transition = transition.clone();
                 }
-
-                if let Some(sp) = speaker {
-                    if let Some(def) = index.characters.iter().find(|c| &c.var_name == sp) {
-                        state.speaker_name = Some(def.display_name.clone());
-                        state.speaker_color = def.color.clone();
-                        let tag_opt = def.image_tag.as_deref().map(normalize_spec);
-                        if let Some(tag_key) = tag_opt {
-                            if let Some(stage_ch) = state.characters.iter_mut().find(|c| c.tag == tag_key) {
-                                stage_ch.speaking = true;
-                                if !attrs.is_empty() {
-                                    let updated_spec = format!("{} {}", tag_key, attrs.join(" "));
-                                    if let Some(img) = resolve_image_asset(index, &updated_spec) {
-                                        stage_ch.spec = updated_spec;
-                                        stage_ch.attrs = attrs.clone();
-                                        stage_ch.image_path = Some(img.abs_path.clone());
-                                        stage_ch.image_rel_path = Some(img.rel_path.clone());
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        state.speaker_name = Some(sp.clone());
-                        state.speaker_color = None;
-                    }
-                } else {
-                    state.speaker_name = None;
-                    state.speaker_color = None;
-                }
+                apply_speaker_highlight(index, &mut state, speaker.as_deref(), attrs);
             }
-            BlockKind::Menu { caption, choices } => {
+            BlockKind::Menu {
+                caption,
+                caption_speaker,
+                choices,
+            } => {
                 if cursor_line >= b.start_line && cursor_line <= b.end_line {
                     if let Some(cap) = caption {
                         state.dialogue_text = Some(cap.clone());
+                        apply_speaker_highlight(index, &mut state, caption_speaker.as_deref(), &[]);
                     }
                     state.active_menu_choices = choices
                         .iter()

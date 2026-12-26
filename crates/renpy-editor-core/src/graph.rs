@@ -26,6 +26,9 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
     let mut pending_edges: Vec<(String, String, String, Option<String>, String, usize)> = Vec::new();
 
     for script in &index.scripts {
+        if script.rel_path.starts_with("tl/") {
+            continue;
+        }
         let full_path = game_dir.join(&script.rel_path);
         let Ok(content) = read_text_lossy(&full_path) else {
             continue;

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { BlockKind, MenuChoice } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
+import { SilkIcon } from "./SilkIcon";
 
 const TRANSITIONS = ["", "dissolve", "fade", "vpunch", "hpunch", "Pixellate(1.0, 5)"];
 const POSITIONS = ["", "left", "center", "right", "truecenter"];
@@ -43,6 +43,8 @@ export function InspectorPanel() {
     } else if (k.type === "hide") {
       setSpecDraft(k.tag);
       setTransDraft(k.transition ?? "");
+    } else if (k.type === "transition") {
+      setTransDraft(k.effect);
     } else if (k.type === "label") {
       setTargetDraft(k.name);
     } else if (k.type === "jump" || k.type === "call") {
@@ -59,8 +61,8 @@ export function InspectorPanel() {
 
   if (!block) {
     return (
-      <aside className="w-[290px] shrink-0 border-l border-studio-border bg-studio-panel p-4 flex flex-col items-center justify-center text-center text-xs text-studio-muted">
-        <SlidersHorizontal className="w-7 h-7 mb-2 opacity-40" />
+      <aside className="w-[276px] shrink-0 win98-panel p-2 flex flex-col items-center justify-center text-center text-[11px] text-[#555]">
+        <SilkIcon name="wrench" size={16} className="mb-1.5" />
         <p>블록 또는 코드 줄을 선택하면</p>
         <p>여기서 속성을 편집할 수 있습니다.</p>
       </aside>
@@ -81,36 +83,33 @@ export function InspectorPanel() {
     );
   };
 
-  const allLabels = (projectIndex?.scripts ?? []).flatMap((s) => s.labels.map((l) => l.name));
+  const allLabels = (projectIndex?.scripts ?? [])
+    .filter((s) => !s.rel_path.startsWith("tl/"))
+    .flatMap((s) => s.labels.map((l) => l.name));
   const uniqueLabels = Array.from(new Set(allLabels));
-  const imageSpecs = (projectIndex?.images ?? []).map((i) => i.spec);
+  const imageSpecs = (projectIndex?.images ?? []).filter((i) => !i.is_gui).map((i) => i.spec);
   const audioFiles = (projectIndex?.audio ?? []).map((a) => a.rel_path);
-
   const k = block.kind;
 
   return (
-    <aside className="w-[290px] shrink-0 border-l border-studio-border bg-studio-panel flex flex-col min-h-0">
-      <div className="px-3 py-2.5 border-b border-studio-border flex items-center justify-between bg-studio-bg/50 shrink-0">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-          <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-400" />
-          <span>속성 인스펙터</span>
-        </div>
-        <span className="text-[10px] font-mono text-studio-muted">
-          L{block.start_line}
-          {block.end_line !== block.start_line ? `–${block.end_line}` : ""} · {k.type}
+    <aside className="w-[276px] shrink-0 win98-panel flex flex-col min-h-0 p-1 gap-1">
+      <div className="win98-titlebar-sm flex items-center justify-between shrink-0">
+        <span className="inline-flex items-center gap-1">
+          <SilkIcon name="wrench" size={13} />
+          속성 인스펙터
+        </span>
+        <span className="text-[10px] font-mono font-normal">
+          L{block.start_line}{block.end_line !== block.start_line ? `–${block.end_line}` : ""}
         </span>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+      <div className="flex-1 overflow-y-auto p-1.5 space-y-2 text-[11px]">
         {k.type === "dialogue" && (
-          <div className="space-y-2.5">
-            <label className="block space-y-1">
-              <span className="text-[11px] text-studio-muted">화자 (Speaker)</span>
-              <select
-                value={speakerDraft}
-                onChange={(e) => setSpeakerDraft(e.target.value)}
-                className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white"
-              >
+          <fieldset className="p-2 space-y-2">
+            <legend>대사 편집</legend>
+            <label className="block space-y-0.5">
+              <span>화자 (Speaker)</span>
+              <select value={speakerDraft} onChange={(e) => setSpeakerDraft(e.target.value)} className="w-full h-[22px]">
                 <option value="">(나레이션)</option>
                 {(projectIndex?.characters ?? []).map((c) => (
                   <option key={c.var_name} value={c.var_name}>
@@ -119,39 +118,25 @@ export function InspectorPanel() {
                 ))}
               </select>
             </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] text-studio-muted">표정 속성 (선택)</span>
-              <input
-                value={attrsDraft}
-                onChange={(e) => setAttrsDraft(e.target.value)}
-                placeholder="예: happy, surprised"
-                className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white"
-              />
+            <label className="block space-y-0.5">
+              <span>표정 속성 (선택)</span>
+              <input value={attrsDraft} onChange={(e) => setAttrsDraft(e.target.value)} placeholder="예: smile, surprised" className="w-full h-[22px] px-1" />
             </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] text-studio-muted">대사 내용</span>
-              <textarea
-                rows={4}
-                value={textDraft}
-                onChange={(e) => setTextDraft(e.target.value)}
-                className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white leading-relaxed"
-              />
+            <label className="block space-y-0.5">
+              <span>대사 내용</span>
+              <textarea rows={4} value={textDraft} onChange={(e) => setTextDraft(e.target.value)} className="w-full p-1 leading-relaxed" />
             </label>
-            <label className="block space-y-1">
-              <span className="text-[11px] text-studio-muted">전환 효과 (with)</span>
-              <select
-                value={transDraft}
-                onChange={(e) => setTransDraft(e.target.value)}
-                className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white"
-              >
+            <label className="block space-y-0.5">
+              <span>전환 효과 (with)</span>
+              <select value={transDraft} onChange={(e) => setTransDraft(e.target.value)} className="w-full h-[22px]">
                 {TRANSITIONS.map((t) => (
-                  <option key={t} value={t}>
-                    {t || "(없음)"}
-                  </option>
+                  <option key={t} value={t}>{t || "(없음)"}</option>
                 ))}
               </select>
             </label>
             <button
+              type="button"
+              className="win98-btn-compact win98-btn-primary w-full"
               onClick={() =>
                 commitKind({
                   type: "dialogue",
@@ -161,137 +146,105 @@ export function InspectorPanel() {
                   transition: transDraft || null,
                 })
               }
-              className="w-full py-2 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition"
             >
-              대사 적용
+              <SilkIcon name="accept" size={12} /> 대사 적용
             </button>
-          </div>
+          </fieldset>
         )}
 
         {(k.type === "scene" || k.type === "show" || k.type === "hide") && (
-          <div className="space-y-2.5">
-            <label className="block space-y-1">
-              <span className="text-[11px] text-studio-muted">
-                {k.type === "hide" ? "퇴장할 이미지 태그" : "이미지 스펙"}
-              </span>
-              <input
-                list="renpy-image-specs"
-                value={specDraft}
-                onChange={(e) => setSpecDraft(e.target.value)}
-                className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white font-mono"
-              />
+          <fieldset className="p-2 space-y-2">
+            <legend>{k.type === "scene" ? "배경 연출" : k.type === "show" ? "캐릭터 표시" : "캐릭터 퇴장"}</legend>
+            <label className="block space-y-0.5">
+              <span>{k.type === "hide" ? "이미지 태그" : "이미지 스펙"}</span>
+              <input list="renpy-image-specs" value={specDraft} onChange={(e) => setSpecDraft(e.target.value)} className="w-full h-[22px] px-1 font-mono" />
               <datalist id="renpy-image-specs">
-                {imageSpecs.map((s) => (
-                  <option key={s} value={s} />
-                ))}
+                {imageSpecs.map((s) => (<option key={s} value={s} />))}
               </datalist>
             </label>
-
             {k.type === "show" && (
-              <label className="block space-y-1">
-                <span className="text-[11px] text-studio-muted">배치 위치 (at)</span>
-                <select
-                  value={posDraft}
-                  onChange={(e) => setPosDraft(e.target.value)}
-                  className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white"
-                >
-                  {POSITIONS.map((p) => (
-                    <option key={p} value={p}>
-                      {p || "(기본값)"}
-                    </option>
-                  ))}
+              <label className="block space-y-0.5">
+                <span>위치 (at)</span>
+                <select value={posDraft} onChange={(e) => setPosDraft(e.target.value)} className="w-full h-[22px]">
+                  {POSITIONS.map((p) => (<option key={p} value={p}>{p || "(기본값)"}</option>))}
                 </select>
               </label>
             )}
-
-            <label className="block space-y-1">
-              <span className="text-[11px] text-studio-muted">전환 효과 (with)</span>
-              <select
-                value={transDraft}
-                onChange={(e) => setTransDraft(e.target.value)}
-                className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white"
-              >
-                {TRANSITIONS.map((t) => (
-                  <option key={t} value={t}>
-                    {t || "(없음)"}
-                  </option>
-                ))}
+            <label className="block space-y-0.5">
+              <span>전환 효과 (with)</span>
+              <select value={transDraft} onChange={(e) => setTransDraft(e.target.value)} className="w-full h-[22px]">
+                {TRANSITIONS.map((t) => (<option key={t} value={t}>{t || "(없음)"}</option>))}
               </select>
             </label>
-
             <button
+              type="button"
+              className="win98-btn-compact win98-btn-primary w-full"
               onClick={() => {
-                if (k.type === "scene") {
-                  commitKind({ type: "scene", image_spec: specDraft, transition: transDraft || null });
-                } else if (k.type === "show") {
-                  commitKind({ type: "show", image_spec: specDraft, position: posDraft || null, transition: transDraft || null });
-                } else {
-                  commitKind({ type: "hide", tag: specDraft, transition: transDraft || null });
-                }
+                if (k.type === "scene") commitKind({ type: "scene", image_spec: specDraft, transition: transDraft || null });
+                else if (k.type === "show") commitKind({ type: "show", image_spec: specDraft, position: posDraft || null, transition: transDraft || null });
+                else commitKind({ type: "hide", tag: specDraft, transition: transDraft || null });
               }}
-              className="w-full py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition"
             >
-              적용
+              <SilkIcon name="accept" size={12} /> 적용
             </button>
-          </div>
+          </fieldset>
+        )}
+
+        {k.type === "transition" && (
+          <fieldset className="p-2 space-y-2">
+            <legend>전환 효과 (with)</legend>
+            <label className="block space-y-0.5">
+              <span>효과 이름</span>
+              <input list="renpy-trans-list" value={transDraft} onChange={(e) => setTransDraft(e.target.value)} className="w-full h-[22px] px-1 font-mono" />
+              <datalist id="renpy-trans-list">
+                {TRANSITIONS.filter(Boolean).map((t) => (<option key={t} value={t} />))}
+              </datalist>
+            </label>
+            <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={() => commitKind({ type: "transition", effect: transDraft || "dissolve" })}>
+              <SilkIcon name="accept" size={12} /> 전환 적용
+            </button>
+          </fieldset>
         )}
 
         {k.type === "audio" && (
-          <div className="space-y-2.5">
-            <div className="grid grid-cols-2 gap-2">
-              <label className="block space-y-1">
-                <span className="text-[11px] text-studio-muted">동작</span>
-                <select
-                  value={audioAction}
-                  onChange={(e) => setAudioAction(e.target.value)}
-                  className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white"
-                >
+          <fieldset className="p-2 space-y-2">
+            <legend>오디오 설정</legend>
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="block space-y-0.5">
+                <span>동작</span>
+                <select value={audioAction} onChange={(e) => setAudioAction(e.target.value)} className="w-full h-[22px]">
                   <option value="play">play</option>
                   <option value="stop">stop</option>
                   <option value="queue">queue</option>
                 </select>
               </label>
-              <label className="block space-y-1">
-                <span className="text-[11px] text-studio-muted">채널</span>
-                <select
-                  value={audioChannel}
-                  onChange={(e) => setAudioChannel(e.target.value)}
-                  className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white"
-                >
-                  <option value="music">music (BGM)</option>
-                  <option value="sound">sound (SFX)</option>
+              <label className="block space-y-0.5">
+                <span>채널</span>
+                <select value={audioChannel} onChange={(e) => setAudioChannel(e.target.value)} className="w-full h-[22px]">
+                  <option value="music">music</option>
+                  <option value="sound">sound</option>
                   <option value="voice">voice</option>
                 </select>
               </label>
             </div>
             {audioAction !== "stop" && (
               <>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-studio-muted">오디오 파일</span>
-                  <input
-                    list="renpy-audio-files"
-                    value={audioFile}
-                    onChange={(e) => setAudioFile(e.target.value)}
-                    className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white font-mono"
-                  />
+                <label className="block space-y-0.5">
+                  <span>파일</span>
+                  <input list="renpy-audio-files" value={audioFile} onChange={(e) => setAudioFile(e.target.value)} className="w-full h-[22px] px-1 font-mono" />
                   <datalist id="renpy-audio-files">
-                    {audioFiles.map((f) => (
-                      <option key={f} value={f} />
-                    ))}
+                    {audioFiles.map((f) => (<option key={f} value={f} />))}
                   </datalist>
                 </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-studio-muted">fadein (초, 선택)</span>
-                  <input
-                    value={audioFadein}
-                    onChange={(e) => setAudioFadein(e.target.value)}
-                    placeholder="예: 1.0"
-                    className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white"
-                  />
+                <label className="block space-y-0.5">
+                  <span>fadein (초)</span>
+                  <input value={audioFadein} onChange={(e) => setAudioFadein(e.target.value)} placeholder="예: 1.0" className="w-full h-[22px] px-1" />
                 </label>
               </>
             )}
             <button
+              type="button"
+              className="win98-btn-compact win98-btn-primary w-full"
               onClick={() =>
                 commitKind({
                   type: "audio",
@@ -303,63 +256,53 @@ export function InspectorPanel() {
                   loop_audio: null,
                 })
               }
-              className="w-full py-2 rounded-md bg-pink-600 hover:bg-pink-500 text-white font-semibold transition"
             >
-              오디오 적용
+              <SilkIcon name="accept" size={12} /> 오디오 적용
             </button>
-          </div>
+          </fieldset>
         )}
 
         {(k.type === "label" || k.type === "jump" || k.type === "call") && (
-          <div className="space-y-2.5">
-            <label className="block space-y-1">
-              <span className="text-[11px] text-studio-muted">
-                {k.type === "label" ? "라벨 이름" : "이동 대상 라벨"}
-              </span>
-              <input
-                list={k.type === "label" ? undefined : "renpy-labels"}
-                value={targetDraft}
-                onChange={(e) => setTargetDraft(e.target.value)}
-                className="w-full px-2 py-1.5 rounded bg-studio-bg border border-studio-border text-white font-mono"
-              />
-              <datalist id="renpy-labels">
-                {uniqueLabels.map((l) => (
-                  <option key={l} value={l} />
-                ))}
-              </datalist>
-            </label>
+          <fieldset className="p-2 space-y-2">
+            <legend>{k.type === "label" ? "라벨 정의" : `${k.type} 대상`}</legend>
+            <input list={k.type === "label" ? undefined : "renpy-labels"} value={targetDraft} onChange={(e) => setTargetDraft(e.target.value)} className="w-full h-[22px] px-1 font-mono" />
+            <datalist id="renpy-labels">
+              {uniqueLabels.map((l) => (<option key={l} value={l} />))}
+            </datalist>
             <button
+              type="button"
+              className="win98-btn-compact win98-btn-primary w-full"
               onClick={() => {
                 if (k.type === "label") commitKind({ type: "label", name: targetDraft });
                 else if (k.type === "jump") commitKind({ type: "jump", target: targetDraft });
                 else commitKind({ type: "call", target: targetDraft });
               }}
-              className="w-full py-2 rounded-md bg-purple-600 hover:bg-purple-500 text-white font-semibold transition"
             >
-              적용
+              <SilkIcon name="accept" size={12} /> 적용
             </button>
-          </div>
+          </fieldset>
         )}
 
         {k.type === "menu" && (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] text-studio-muted">선택지 목록</span>
+          <fieldset className="p-2 space-y-2">
+            <legend>선택지 편집</legend>
+            <div className="flex justify-end">
               <button
+                type="button"
+                className="win98-btn-compact !min-h-[19px] text-[10px]"
                 onClick={() =>
                   setMenuChoices((prev) => [
                     ...prev,
                     { text: "새 선택지", condition: null, start_line: 0, end_line: 0, jump_target: null, call_target: null },
                   ])
                 }
-                className="text-[11px] text-amber-300 hover:text-white flex items-center gap-0.5"
               >
-                <Plus className="w-3 h-3" /> 추가
+                <SilkIcon name="add" size={11} /> 추가
               </button>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {menuChoices.map((ch, idx) => (
-                <div key={idx} className="p-2 rounded bg-studio-bg border border-studio-border space-y-1.5">
+                <div key={idx} className="win98-raised p-1.5 space-y-1">
                   <div className="flex gap-1">
                     <input
                       value={ch.text}
@@ -368,13 +311,14 @@ export function InspectorPanel() {
                         next[idx] = { ...next[idx], text: e.target.value };
                         setMenuChoices(next);
                       }}
-                      className="flex-1 min-w-0 px-2 py-1 rounded bg-studio-surface border border-studio-border text-white"
+                      className="flex-1 min-w-0 h-[21px] px-1"
                     />
                     <button
+                      type="button"
+                      className="win98-btn-compact !min-h-[21px] !px-1"
                       onClick={() => setMenuChoices((prev) => prev.filter((_, i) => i !== idx))}
-                      className="p-1 rounded text-rose-300 hover:bg-rose-600/30"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <SilkIcon name="delete" size={11} />
                     </button>
                   </div>
                   <input
@@ -386,43 +330,36 @@ export function InspectorPanel() {
                       setMenuChoices(next);
                     }}
                     placeholder="jump 대상 라벨"
-                    className="w-full px-2 py-1 rounded bg-studio-surface border border-studio-border text-[11px] font-mono text-amber-200"
+                    className="w-full h-[21px] px-1 font-mono text-[10px]"
                   />
                 </div>
               ))}
               <datalist id="renpy-labels-menu">
-                {uniqueLabels.map((l) => (
-                  <option key={l} value={l} />
-                ))}
+                {uniqueLabels.map((l) => (<option key={l} value={l} />))}
               </datalist>
             </div>
-            <p className="text-[10px] text-studio-muted leading-snug">
-              ※ 선택지 내부에 Python 변수 조작(<code className="text-indigo-300">$ affinity += 1</code>)이 있다면 아래 원본 코드 편집으로 수정하면 손실 없이 보존됩니다.
-            </p>
             <button
-              onClick={() => commitKind({ type: "menu", caption: k.caption, choices: menuChoices })}
-              className="w-full py-2 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-semibold transition"
+              type="button"
+              className="win98-btn-compact win98-btn-primary w-full"
+              onClick={() => commitKind({ type: "menu", caption: k.caption, caption_speaker: k.caption_speaker ?? null, choices: menuChoices })}
             >
-              선택지 재작성 적용
+              <SilkIcon name="accept" size={12} /> 선택지 적용
             </button>
-          </div>
+          </fieldset>
         )}
 
-        <div className="pt-2 border-t border-studio-border space-y-1.5">
-          <div className="text-[11px] text-studio-muted">원본 줄 직접 패치</div>
+        <fieldset className="p-2 space-y-1.5">
+          <legend>원본 줄 직접 패치</legend>
           <textarea
             rows={k.type === "raw_code" || k.type === "menu" ? 5 : 2}
             value={rawDraft}
             onChange={(e) => setRawDraft(e.target.value)}
-            className="w-full px-2 py-1.5 rounded bg-[#0a0e16] border border-studio-border font-mono text-[11px] text-slate-200"
+            className="w-full p-1 font-mono text-[11px]"
           />
-          <button
-            onClick={commitRaw}
-            className="w-full py-1.5 rounded bg-studio-elevated hover:bg-slate-600 text-slate-100 text-[11px] font-medium transition"
-          >
-            원본 줄 반영
+          <button type="button" className="win98-btn-compact w-full" onClick={commitRaw}>
+            <SilkIcon name="tick" size={12} /> 원본 줄 반영
           </button>
-        </div>
+        </fieldset>
       </div>
     </aside>
   );

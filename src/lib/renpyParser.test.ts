@@ -6,6 +6,7 @@ import {
   evaluateSceneState,
   parseScript,
 } from "./renpyParser";
+import { buildTimelineData } from "./timeline";
 import type { ProjectIndex } from "./types";
 
 describe("renpyParser lossless round-trip & analysis", () => {
@@ -38,7 +39,7 @@ describe("renpyParser lossless round-trip & analysis", () => {
     });
   });
 
-  it("replays cumulative scene state including menu choices", () => {
+  it("replays cumulative scene state including menu choices and line tracking", () => {
     const src = [
       'define e = Character("에일린", color="#a5b4fc", image="eileen")',
       "label start:",
@@ -56,8 +57,24 @@ describe("renpyParser lossless round-trip & analysis", () => {
       name: "sample",
       scripts: [],
       images: [
-        { rel_path: "images/bg classroom.png", abs_path: "/x/bg.png", spec: "bg classroom", tag: "bg", attrs: ["classroom"], explicit_def: false },
-        { rel_path: "images/eileen happy.png", abs_path: "/x/e.png", spec: "eileen happy", tag: "eileen", attrs: ["happy"], explicit_def: false },
+        {
+          rel_path: "images/bg classroom.png",
+          abs_path: "/x/bg.png",
+          spec: "bg classroom",
+          tag: "bg",
+          attrs: ["classroom"],
+          explicit_def: false,
+          is_gui: false,
+        },
+        {
+          rel_path: "images/eileen happy.png",
+          abs_path: "/x/e.png",
+          spec: "eileen happy",
+          tag: "eileen",
+          attrs: ["happy"],
+          explicit_def: false,
+          is_gui: false,
+        },
       ],
       audio: [],
       characters: [{ var_name: "e", display_name: "에일린", color: "#a5b4fc", image_tag: "eileen", file: "script.rpy", line: 1 }],
@@ -65,18 +82,122 @@ describe("renpyParser lossless round-trip & analysis", () => {
 
     const stMenu = evaluateSceneState(idx, src, 6);
     expect(stMenu.background_spec).toBe("bg classroom");
+    expect(stMenu.background_line).toBe(3);
     expect(stMenu.characters[0]?.tag).toBe("eileen");
+    expect(stMenu.characters[0]?.source_line).toBe(4);
     expect(stMenu.active_menu_choices).toHaveLength(1);
     expect(stMenu.active_menu_choices[0].jump_target).toBe("rooftop");
   });
 
-  it("builds cross-file flow graph and detects broken jump targets", () => {
+  it("parses standalone with fade, speaker menu caption, display_name fallback, and carries bg/bgm across labels", () => {
+    const src = [
+      'define s = Character(_("Sylvie"), color="#c8ffc8")',
+      "label start:",
+      '    play music "illurock.opus"',
+      "    scene bg uni",
+      "    with fade",
+      "    show sylvie green normal",
+      "    with dissolve",
+      "    menu:",
+      '        s "Sure, but what\'s a \\"visual novel?\\""',
+      '        "It\'s a videogame.":',
+      "            jump game",
+      "label rightaway:",
+      '    s "Hi there!"',
+    ].join("\n");
+
+    const blocks = parseScript(src);
+    const transitions = blocks.filter((b) => b.kind.type === "transition");
+    expect(transitions).toHaveLength(2);
+    expect(transitions[0].kind.type === "transition" && transitions[0].kind.effect).toBe("fade");
+
+    const menuBlock = blocks.find((b) => b.kind.type === "menu");
+    expect(menuBlock?.kind.type).toBe("menu");
+    if (menuBlock?.kind.type === "menu") {
+      expect(menuBlock.kind.caption_speaker).toBe("s");
+      expect(menuBlock.kind.choices[0].jump_target).toBe("game");
+    }
+
+    const idx: ProjectIndex = {
+      root_path: "/the_question",
+      game_path: "/the_question/game",
+      name: "The Question",
+      scripts: [],
+      images: [
+        {
+          rel_path: "images/bg uni.jpg",
+          abs_path: "/x/bg_uni.jpg",
+          spec: "bg uni",
+          tag: "bg",
+          attrs: ["uni"],
+          explicit_def: false,
+          is_gui: false,
+        },
+        {
+          rel_path: "images/sylvie green normal.png",
+          abs_path: "/x/sylvie.png",
+          spec: "sylvie green normal",
+          tag: "sylvie",
+          attrs: ["green", "normal"],
+          explicit_def: false,
+          is_gui: false,
+        },
+      ],
+      audio: [],
+      characters: [{ var_name: "s", display_name: "Sylvie", color: "#c8ffc8", image_tag: null, file: "script.rpy", line: 1 }],
+    };
+
+    const stRightaway = evaluateSceneState(idx, src, 13);
+    expect(stRightaway.background_spec).toBe("bg uni");
+    expect(stRightaway.background_line).toBe(4);
+    expect(stRightaway.bgm_file).toBe("illurock.opus");
+    expect(stRightaway.bgm_line).toBe(3);
+
+    const stSpeak = evaluateSceneState(idx, src, 13);
+    expect(stSpeak.speaker_name).toBe("Sylvie");
+  });
+
+  it("ignores Screen Language label widgets inside screen blocks and skips tl/ files in flow graph", () => {
     const g = buildFlowGraphFromFiles({
       "script.rpy": "label start:\n    jump ch2\n    jump missing_lbl\n",
       "ch2.rpy": "label ch2:\n    return\n",
+      "screens.rpy": "screen history():\n    label h.who:\n        text 'x'\n",
+      "tl/korean/script.rpy": "label start:\n    return\n",
     });
     expect(g.nodes.some((n) => n.label_name === "start" && n.is_entry)).toBe(true);
     expect(g.nodes.some((n) => n.label_name === "missing_lbl" && n.missing)).toBe(true);
+    expect(g.nodes.some((n) => n.label_name === "h.who")).toBe(false);
     expect(g.warnings.some((w) => w.kind === "broken_jump")).toBe(true);
+  });
+
+  it("builds timeline flags and scene bands with visual/dialogue filtering and label scoping", () => {
+    const src = [
+      "label start:",
+      '    play music "illurock.opus"',
+      "    scene bg lecturehall",
+      "    with fade",
+      '    "Intro narration."',
+      "    show sylvie green normal",
+      "label next_scene:",
+      "    scene bg uni",
+      '    "Walked outside."',
+    ].join("\n");
+
+    const blocks = parseScript(src);
+    const allData = buildTimelineData(blocks, 5, "file", "all");
+    expect(allData.sceneBands).toHaveLength(2);
+    expect(allData.sceneBands[0].spec).toBe("bg lecturehall");
+    expect(allData.sceneBands[1].spec).toBe("bg uni");
+    expect(allData.flags.some((f) => f.kind === "transition")).toBe(true);
+    expect(allData.flags.some((f) => f.kind === "audio")).toBe(true);
+
+    const visualOnly = buildTimelineData(blocks, 5, "file", "visual");
+    expect(visualOnly.flags.every((f) => f.isVisualTransition)).toBe(true);
+    expect(visualOnly.flags.some((f) => f.kind === "dialogue")).toBe(false);
+    expect(visualOnly.flags.some((f) => f.kind === "audio")).toBe(false);
+
+    const labelScoped = buildTimelineData(blocks, 8, "label", "all");
+    expect(labelScoped.scopeLabel).toBe("label next_scene");
+    expect(labelScoped.sceneBands.some((b) => b.spec === "bg uni")).toBe(true);
   });
 });

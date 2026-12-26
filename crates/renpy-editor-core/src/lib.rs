@@ -18,7 +18,7 @@ mod tests {
 
     #[test]
     fn test_lossless_patch_preserves_comments_python_and_crlf() {
-        let src = "# header comment\r\ndefine e = Character(\"에일린\", color=\"#a5b4fc\")\r\nlabel start:\r\n    $ score = 1\r\n    e \"안녕 \\\"세상\\\"!\"\r\n    # trailing note\r\n";
+        let src = "# header comment\r\ndefine s = Character(\"Sylvie\", color=\"#c8ffc8\")\r\nlabel start:\r\n    $ score = 1\r\n    s \"안녕 \\\"세상\\\"!\"\r\n    # trailing note\r\n";
         let blocks = parse_script(src);
         let dlg = blocks
             .iter()
@@ -33,7 +33,7 @@ mod tests {
                 end_line: dlg.end_line,
                 indent: dlg.indent,
                 kind: BlockKind::Dialogue {
-                    speaker: Some("e".into()),
+                    speaker: Some("s".into()),
                     attrs: vec![],
                     text: "반가워요!".into(),
                     transition: None,
@@ -45,7 +45,7 @@ mod tests {
         assert!(updated.contains("\r\n"));
         assert!(updated.contains("# header comment\r\n"));
         assert!(updated.contains("    $ score = 1\r\n"));
-        assert!(updated.contains("    e \"반가워요!\"\r\n"));
+        assert!(updated.contains("    s \"반가워요!\"\r\n"));
         assert!(updated.contains("    # trailing note\r\n"));
     }
 
@@ -54,6 +54,7 @@ mod tests {
         let src = r#"
 label start:
     menu:
+        s "Which way?"
         "옥상으로 간다":
             $ affinity += 1
             jump rooftop
@@ -66,7 +67,14 @@ label start:
             .iter()
             .find(|b| matches!(b.kind, BlockKind::Menu { .. }))
             .expect("menu missing");
-        if let BlockKind::Menu { choices, .. } = &menu.kind {
+        if let BlockKind::Menu {
+            caption,
+            caption_speaker,
+            choices,
+        } = &menu.kind
+        {
+            assert_eq!(caption.as_deref(), Some("Which way?"));
+            assert_eq!(caption_speaker.as_deref(), Some("s"));
             assert_eq!(choices.len(), 2);
             assert_eq!(choices[0].text, "옥상으로 간다");
             assert_eq!(choices[0].jump_target.as_deref(), Some("rooftop"));
@@ -77,38 +85,51 @@ label start:
     }
 
     #[test]
-    fn test_image_spec_derivation_and_scene_replay() {
-        let (spec, tag, attrs) = derive_image_spec("images/bg/classroom_evening.png");
-        assert_eq!(spec, "bg classroom evening");
-        assert_eq!(tag, "bg");
-        assert_eq!(attrs, vec!["classroom", "evening"]);
-
+    fn test_official_the_question_sample_project() {
         let sample_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../sample-project");
-        let index = scan_project(&sample_root).expect("scan sample project");
-        assert!(index.images.len() >= 8);
-        assert!(index.audio.len() >= 3);
-        assert!(index.characters.iter().any(|c| c.var_name == "e"));
+        let index = scan_project(&sample_root).expect("scan official the_question");
+        let game_images: Vec<_> = index.images.iter().filter(|i| !i.is_gui).collect();
+        assert_eq!(game_images.len(), 12);
+        assert!(game_images.iter().any(|i| i.spec == "bg lecturehall"));
+        assert!(game_images.iter().any(|i| i.spec == "sylvie green normal"));
+        assert!(index.audio.iter().any(|a| a.rel_path == "illurock.opus"));
+        assert!(index.characters.iter().any(|c| c.var_name == "s" && c.display_name == "Sylvie"));
+        assert!(index.characters.iter().any(|c| c.var_name == "m" && c.display_name == "Me"));
 
         let script = read_text_lossy(std::path::Path::new(&index.game_path).join("script.rpy").as_path()).unwrap();
         let blocks = parse_script(&script);
-        let first_eileen_line = blocks
+        // Standalone `with fade` on line 16 should parse as Transition.
+        assert!(blocks.iter().any(|b| b.start_line == 16 && matches!(&b.kind, BlockKind::Transition { effect } if effect == "fade")));
+
+        // Menu caption spoken by Sylvie at line 99.
+        let menu_99 = blocks
             .iter()
-            .find(|b| matches!(&b.kind, BlockKind::Dialogue { speaker: Some(s), .. } if s == "e"))
-            .unwrap()
-            .start_line;
-        let state = evaluate_scene_state(&index, &script, first_eileen_line);
-        assert_eq!(state.active_label.as_deref(), Some("start"));
-        assert_eq!(state.background_spec.as_deref(), Some("bg classroom"));
-        assert!(state.background_rel_path.is_some());
-        assert_eq!(state.speaker_name.as_deref(), Some("에일린"));
-        assert_eq!(state.bgm_file.as_deref(), Some("audio/bgm_morning.wav"));
-        assert!(state.characters.iter().any(|c| c.tag == "eileen" && c.speaking));
+            .find(|b| b.start_line <= 99 && 99 <= b.end_line && matches!(b.kind, BlockKind::Menu { .. }))
+            .expect("second menu block missing");
+        if let BlockKind::Menu {
+            caption,
+            caption_speaker,
+            ..
+        } = &menu_99.kind
+        {
+            assert_eq!(caption_speaker.as_deref(), Some("s"));
+            assert_eq!(caption.as_deref(), Some("Sure, but what's a \"visual novel?\""));
+        }
+
+        // Sylvie speaking at line 57 highlights sprite via display_name fallback.
+        let state = evaluate_scene_state(&index, &script, 57);
+        assert_eq!(state.active_label.as_deref(), Some("rightaway"));
+        assert_eq!(state.background_spec.as_deref(), Some("bg uni"));
+        assert!(state.background_line.is_some());
+        assert_eq!(state.speaker_name.as_deref(), Some("Sylvie"));
+        assert_eq!(state.bgm_file.as_deref(), Some("illurock.opus"));
+        assert!(state.characters.iter().any(|c| c.tag == "sylvie" && c.speaking && c.source_line > 0));
 
         let graph = build_flow_graph(&index);
-        assert!(graph.nodes.iter().any(|n| n.label_name == "start" && n.is_entry));
-        assert!(graph.nodes.iter().any(|n| n.label_name == "rooftop_scene"));
-        assert!(graph.edges.iter().any(|e| e.kind == "menu" && !e.broken));
+        for lbl in ["start", "rightaway", "later", "game", "book", "marry"] {
+            assert!(graph.nodes.iter().any(|n| n.label_name == lbl), "missing node {lbl}");
+        }
         assert!(graph.warnings.is_empty(), "unexpected warnings: {:?}", graph.warnings);
     }
 

@@ -16,7 +16,7 @@ import type {
 
 const KEYWORDS = new Set([
   "if", "elif", "else", "while", "for", "return", "define", "default", "image", "play",
-  "stop", "queue", "scene", "show", "hide", "label", "jump", "call", "menu", "python",
+  "stop", "queue", "scene", "show", "hide", "with", "label", "jump", "call", "menu", "python",
   "init", "screen", "transform", "style", "text", "textbutton", "add", "use", "window",
   "pause", "voice", "$", "import", "from", "class", "def", "pass", "renpy",
 ]);
@@ -144,6 +144,30 @@ export function deriveImageSpec(relPath: string): { spec: string; tag: string; a
   return { spec: parts.join(" "), tag: parts[0], attrs: parts.slice(1) };
 }
 
+function parseDialogue(noComment: string): Extract<BlockKind, { type: "dialogue" }> | null {
+  const [body, transition] = splitWithClause(noComment);
+  if (body.startsWith('"') || body.startsWith("'")) {
+    const q = parseQuotedString(body);
+    if (q && body.slice(q.consumed).trim() === "") {
+      return { type: "dialogue", speaker: null, attrs: [], text: q.value, transition };
+    }
+  } else {
+    const qIdx = body.search(/['"]/);
+    if (qIdx > 0) {
+      const prefix = body.slice(0, qIdx).trim().split(/\s+/);
+      const speaker = prefix[0];
+      if (!KEYWORDS.has(speaker) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(speaker)) {
+        const q = parseQuotedString(body.slice(qIdx));
+        if (q && body.slice(qIdx + q.consumed).trim() === "") {
+          const attrs = prefix.slice(1).filter((t) => !t.startsWith("("));
+          return { type: "dialogue", speaker, attrs, text: q.value, transition };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 function parseSingle(trimmed: string): BlockKind {
   const noComment = stripInlineComment(trimmed).trim();
   if (!noComment) {
@@ -203,6 +227,12 @@ function parseSingle(trimmed: string): BlockKind {
       return { type: "hide", tag, transition };
     }
   }
+  if (noComment.startsWith("with ")) {
+    const effect = noComment.slice(5).trim();
+    if (effect && !effect.endsWith(":")) {
+      return { type: "transition", effect };
+    }
+  }
   const audioTokens = noComment.split(/\s+/);
   if (
     audioTokens.length >= 2 &&
@@ -251,26 +281,8 @@ function parseSingle(trimmed: string): BlockKind {
   if (noComment === "return" || noComment.startsWith("return ")) {
     return { type: "return" };
   }
-  const [body, transition] = splitWithClause(noComment);
-  if (body.startsWith('"') || body.startsWith("'")) {
-    const q = parseQuotedString(body);
-    if (q && body.slice(q.consumed).trim() === "") {
-      return { type: "dialogue", speaker: null, attrs: [], text: q.value, transition };
-    }
-  } else {
-    const qIdx = body.search(/['"]/);
-    if (qIdx > 0) {
-      const prefix = body.slice(0, qIdx).trim().split(/\s+/);
-      const speaker = prefix[0];
-      if (!KEYWORDS.has(speaker) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(speaker)) {
-        const q = parseQuotedString(body.slice(qIdx));
-        if (q && body.slice(qIdx + q.consumed).trim() === "") {
-          const attrs = prefix.slice(1).filter((t) => !t.startsWith("("));
-          return { type: "dialogue", speaker, attrs, text: q.value, transition };
-        }
-      }
-    }
-  }
+  const dlg = parseDialogue(noComment);
+  if (dlg) return dlg;
   return { type: "raw_code", summary: noComment.slice(0, 72) };
 }
 
@@ -288,7 +300,14 @@ export function parseScript(source: string): ScriptBlock[] {
       continue;
     }
 
-    if (trimmed === "python:" || (trimmed.startsWith("init ") && trimmed.includes("python") && trimmed.endsWith(":"))) {
+    const isNonStoryBlock =
+      trimmed === "python:" ||
+      (trimmed.startsWith("python ") && trimmed.endsWith(":")) ||
+      (trimmed.startsWith("init ") && trimmed.includes("python") && trimmed.endsWith(":")) ||
+      (trimmed.startsWith("screen ") && trimmed.endsWith(":")) ||
+      (trimmed.startsWith("transform ") && trimmed.endsWith(":")) ||
+      (trimmed.startsWith("style ") && trimmed.endsWith(":"));
+    if (isNonStoryBlock) {
       const start = i;
       let end = i;
       i += 1;
@@ -339,6 +358,7 @@ export function parseScript(source: string): ScriptBlock[] {
         k += 1;
       }
       let caption: string | null = null;
+      let captionSpeaker: string | null = null;
       const choices: MenuChoice[] = [];
       let choiceIndent: number | null = null;
       let j = i + 1;
@@ -383,9 +403,12 @@ export function parseScript(source: string): ScriptBlock[] {
               j = m;
               continue;
             }
-          } else if (jt.startsWith('"') || jt.startsWith("'")) {
-            const q = parseQuotedString(jt);
-            if (q) caption = q.value;
+          } else {
+            const capDlg = parseDialogue(jt);
+            if (capDlg) {
+              caption = capDlg.text;
+              captionSpeaker = capDlg.speaker;
+            }
           }
         }
         j += 1;
@@ -395,7 +418,7 @@ export function parseScript(source: string): ScriptBlock[] {
         end_line: end + 1,
         indent,
         raw_text: lines.slice(i, end + 1).join("\n"),
-        kind: { type: "menu", caption, choices },
+        kind: { type: "menu", caption, caption_speaker: captionSpeaker, choices },
       });
       i = end + 1;
       continue;
@@ -433,6 +456,8 @@ export function formatBlock(kind: BlockKind, indent: number): string {
       return `${pad}show ${kind.image_spec}${kind.position?.trim() ? ` at ${kind.position.trim()}` : ""}${kind.transition?.trim() ? ` with ${kind.transition.trim()}` : ""}`;
     case "hide":
       return `${pad}hide ${kind.tag}${kind.transition?.trim() ? ` with ${kind.transition.trim()}` : ""}`;
+    case "transition":
+      return `${pad}with ${kind.effect.trim()}`;
     case "audio":
       if (kind.action === "stop") {
         return `${pad}stop ${kind.channel}${kind.fadeout?.trim() ? ` fadeout ${kind.fadeout.trim()}` : ""}`;
@@ -447,7 +472,10 @@ export function formatBlock(kind: BlockKind, indent: number): string {
       const out = [`${pad}menu:`];
       const cp = " ".repeat(indent + 4);
       const bp = " ".repeat(indent + 8);
-      if (kind.caption?.trim()) out.push(`${cp}"${escapeRenpyString(kind.caption)}"`);
+      if (kind.caption?.trim()) {
+        const sp = kind.caption_speaker?.trim();
+        out.push(`${cp}${sp ? `${sp} ` : ""}"${escapeRenpyString(kind.caption)}"`);
+      }
       for (const ch of kind.choices) {
         const cond = ch.condition?.trim() ? ` if ${ch.condition.trim()}` : "";
         out.push(`${cp}"${escapeRenpyString(ch.text)}"${cond}:`);
@@ -487,7 +515,6 @@ export function applyEditPatch(source: string, patch: BlockEditPatch): string {
     lines.splice(patch.start_line - 1, patch.end_line - patch.start_line + 1);
     return joinLines(lines, newline, endsWithNewline);
   }
-  // move
   if (patch.target_after_line >= patch.src_start && patch.target_after_line < patch.src_end) {
     return source;
   }
@@ -503,12 +530,17 @@ export function applyEditPatch(source: string, patch: BlockEditPatch): string {
 export function resolveImageAsset(images: ImageAsset[], spec: string): ImageAsset | null {
   const norm = normalizeSpec(spec);
   if (!norm) return null;
-  const exact = images.find((i) => i.explicit_def && i.spec === norm) ?? images.find((i) => i.spec === norm);
+  const exact =
+    images.find((i) => i.explicit_def && i.spec === norm) ??
+    images.find((i) => !i.is_gui && i.spec === norm) ??
+    images.find((i) => i.spec === norm);
   if (exact) return exact;
   const tokens = norm.split(/\s+/);
   const tag = tokens[0];
   return (
+    images.find((i) => !i.is_gui && i.tag === tag && tokens.slice(1).every((t) => i.attrs.includes(t))) ??
     images.find((i) => i.tag === tag && tokens.slice(1).every((t) => i.attrs.includes(t))) ??
+    images.find((i) => !i.is_gui && i.tag === tag) ??
     images.find((i) => i.tag === tag) ??
     null
   );
@@ -523,6 +555,43 @@ function inferPosition(raw: string | null): string {
   return "center";
 }
 
+function applySpeakerHighlight(
+  index: ProjectIndex,
+  state: SceneState,
+  speaker: string | null | undefined,
+  attrs: string[],
+) {
+  state.characters.forEach((c) => {
+    c.speaking = false;
+  });
+  state.speaker_var = speaker ?? null;
+  if (speaker) {
+    const def = index.characters.find((c) => c.var_name === speaker);
+    state.speaker_name = def?.display_name ?? speaker;
+    state.speaker_color = def?.color ?? null;
+    const tag = def?.image_tag ? normalizeSpec(def.image_tag) : def?.display_name ? normalizeSpec(def.display_name) : null;
+    if (tag) {
+      const st = state.characters.find((c) => c.tag === tag);
+      if (st) {
+        st.speaking = true;
+        if (attrs.length > 0) {
+          const spec = `${tag} ${attrs.join(" ")}`;
+          const img = resolveImageAsset(index.images, spec);
+          if (img) {
+            st.spec = spec;
+            st.attrs = [...attrs];
+            st.image_path = img.abs_path;
+            st.image_rel_path = img.rel_path;
+          }
+        }
+      }
+    }
+  } else {
+    state.speaker_name = null;
+    state.speaker_color = null;
+  }
+}
+
 export function evaluateSceneState(index: ProjectIndex, source: string, cursorLine: number): SceneState {
   const blocks = parseScript(source);
   const state: SceneState = {
@@ -531,6 +600,7 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
     background_spec: null,
     background_path: null,
     background_rel_path: null,
+    background_line: null,
     characters: [],
     speaker_var: null,
     speaker_name: null,
@@ -538,6 +608,7 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
     dialogue_text: null,
     transition: null,
     bgm_file: null,
+    bgm_line: null,
     last_sfx: null,
     active_menu_choices: [],
   };
@@ -546,6 +617,27 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
   for (let i = 0; i < blocks.length; i++) {
     if (blocks[i].start_line > cursorLine) break;
     if (blocks[i].kind.type === "label") startIdx = i;
+  }
+
+  for (let i = 0; i < startIdx; i++) {
+    const b = blocks[i];
+    const k = b.kind;
+    if (k.type === "audio" && k.channel === "music") {
+      if (k.action === "stop") {
+        state.bgm_file = null;
+        state.bgm_line = null;
+      } else if (k.file) {
+        state.bgm_file = k.file;
+        state.bgm_line = b.start_line;
+      }
+    } else if (k.type === "scene") {
+      state.background_spec = k.image_spec;
+      state.background_line = b.start_line;
+      const norm = normalizeSpec(k.image_spec);
+      const img = norm === "black" || norm === "white" ? null : resolveImageAsset(index.images, k.image_spec);
+      state.background_path = img?.abs_path ?? null;
+      state.background_rel_path = img?.rel_path ?? null;
+    }
   }
 
   for (let i = startIdx; i < blocks.length; i++) {
@@ -562,6 +654,7 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
       state.speaker_color = null;
       state.active_menu_choices = [];
       state.background_spec = k.image_spec;
+      state.background_line = b.start_line;
       const norm = normalizeSpec(k.image_spec);
       const img = norm === "black" || norm === "white" ? null : resolveImageAsset(index.images, k.image_spec);
       state.background_path = img?.abs_path ?? null;
@@ -580,6 +673,7 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
         if (k.position) existing.position = inferPosition(k.position);
         existing.image_path = img?.abs_path ?? null;
         existing.image_rel_path = img?.rel_path ?? null;
+        existing.source_line = b.start_line;
       } else if (tag) {
         const sc: StageCharacter = {
           tag,
@@ -589,6 +683,7 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
           image_path: img?.abs_path ?? null,
           image_rel_path: img?.rel_path ?? null,
           speaking: false,
+          source_line: b.start_line,
         };
         state.characters.push(sc);
       }
@@ -597,48 +692,31 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
       const tag = normalizeSpec(k.tag).split(/\s+/)[0] ?? "";
       state.characters = state.characters.filter((c) => c.tag !== tag);
       if (b.start_line <= cursorLine && cursorLine <= b.end_line) state.transition = k.transition;
+    } else if (k.type === "transition") {
+      if (b.start_line === cursorLine) state.transition = k.effect;
     } else if (k.type === "audio") {
       if (k.channel === "music") {
-        state.bgm_file = k.action === "stop" ? null : k.file;
+        if (k.action === "stop") {
+          state.bgm_file = null;
+          state.bgm_line = null;
+        } else if (k.file) {
+          state.bgm_file = k.file;
+          state.bgm_line = b.start_line;
+        }
       } else if (k.channel === "sound" && b.start_line === cursorLine) {
         state.last_sfx = k.file;
       }
     } else if (k.type === "dialogue") {
       state.active_menu_choices = [];
-      state.characters.forEach((c) => {
-        c.speaking = false;
-      });
-      state.speaker_var = k.speaker;
       state.dialogue_text = k.text;
       if (b.start_line === cursorLine) state.transition = k.transition;
-      if (k.speaker) {
-        const def = index.characters.find((c) => c.var_name === k.speaker);
-        state.speaker_name = def?.display_name ?? k.speaker;
-        state.speaker_color = def?.color ?? null;
-        const tag = def?.image_tag ? normalizeSpec(def.image_tag) : null;
-        if (tag) {
-          const st = state.characters.find((c) => c.tag === tag);
-          if (st) {
-            st.speaking = true;
-            if (k.attrs.length > 0) {
-              const spec = `${tag} ${k.attrs.join(" ")}`;
-              const img = resolveImageAsset(index.images, spec);
-              if (img) {
-                st.spec = spec;
-                st.attrs = [...k.attrs];
-                st.image_path = img.abs_path;
-                st.image_rel_path = img.rel_path;
-              }
-            }
-          }
-        }
-      } else {
-        state.speaker_name = null;
-        state.speaker_color = null;
-      }
+      applySpeakerHighlight(index, state, k.speaker, k.attrs);
     } else if (k.type === "menu") {
       if (cursorLine >= b.start_line && cursorLine <= b.end_line) {
-        if (k.caption) state.dialogue_text = k.caption;
+        if (k.caption) {
+          state.dialogue_text = k.caption;
+          applySpeakerHighlight(index, state, k.caption_speaker, []);
+        }
         state.active_menu_choices = k.choices.map((c) => ({
           text: c.text,
           condition: c.condition,
@@ -661,6 +739,7 @@ export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGrap
   const pending: { src: string; target: string; kind: string; label: string | null; file: string; line: number }[] = [];
 
   for (const [relPath, content] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
+    if (relPath.startsWith("tl/")) continue;
     const blocks = parseScript(content);
     let currentIdx: number | null = null;
     for (const b of blocks) {
@@ -746,6 +825,7 @@ export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGrap
 export function extractCharactersFromFiles(files: Record<string, string>): CharacterDef[] {
   const out: CharacterDef[] = [];
   for (const [relPath, content] of Object.entries(files)) {
+    if (relPath.startsWith("tl/")) continue;
     for (const b of parseScript(content)) {
       if (b.kind.type === "define_character") {
         out.push({

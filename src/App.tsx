@@ -2,11 +2,13 @@ import { useEffect } from "react";
 import { AssetSidebar } from "./components/AssetSidebar";
 import { CodeEditor } from "./components/CodeEditor";
 import { FlowGraphView } from "./components/FlowGraphView";
+import { ImageLightboxModal } from "./components/ImageLightboxModal";
 import { InspectorPanel } from "./components/InspectorPanel";
 import { LearningHub } from "./components/LearningHub";
 import { RunConsole } from "./components/RunConsole";
 import { ScenarioBlockList } from "./components/ScenarioBlockList";
 import { ScenePreview } from "./components/ScenePreview";
+import { SceneTimeline } from "./components/SceneTimeline";
 import { SettingsModal } from "./components/SettingsModal";
 import { Toolbar } from "./components/Toolbar";
 import * as api from "./lib/api";
@@ -47,22 +49,23 @@ export function App() {
   }, [saveActiveFile, openProjectPath, undo, redo]);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-studio-bg text-studio-text overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#c0c0c0] text-black overflow-hidden">
       <Toolbar />
 
-      <main className="flex-1 flex min-h-0 overflow-hidden">
+      <main className="flex-1 flex min-h-0 overflow-hidden bg-[#c0c0c0]">
         {activeWorkspace === "editor" && (
           <>
             <AssetSidebar />
 
             <section className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
               <ScenePreview />
+              <SceneTimeline />
 
               <div className="flex-1 flex min-h-0 overflow-hidden">
                 {(editorMode === "split" || editorMode === "blocks") && (
                   <div
                     className={`min-h-0 overflow-hidden ${
-                      editorMode === "split" ? "w-[44%] border-r border-studio-border" : "flex-1"
+                      editorMode === "split" ? "w-[44%] border-r-2 border-[#808080]" : "flex-1"
                     }`}
                   >
                     <ScenarioBlockList />
@@ -86,6 +89,7 @@ export function App() {
 
       <RunConsole />
       <SettingsModal />
+      <ImageLightboxModal />
     </div>
   );
 }

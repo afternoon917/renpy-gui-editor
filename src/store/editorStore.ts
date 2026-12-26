@@ -1,9 +1,11 @@
 import { create } from "zustand";
 import * as api from "../lib/api";
+import type { TimelineFilter, TimelineScope } from "../lib/timeline";
 import type {
   BlockEditPatch,
   EditorSettings,
   FlowGraph,
+  ImageAsset,
   LogEntry,
   ProjectIndex,
   SceneState,
@@ -28,8 +30,10 @@ function loadChecklist(): string[] {
 
 interface EditorState {
   projectIndex: ProjectIndex | null;
+  allScriptContents: Record<string, string>;
   activeFile: string | null;
   content: string;
+  savedContent: string;
   blocks: ScriptBlock[];
   dirty: boolean;
   undoStack: string[];
@@ -45,6 +49,10 @@ interface EditorState {
   sidebarTab: SidebarTab;
   consoleOpen: boolean;
   settingsOpen: boolean;
+  lightboxImage: ImageAsset | null;
+  timelineScope: TimelineScope;
+  timelineFilter: TimelineFilter;
+  autoPlaying: boolean;
   statusMessage: string | null;
 
   settings: EditorSettings;
@@ -67,12 +75,18 @@ interface EditorState {
   refreshScene: () => Promise<void>;
   refreshGraph: () => Promise<void>;
   refreshProjectIndex: () => Promise<void>;
+  preloadAllScripts: (idx: ProjectIndex) => Promise<void>;
 
   setWorkspace: (tab: WorkspaceTab) => void;
   setEditorMode: (mode: EditorMode) => void;
   setSidebarTab: (tab: SidebarTab) => void;
   setConsoleOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
+  openImageLightbox: (img: ImageAsset) => void;
+  closeImageLightbox: () => void;
+  setTimelineScope: (scope: TimelineScope) => void;
+  setTimelineFilter: (filter: TimelineFilter) => void;
+  setAutoPlaying: (playing: boolean) => void;
   setStatus: (msg: string | null) => void;
 
   updateSettings: (s: EditorSettings) => Promise<void>;
@@ -91,8 +105,10 @@ let sceneTimer: number | null = null;
 
 export const useEditorStore = create<EditorState>((set, get) => ({
   projectIndex: null,
+  allScriptContents: {},
   activeFile: null,
   content: "",
+  savedContent: "",
   blocks: [],
   dirty: false,
   undoStack: [],
@@ -108,6 +124,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   sidebarTab: "files",
   consoleOpen: false,
   settingsOpen: false,
+  lightboxImage: null,
+  timelineScope: "file",
+  timelineFilter: "all",
+  autoPlaying: false,
   statusMessage: null,
 
   settings: {
@@ -133,6 +153,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     await get().openSample();
   },
 
+  preloadAllScripts: async (idx: ProjectIndex) => {
+    const contents: Record<string, string> = {};
+    for (const sc of idx.scripts) {
+      if (sc.rel_path.startsWith("tl/")) continue;
+      try {
+        const f = await api.readScriptFile(idx.root_path, sc.rel_path);
+        contents[sc.rel_path] = f.content;
+      } catch {
+        // skip unreadable scripts
+      }
+    }
+    set({ allScriptContents: contents });
+  },
+
   openProjectPath: async (path: string) => {
     try {
       const idx = await api.openProject(path);
@@ -142,6 +176,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (preferred) {
         await get().openFile(preferred.rel_path);
       }
+      void get().preloadAllScripts(idx);
       await get().refreshGraph();
     } catch (e) {
       get().pushLog("stderr", String(e));
@@ -152,29 +187,36 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   openSample: async () => {
     try {
       const idx = await api.openSampleProject();
-      set({ projectIndex: idx, statusMessage: `샘플 프로젝트 로드됨: ${idx.name}` });
+      set({ projectIndex: idx, statusMessage: `공식 예제 로드됨: ${idx.name}` });
       const preferred =
         idx.scripts.find((s) => s.rel_path.toLowerCase() === "script.rpy") ?? idx.scripts[0];
       if (preferred) {
         const file = await api.readScriptFile(idx.root_path, preferred.rel_path);
-        const firstDialogue = file.blocks.find((b) => b.kind.type === "dialogue" && b.kind.speaker !== null);
-        const initialLine = firstDialogue?.start_line ?? 1;
+        // Land on first visible character scene (e.g. `show sylvie green normal` / Sylvie speaking)
+        const firstShow = file.blocks.find((b) => b.kind.type === "show");
+        const firstDialogueAfterShow = file.blocks.find(
+          (b) => firstShow && b.start_line > firstShow.start_line && b.kind.type === "dialogue",
+        );
+        const initialLine = firstDialogueAfterShow?.start_line ?? firstShow?.start_line ?? 1;
+        const selIdx = file.blocks.findIndex((b) => b.start_line === initialLine);
         set({
           activeFile: file.rel_path,
           content: file.content,
+          savedContent: file.content,
           blocks: file.blocks,
           dirty: false,
           undoStack: [],
           redoStack: [],
           cursorLine: initialLine,
-          selectedBlockIndex: firstDialogue ? file.blocks.indexOf(firstDialogue) : 0,
+          selectedBlockIndex: selIdx >= 0 ? selIdx : 0,
         });
         await get().refreshScene();
       }
+      void get().preloadAllScripts(idx);
       await get().refreshGraph();
     } catch (e) {
       get().pushLog("stderr", String(e));
-      set({ statusMessage: `샘플 로드 실패: ${String(e)}` });
+      set({ statusMessage: `예제 로드 실패: ${String(e)}` });
     }
   },
 
@@ -187,7 +229,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       activeFile: file.rel_path,
       content: file.content,
+      savedContent: file.content,
       blocks: file.blocks,
+      allScriptContents: { ...s.allScriptContents, [relPath]: file.content },
       dirty: false,
       undoStack: [],
       redoStack: [],
@@ -195,16 +239,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       selectedBlockIndex: matchIdx >= 0 ? matchIdx : null,
       jumpRequest: jumpLine ? { line: targetLine, token: (s.jumpRequest?.token ?? 0) + 1 } : s.jumpRequest,
       activeWorkspace: "editor",
+      autoPlaying: false,
     }));
     await get().refreshScene();
   },
 
   setContentFromEditor: (next: string) => {
     const prev = get().content;
+    const active = get().activeFile;
     if (next === prev) return;
     set((s) => ({
       content: next,
-      dirty: true,
+      allScriptContents: active ? { ...s.allScriptContents, [active]: next } : s.allScriptContents,
+      dirty: next !== s.savedContent,
       undoStack: [...s.undoStack.slice(-49), prev],
       redoStack: [],
     }));
@@ -228,7 +275,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set((s) => ({
         content: updated.content,
         blocks: updated.blocks,
-        dirty: true,
+        allScriptContents: { ...s.allScriptContents, [activeFile]: updated.content },
+        dirty: updated.content !== s.savedContent,
         undoStack: [...s.undoStack.slice(-49), content],
         redoStack: [],
         cursorLine: nextLine,
@@ -249,7 +297,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!projectIndex || !activeFile) return;
     try {
       const saved = await api.saveScriptFile(projectIndex.root_path, activeFile, content);
-      set({ blocks: saved.blocks, dirty: false, statusMessage: `저장 완료: ${activeFile}` });
+      set((s) => ({
+        blocks: saved.blocks,
+        savedContent: content,
+        allScriptContents: { ...s.allScriptContents, [activeFile]: content },
+        dirty: false,
+        statusMessage: `저장 완료: ${activeFile}`,
+      }));
       await get().refreshProjectIndex();
       await get().refreshGraph();
     } catch (e) {
@@ -259,12 +313,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   undo: () => {
-    const { undoStack, content } = get();
+    const { undoStack, content, activeFile } = get();
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
     set((s) => ({
       content: prev,
-      dirty: true,
+      allScriptContents: activeFile ? { ...s.allScriptContents, [activeFile]: prev } : s.allScriptContents,
+      dirty: prev !== s.savedContent,
       undoStack: undoStack.slice(0, -1),
       redoStack: [...s.redoStack.slice(-49), content],
     }));
@@ -275,12 +330,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   redo: () => {
-    const { redoStack, content } = get();
+    const { redoStack, content, activeFile } = get();
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
     set((s) => ({
       content: next,
-      dirty: true,
+      allScriptContents: activeFile ? { ...s.allScriptContents, [activeFile]: next } : s.allScriptContents,
+      dirty: next !== s.savedContent,
       undoStack: [...s.undoStack.slice(-49), content],
       redoStack: redoStack.slice(0, -1),
     }));
@@ -291,18 +347,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setCursorLine: (line: number, fromCodeEditor = false) => {
-    if (line === get().cursorLine && fromCodeEditor) return;
+    const safeLine = Math.max(1, line);
+    if (safeLine === get().cursorLine && fromCodeEditor) return;
     const blocks = get().blocks;
-    const sel = blocks.findIndex((b) => line >= b.start_line && line <= b.end_line);
+    const sel = blocks.findIndex((b) => safeLine >= b.start_line && safeLine <= b.end_line);
     set((s) => ({
-      cursorLine: line,
+      cursorLine: safeLine,
       selectedBlockIndex: sel >= 0 ? sel : s.selectedBlockIndex,
-      jumpRequest: fromCodeEditor ? s.jumpRequest : { line, token: (s.jumpRequest?.token ?? 0) + 1 },
+      jumpRequest: fromCodeEditor ? s.jumpRequest : { line: safeLine, token: (s.jumpRequest?.token ?? 0) + 1 },
     }));
     if (sceneTimer) window.clearTimeout(sceneTimer);
     sceneTimer = window.setTimeout(() => {
       void get().refreshScene();
-    }, 60);
+    }, 50);
   },
 
   selectBlock: (idx: number) => {
@@ -312,6 +369,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       selectedBlockIndex: idx,
       cursorLine: b.start_line,
       jumpRequest: { line: b.start_line, token: (s.jumpRequest?.token ?? 0) + 1 },
+      autoPlaying: false,
     }));
     void get().refreshScene();
   },
@@ -338,13 +396,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setWorkspace: (tab) => {
-    set({ activeWorkspace: tab });
+    set({ activeWorkspace: tab, autoPlaying: false });
     if (tab === "graph") void get().refreshGraph();
   },
   setEditorMode: (mode) => set({ editorMode: mode }),
   setSidebarTab: (tab) => set({ sidebarTab: tab }),
   setConsoleOpen: (open) => set({ consoleOpen: open }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
+  openImageLightbox: (img) => set({ lightboxImage: img }),
+  closeImageLightbox: () => set({ lightboxImage: null }),
+  setTimelineScope: (scope) => set({ timelineScope: scope }),
+  setTimelineFilter: (filter) => set({ timelineFilter: filter }),
+  setAutoPlaying: (playing) => set({ autoPlaying: playing }),
   setStatus: (msg) => set({ statusMessage: msg }),
 
   updateSettings: async (s) => {

@@ -158,6 +158,7 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
                                 tag: normalize_spec(tag),
                                 attrs: attrs.iter().map(|a| normalize_spec(a)).collect(),
                                 explicit_def: true,
+                                is_gui: inner.replace('\\', "/").starts_with("gui/"),
                             });
                         }
                     }
@@ -175,6 +176,7 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
             || lower.ends_with(".avif")
             || lower.ends_with(".svg")
         {
+            let is_gui = lower.starts_with("gui/");
             let (spec, tag, attrs) = derive_image_spec(&rel);
             images.push(ImageAsset {
                 rel_path: rel,
@@ -183,6 +185,7 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
                 tag,
                 attrs,
                 explicit_def: false,
+                is_gui,
             });
         } else if lower.ends_with(".ogg")
             || lower.ends_with(".mp3")
@@ -202,6 +205,9 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
         }
     }
 
+    scripts.sort_by_key(|s| (s.rel_path.starts_with("tl/"), s.rel_path.clone()));
+    images.sort_by_key(|i| (i.is_gui, i.spec.clone()));
+
     Ok(ProjectIndex {
         root_path: project_root.to_string_lossy().to_string(),
         game_path: game_dir.to_string_lossy().to_string(),
@@ -218,24 +224,32 @@ pub fn resolve_image_asset<'a>(index: &'a ProjectIndex, spec: &str) -> Option<&'
     if norm.is_empty() {
         return None;
     }
-    // 1. Exact spec match (prefer explicit definition)
+    // 1. Exact spec match (prefer explicit definition and non-GUI images)
     if let Some(found) = index
         .images
         .iter()
         .filter(|img| img.explicit_def && img.spec == norm)
         .next()
+        .or_else(|| index.images.iter().find(|img| !img.is_gui && img.spec == norm))
         .or_else(|| index.images.iter().find(|img| img.spec == norm))
     {
         return Some(found);
     }
-    // 2. Match by normalized tag + subset of tokens
+    // 2. Match by normalized tag + subset of tokens (prefer non-GUI)
     let tokens: Vec<&str> = norm.split_whitespace().collect();
     let tag = tokens[0];
-    if let Some(found) = index.images.iter().find(|img| {
-        img.tag == tag && tokens[1..].iter().all(|t| img.attrs.iter().any(|a| a == t))
-    }) {
+    if let Some(found) = index
+        .images
+        .iter()
+        .find(|img| !img.is_gui && img.tag == tag && tokens[1..].iter().all(|t| img.attrs.iter().any(|a| a == t)))
+        .or_else(|| index.images.iter().find(|img| img.tag == tag && tokens[1..].iter().all(|t| img.attrs.iter().any(|a| a == t))))
+    {
         return Some(found);
     }
-    // 3. Fallback to first image sharing the same tag
-    index.images.iter().find(|img| img.tag == tag)
+    // 3. Fallback to first non-GUI image sharing the same tag
+    index
+        .images
+        .iter()
+        .find(|img| !img.is_gui && img.tag == tag)
+        .or_else(|| index.images.iter().find(|img| img.tag == tag))
 }

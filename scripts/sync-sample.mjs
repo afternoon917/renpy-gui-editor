@@ -47,12 +47,22 @@ if (fs.existsSync(src)) {
   }
 
   walk(gameDir);
-  scripts.sort();
-  images.sort();
+  scripts.sort((a, b) => {
+    const aIsTl = a.startsWith("tl/") ? 1 : 0;
+    const bIsTl = b.startsWith("tl/") ? 1 : 0;
+    if (aIsTl !== bIsTl) return aIsTl - bIsTl;
+    return a.localeCompare(b);
+  });
+  images.sort((a, b) => {
+    const aIsGui = a.startsWith("gui/") ? 1 : 0;
+    const bIsGui = b.startsWith("gui/") ? 1 : 0;
+    if (aIsGui !== bIsGui) return aIsGui - bIsGui;
+    return a.localeCompare(b);
+  });
   audio.sort();
   fs.writeFileSync(
     path.join(dst, "manifest.json"),
-    JSON.stringify({ name: "sample-project", scripts, images, audio }, null, 2),
+    JSON.stringify({ name: "The Question (Ren'Py 공식 예제)", scripts, images, audio }, null, 2),
     "utf8",
   );
   console.log(`Synced sample-project (${scripts.length} scripts, ${images.length} images, ${audio.length} audio)`);

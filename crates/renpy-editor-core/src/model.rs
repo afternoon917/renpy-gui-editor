@@ -40,6 +40,9 @@ pub enum BlockKind {
         tag: String,
         transition: Option<String>,
     },
+    Transition {
+        effect: String,
+    },
     Audio {
         action: String,
         channel: String,
@@ -56,6 +59,8 @@ pub enum BlockKind {
     },
     Menu {
         caption: Option<String>,
+        #[serde(default)]
+        caption_speaker: Option<String>,
         choices: Vec<MenuChoice>,
     },
     Jump {
@@ -116,6 +121,8 @@ pub struct ImageAsset {
     pub tag: String,
     pub attrs: Vec<String>,
     pub explicit_def: bool,
+    #[serde(default)]
+    pub is_gui: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -145,6 +152,8 @@ pub struct StageCharacter {
     pub image_path: Option<String>,
     pub image_rel_path: Option<String>,
     pub speaking: bool,
+    #[serde(default)]
+    pub source_line: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -163,6 +172,8 @@ pub struct SceneState {
     pub background_spec: Option<String>,
     pub background_path: Option<String>,
     pub background_rel_path: Option<String>,
+    #[serde(default)]
+    pub background_line: Option<usize>,
     pub characters: Vec<StageCharacter>,
     pub speaker_var: Option<String>,
     pub speaker_name: Option<String>,
@@ -170,6 +181,8 @@ pub struct SceneState {
     pub dialogue_text: Option<String>,
     pub transition: Option<String>,
     pub bgm_file: Option<String>,
+    #[serde(default)]
+    pub bgm_line: Option<usize>,
     pub last_sfx: Option<String>,
     pub active_menu_choices: Vec<MenuOptionState>,
 }

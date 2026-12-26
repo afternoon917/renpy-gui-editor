@@ -10,33 +10,202 @@
     width: 100%;
     margin: 0;
     padding: 0;
+    font-family: "Pixelated MS Sans Serif", "Malgun Gothic", "Dotum", "Gulim", Arial, sans-serif;
+    font-size: 12px;
+    color: #111111;
+    background-color: #c0c0c0;
   }
 
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
+  /* Restore crisp Tailwind-compatible sizing where 98.css sets overly wide min-width or margins */
+  p,
+  h1,
+  h2,
+  h3,
+  h4,
+  pre,
+  ul,
+  ol {
+    margin: 0;
   }
-  ::-webkit-scrollbar-track {
-    background: #0d121d;
+
+  input[type="text"],
+  input[type="search"],
+  input:not([type]),
+  textarea,
+  select {
+    font-family: "Pixelated MS Sans Serif", "Malgun Gothic", "Dotum", Arial, sans-serif;
+    font-size: 12px;
+    color: #000000;
+    background-color: #ffffff;
   }
-  ::-webkit-scrollbar-thumb {
-    background: #283550;
-    border-radius: 4px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #3a4c70;
+
+  button {
+    font-family: "Pixelated MS Sans Serif", "Malgun Gothic", "Dotum", Arial, sans-serif;
+    font-size: 11px;
+    color: #000000;
   }
 }
 
+/* Windows 98 Authentic Chrome Helpers */
+.win98-panel {
+  background-color: #c0c0c0;
+  box-shadow:
+    inset -1px -1px #0a0a0a,
+    inset 1px 1px #ffffff,
+    inset -2px -2px #808080,
+    inset 2px 2px #dfdfdf;
+}
+
+.win98-raised {
+  background-color: #c0c0c0;
+  box-shadow:
+    inset -1px -1px #0a0a0a,
+    inset 1px 1px #dfdfdf,
+    inset -2px -2px #808080,
+    inset 2px 2px #ffffff;
+}
+
+.win98-inset {
+  background-color: #ffffff;
+  box-shadow:
+    inset -1px -1px #ffffff,
+    inset 1px 1px #808080,
+    inset -2px -2px #dfdfdf,
+    inset 2px 2px #0a0a0a;
+}
+
+.win98-inset-gray {
+  background-color: #c0c0c0;
+  box-shadow:
+    inset -1px -1px #ffffff,
+    inset 1px 1px #808080;
+}
+
+.win98-titlebar-sm {
+  background: linear-gradient(90deg, #000080, #1084d0);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 11px;
+  padding: 2px 6px;
+  letter-spacing: 0.01em;
+}
+
+.win98-titlebar-inactive {
+  background: linear-gradient(90deg, #808080, #b5b5b5);
+  color: #dfdfdf;
+  font-weight: 700;
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
+/* Compact beveled Win98 button (overrides 98.css 75px min-width) */
+button.win98-btn-compact {
+  min-width: 0;
+  min-height: 22px;
+  padding: 2px 7px;
+  line-height: 1.2;
+  background-color: #c0c0c0;
+  color: #000000;
+  text-shadow: none;
+  border: none;
+  box-shadow:
+    inset -1px -1px #0a0a0a,
+    inset 1px 1px #ffffff,
+    inset -2px -2px #808080,
+    inset 2px 2px #dfdfdf;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+button.win98-btn-compact:active:not(:disabled),
+button.win98-btn-compact.is-active {
+  box-shadow:
+    inset -1px -1px #ffffff,
+    inset 1px 1px #0a0a0a,
+    inset -2px -2px #dfdfdf,
+    inset 2px 2px #808080;
+  padding: 3px 6px 1px 8px;
+}
+
+button.win98-btn-compact.is-active {
+  background-color: #d8d8d8;
+  font-weight: 700;
+}
+
+button.win98-btn-compact:disabled {
+  color: #808080;
+  text-shadow: 1px 1px #ffffff;
+  cursor: default;
+}
+
+button.win98-btn-primary {
+  outline: 1px solid #000000;
+  font-weight: 700;
+}
+
+/* Plain unstyled interactive button (protects custom cards, timeline pins, image thumbnails, list rows from 98.css without clobbering Tailwind utilities) */
+button:where(.win98-plain-btn) {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  text-shadow: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+button.win98-plain-btn:not(:disabled):hover,
+button.win98-plain-btn:not(:disabled):active {
+  box-shadow: none;
+  text-shadow: none;
+}
+
+button:where(.win98-plain-btn):focus-visible {
+  outline: 1px dotted #000000;
+  outline-offset: -2px;
+}
+
+/* Checkerboard transparency preview for sprites in Lightbox & Sidebar */
+.checkerboard-bg {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(45deg, #d8d8d8 25%, transparent 25%),
+    linear-gradient(-45deg, #d8d8d8 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #d8d8d8 75%),
+    linear-gradient(-45deg, transparent 75%, #d8d8d8 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+
+/* CodeMirror light Win98 classic IDE styling */
 .cm-editor {
   height: 100%;
-  font-family: "JetBrains Mono", "Cascadia Code", "D2Coding", ui-monospace, monospace;
+  font-family: "Fixedsys", "Consolas", "Cascadia Mono", "D2Coding", ui-monospace, monospace;
   font-size: 13px;
-  background: #0c1018 !important;
+  background: #ffffff !important;
+  color: #000000 !important;
 }
 .cm-editor.cm-focused {
   outline: none;
 }
 .cm-scroller {
   overflow: auto;
+}
+
+/* Protect React Flow control buttons from 98.css min-width bloat */
+.react-flow__controls button {
+  min-width: 26px !important;
+  min-height: 26px !important;
+  padding: 4px !important;
+  background: #c0c0c0 !important;
+  box-shadow:
+    inset -1px -1px #0a0a0a,
+    inset 1px 1px #ffffff,
+    inset -2px -2px #808080,
+    inset 2px 2px #dfdfdf !important;
 }

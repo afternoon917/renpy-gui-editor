@@ -42,6 +42,10 @@ export type BlockKind =
       transition: string | null;
     }
   | {
+      type: "transition";
+      effect: string;
+    }
+  | {
       type: "audio";
       action: string;
       channel: string;
@@ -60,6 +64,7 @@ export type BlockKind =
   | {
       type: "menu";
       caption: string | null;
+      caption_speaker?: string | null;
       choices: MenuChoice[];
     }
   | {
@@ -112,6 +117,7 @@ export interface ImageAsset {
   tag: string;
   attrs: string[];
   explicit_def: boolean;
+  is_gui: boolean;
 }
 
 export interface AudioAsset {
@@ -138,6 +144,7 @@ export interface StageCharacter {
   image_path: string | null;
   image_rel_path: string | null;
   speaking: boolean;
+  source_line: number;
 }
 
 export interface MenuOptionState {
@@ -154,6 +161,7 @@ export interface SceneState {
   background_spec: string | null;
   background_path: string | null;
   background_rel_path: string | null;
+  background_line: number | null;
   characters: StageCharacter[];
   speaker_var: string | null;
   speaker_name: string | null;
@@ -161,6 +169,7 @@ export interface SceneState {
   dialogue_text: string | null;
   transition: string | null;
   bgm_file: string | null;
+  bgm_line: number | null;
   last_sfx: string | null;
   active_menu_choices: MenuOptionState[];
 }

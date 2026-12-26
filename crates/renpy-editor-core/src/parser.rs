@@ -401,6 +401,15 @@ fn parse_single_statement(trimmed: &str) -> BlockKind {
         }
     }
 
+    if let Some(rest) = no_comment.strip_prefix("with ") {
+        let effect = rest.trim();
+        if !effect.is_empty() && !effect.ends_with(':') {
+            return BlockKind::Transition {
+                effect: effect.to_string(),
+            };
+        }
+    }
+
     if let Some(audio) = parse_audio(no_comment) {
         return audio;
     }
@@ -437,6 +446,7 @@ fn parse_single_statement(trimmed: &str) -> BlockKind {
 fn parse_menu_block(lines: &[&str], start_idx: usize, menu_indent: usize) -> (ScriptBlock, usize) {
     let mut end_idx = start_idx;
     let mut caption: Option<String> = None;
+    let mut caption_speaker: Option<String> = None;
     let mut choices: Vec<MenuChoice> = Vec::new();
     let mut i = start_idx + 1;
 
@@ -527,10 +537,9 @@ fn parse_menu_block(lines: &[&str], start_idx: usize, menu_indent: usize) -> (Sc
                     j = k;
                     continue;
                 }
-            } else if trimmed.starts_with('"') || trimmed.starts_with('\'') {
-                if let Some((cap, _)) = parse_quoted_string(trimmed) {
-                    caption = Some(cap);
-                }
+            } else if let Some(BlockKind::Dialogue { speaker, text, .. }) = parse_dialogue(trimmed) {
+                caption = Some(text);
+                caption_speaker = speaker;
             }
         }
         j += 1;
@@ -543,7 +552,11 @@ fn parse_menu_block(lines: &[&str], start_idx: usize, menu_indent: usize) -> (Sc
             end_line: end_idx + 1,
             indent: menu_indent,
             raw_text,
-            kind: BlockKind::Menu { caption, choices },
+            kind: BlockKind::Menu {
+                caption,
+                caption_speaker,
+                choices,
+            },
         },
         end_idx + 1,
     )
@@ -564,11 +577,14 @@ pub fn parse_script(source: &str) -> Vec<ScriptBlock> {
             continue;
         }
 
-        // Group indented python / init python blocks as a single RawCode block.
-        if trimmed == "python:"
-            || trimmed.starts_with("python ") && trimmed.ends_with(':')
-            || trimmed.starts_with("init ") && trimmed.contains("python") && trimmed.ends_with(':')
-        {
+        // Group indented python / init python / screen / transform / style blocks as a single RawCode block.
+        let is_non_story_block = trimmed == "python:"
+            || (trimmed.starts_with("python ") && trimmed.ends_with(':'))
+            || (trimmed.starts_with("init ") && trimmed.contains("python") && trimmed.ends_with(':'))
+            || (trimmed.starts_with("screen ") && trimmed.ends_with(':'))
+            || (trimmed.starts_with("transform ") && trimmed.ends_with(':'))
+            || (trimmed.starts_with("style ") && trimmed.ends_with(':'));
+        if is_non_story_block {
             let start = i;
             let mut end = i;
             i += 1;
@@ -668,6 +684,7 @@ pub fn format_block(kind: &BlockKind, indent: usize) -> String {
             Some(t) => format!("{pad}hide {tag} with {}", t.trim()),
             None => format!("{pad}hide {tag}"),
         },
+        BlockKind::Transition { effect } => format!("{pad}with {}", effect.trim()),
         BlockKind::Audio {
             action,
             channel,
@@ -722,12 +739,20 @@ pub fn format_block(kind: &BlockKind, indent: usize) -> String {
             }
             s
         }
-        BlockKind::Menu { caption, choices } => {
+        BlockKind::Menu {
+            caption,
+            caption_speaker,
+            choices,
+        } => {
             let mut out = vec![format!("{pad}menu:")];
             let child_pad = " ".repeat(indent + 4);
             let body_pad = " ".repeat(indent + 8);
             if let Some(c) = caption.as_deref().filter(|v| !v.trim().is_empty()) {
-                out.push(format!("{child_pad}\"{}\"", escape_renpy_string(c)));
+                if let Some(sp) = caption_speaker.as_deref().filter(|v| !v.trim().is_empty()) {
+                    out.push(format!("{child_pad}{sp} \"{}\"", escape_renpy_string(c)));
+                } else {
+                    out.push(format!("{child_pad}\"{}\"", escape_renpy_string(c)));
+                }
             }
             for ch in choices {
                 let cond = ch

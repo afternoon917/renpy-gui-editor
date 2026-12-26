@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      98.css:
+        specifier: ^0.1.21
+        version: 0.1.21
       '@codemirror/autocomplete':
         specifier: ^6.18.6
         version: 6.20.4
@@ -44,9 +47,9 @@ importers:
       codemirror:
         specifier: ^6.0.1
         version: 6.0.2
-      lucide-react:
-        specifier: ^0.487.0
-        version: 0.487.0(react@19.3.1)
+      famfamfam-silk:
+        specifier: ^1.0.0
+        version: 1.0.0
       react:
         specifier: ^19.0.0
         version: 19.3.1
@@ -89,6 +92,9 @@ importers:
         version: 3.2.7(jiti@1.21.7)
 
 packages:
+
+  98.css@0.1.21:
+    resolution: {integrity: sha512-ddk5qtUWyapM0Bzd5jwGExoE5fdSEGrP+F5VbYjyZLf2c9UVmn6w2NPTvCsoD4BWdGsjdLjlkQGhWwWTJcYQJQ==}
 
   '@alloc/quick-lru@5.3.0':
     resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
@@ -894,6 +900,10 @@ packages:
     resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
     engines: {node: '>=12.0.0'}
 
+  famfamfam-silk@1.0.0:
+    resolution: {integrity: sha512-PLYbzshbN3F9ioo6tUY/2cAnFT69e9YqxMmOVd+FUWJDnJrYhpiCu4bkguRpO4RKZtdJ/pTPRLMoVpFKbpJUAA==}
+    engines: {node: '>= 0.10.0'}
+
   fast-glob@3.3.3:
     resolution: {integrity: sha512-7MptL8U0cqcFdzIzwOTHoilX9x5BrNqye7Z/LuC7kCMRio1EMSyqRK3BEAUD7sXRq4iT4AzTVuZdhgQ2TCvYLg==}
     engines: {node: '>=8.6.0'}
@@ -993,11 +1003,6 @@ packages:
 
   lru-cache@5.1.1:
     resolution: {integrity: sha512-KpNARQA3Iwv+jTA0utUVVbrh+Jlrr1Fv0e56GGzAFOXN7dk/FviaDW8LHmK52DlcH4WP2n6gI8vN1aesBFgo9w==}
-
-  lucide-react@0.487.0:
-    resolution: {integrity: sha512-aKqhOQ+YmFnwq8dWgGjOuLc8V1R9/c/yOd+zDY4+ohsR2Jo05lSGc3WsstYPIzcTpeosN7LoCkLReUUITvaIvw==}
-    peerDependencies:
-      react: ^16.5.1 || ^17.0.0 || ^18.0.0 || ^19.0.0
 
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
@@ -1362,6 +1367,8 @@ packages:
         optional: true
 
 snapshots:
+
+  98.css@0.1.21: {}
 
   '@alloc/quick-lru@5.3.0': {}
 
@@ -2097,6 +2104,8 @@ snapshots:
 
   expect-type@1.4.0: {}
 
+  famfamfam-silk@1.0.0: {}
+
   fast-glob@3.3.3:
     dependencies:
       '@nodelib/fs.stat': 2.0.5
@@ -2173,10 +2182,6 @@ snapshots:
   lru-cache@5.1.1:
     dependencies:
       yallist: 3.1.1
-
-  lucide-react@0.487.0(react@19.3.1):
-    dependencies:
-      react: 19.3.1
 
   magic-string@0.30.21:
     dependencies:
