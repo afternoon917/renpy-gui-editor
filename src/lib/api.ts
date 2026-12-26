@@ -335,3 +335,8 @@ export async function subscribeRunnerEvents(
   const u2 = await listen<{ code: number | null }>("renpy-exit", (e) => onExit(e.payload.code));
   return [u1, u2];
 }
+
+export async function checkEngine(settings: EditorSettings): Promise<string> {
+  if (!isTauri()) return "데스크톱 앱에서 엔진 경로를 확인할 수 있습니다.";
+  return invoke<string>("check_engine", { settings });
+}

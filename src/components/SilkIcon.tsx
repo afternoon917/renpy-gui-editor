@@ -388,7 +388,7 @@ interface SilkIconProps {
 
 export function SilkIcon({ name, size = 16, className = "", alt = "" }: SilkIconProps) {
   const uiTheme = useEditorStore((s) => s.uiTheme);
-  const useMaterial = uiTheme === "blades-light" || uiTheme === "blades-dark";
+  const useMaterial = uiTheme === "spectrum" || uiTheme === "blades-light" || uiTheme === "blades-dark";
 
   if (useMaterial) {
     const tint = MATERIAL_TINTS[name] ?? "";

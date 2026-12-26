@@ -99,6 +99,8 @@ export function clampNum(val: number, min: number, max: number): number {
 }
 
 interface LayoutState {
+  wrapLines: boolean;
+  toggleWrap: () => void;
   dockTree: DockNode;
   activePresetId: string | null;
   maximizedPane: DockPaneId | null;
@@ -141,6 +143,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
   };
 
   return {
+    wrapLines: true,
+    toggleWrap: () => set(s => ({ wrapLines: !s.wrapLines })),
     dockTree: initial.dockTree,
     activePresetId: initial.activePresetId,
     maximizedPane: null,

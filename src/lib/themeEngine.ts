@@ -1,3 +1,5 @@
+import spectrumLight from "@spectrum-web-components/styles/theme-light.css?inline";
+import spectrumScale from "@spectrum-web-components/styles/scale-medium.css?inline";
 import css98 from "98.css/dist/98.css?inline";
 import css7 from "7.css/dist/7.css?inline";
 import bladesVarsCss from "@sveti/blades/css/layered/variables.css?inline";
@@ -9,10 +11,13 @@ const STYLE_TAG_ID = "renpy-vendor-theme-css";
 
 function getVendorCss(id: UiThemeId): string {
   switch (id) {
+    case "spectrum":
+      return `${spectrumLight}\n${spectrumScale}`;
     case "win98":
       return css98;
     case "win7":
-      return css7;
+      // 7.css checks for attribute presence, which also matches aria-selected="false".
+      return css7.replaceAll("[aria-selected]", '[aria-selected="true"]');
     case "blades-light":
     case "blades-dark":
       return `${bladesVarsCss}\n${bladesExtVarsCss}`;

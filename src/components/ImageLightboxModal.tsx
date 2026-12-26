@@ -133,7 +133,7 @@ export function ImageLightboxModal() {
           </div>
         </div>
 
-        <div className="window-body flex-1 flex flex-col min-h-0 gap-2 p-2">
+        <div className="window-body flex-1 flex flex-col min-h-0 overflow-auto gap-2 p-2">
           {/* Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-[var(--ui-border)]">
             <div className="flex items-center gap-1">
@@ -205,10 +205,11 @@ export function ImageLightboxModal() {
               </button>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center flex-wrap gap-1" role="group" aria-label="태그 복사 및 코드 삽입">
               <button type="button" className="win98-btn-compact" onClick={() => void copyTag()}>
                 <SilkIcon name="page_copy" size={12} /> 태그 복사
               </button>
+              <span className="ml-2 ui-muted">L{cursorLine} 아래 삽입</span>
               <button
                 type="button"
                 className="win98-btn-compact"
@@ -230,6 +231,7 @@ export function ImageLightboxModal() {
               {(["left", "center", "right"] as const).map((pos) => (
                 <button
                   key={pos}
+                  title={`show · 캐릭터 배치 ${pos}`}
                   type="button"
                   className="win98-btn-compact"
                   onClick={() => {
@@ -252,7 +254,7 @@ export function ImageLightboxModal() {
           </div>
 
           {/* Main preview + side metadata/usages */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12 gap-2">
+          <div className="flex-1 grid grid-cols-1 md:grid-cols-12 gap-2">
             <div
               onWheel={(e) => {
                 e.preventDefault();
@@ -287,7 +289,7 @@ export function ImageLightboxModal() {
               )}
             </div>
 
-            <div className="md:col-span-4 flex flex-col gap-2 min-h-0">
+            <div className="md:col-span-4 flex flex-col gap-2 min-h-[220px]">
               <fieldset className="p-2 text-[11px] space-y-1">
                 <legend>이미지 정보</legend>
                 <div><b>태그:</b> <code className="font-mono text-[var(--ui-accent)]">{lightboxImage.spec}</code></div>

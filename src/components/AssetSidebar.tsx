@@ -66,7 +66,19 @@ export function AssetSidebar() {
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
 
-  const [query, setQuery] = useState("");
+  const [searches, setSearches] = useState<Record<string, string>>({});
+  const query = searches[sidebarTab] ?? "";
+  const setQuery = (value: string) => {
+    setSearches(prev => ({ ...prev, [sidebarTab]: value }));
+    setFocusedCharIdx(0);
+    setFocusedImgIdx(0);
+    setFocusedAudioIdx(0);
+  };
+  const term = query.trim().toLowerCase();
+  const fileTerm = sidebarTab === "files" ? term : "";
+  const [grid, setGrid] = useState(false);
+  const [thumbHeight, setThumbHeight] = useState(80);
+  const [audioTime, setAudioTime] = useState({ time: 0, duration: 0 });
   const [imageFilter, setImageFilter] = useState<"game" | "gui" | "all">("game");
   const [expandedPaths, setExpandedPaths] = useState<Record<string, boolean>>({});
   const [focusedTreeId, setFocusedTreeId] = useState<string>("");
@@ -109,13 +121,15 @@ export function AssetSidebar() {
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const createInputRef = useRef<HTMLInputElement | null>(null);
 
+  useEffect(() => () => audioRef.current?.pause(), []);
   const mainScripts = useMemo(
-    () => (projectIndex?.scripts ?? []).filter((s) => !s.rel_path.startsWith("tl/")),
-    [projectIndex?.scripts],
+    () => (projectIndex?.scripts ?? []).filter((s) => !s.rel_path.startsWith("tl/") &&
+      (s.rel_path.toLowerCase().includes(fileTerm) || s.labels.some(l => l.name.toLowerCase().includes(fileTerm)))),
+    [projectIndex?.scripts, fileTerm],
   );
   const tlScripts = useMemo(
-    () => (projectIndex?.scripts ?? []).filter((s) => s.rel_path.startsWith("tl/")),
-    [projectIndex?.scripts],
+    () => (projectIndex?.scripts ?? []).filter((s) => s.rel_path.startsWith("tl/") && s.rel_path.toLowerCase().includes(fileTerm)),
+    [projectIndex?.scripts, fileTerm],
   );
   const detectedTlLangs = useMemo(() => {
     const langs = new Set<string>(["korean", "english", "japanese", "chinese"]);
@@ -209,9 +223,9 @@ export function AssetSidebar() {
   }, [charTagsMap]);
 
   const filteredChars = useMemo(() => {
-    if (charTagFilter === "all") return charList;
-    return charList.filter((ch) => (charTagsMap[ch.var_name] ?? []).includes(charTagFilter));
-  }, [charList, charTagFilter, charTagsMap]);
+    return charList.filter(ch => (charTagFilter === "all" || (charTagsMap[ch.var_name] ?? []).includes(charTagFilter))
+      && `${ch.display_name} ${ch.var_name}`.toLowerCase().includes(term));
+  }, [charList, charTagFilter, charTagsMap, term]);
 
   const activeIndent = blocks.find((b) => cursorLine >= b.start_line && cursorLine <= b.end_line)?.indent ?? 4;
 
@@ -301,6 +315,12 @@ export function AssetSidebar() {
     }
     if (audioRef.current) audioRef.current.pause();
     const audio = new Audio(url);
+    setAudioTime({ time: 0, duration: 0 });
+    audio.ontimeupdate = () => {
+      if (audioRef.current === audio && Number.isFinite(audio.duration)) {
+        setAudioTime({ time: audio.currentTime, duration: audio.duration });
+      }
+    };
     audio.onended = () => setPlayingAudio(null);
     audio.play().catch(() => setPlayingAudio(null));
     audioRef.current = audio;
@@ -332,10 +352,10 @@ export function AssetSidebar() {
   };
 
   const isExpanded = (key: string, defaultOpen = false): boolean =>
-    expandedPaths[key] !== undefined ? expandedPaths[key] : defaultOpen;
+    expandedPaths[fileTerm ? `search:${key}` : key] ?? (Boolean(fileTerm) || defaultOpen);
 
   const toggleExpanded = (key: string, defaultOpen = false) => {
-    setExpandedPaths((prev) => ({ ...prev, [key]: !isExpanded(key, defaultOpen) }));
+    setExpandedPaths((prev) => ({ ...prev, [fileTerm ? `search:${key}` : key]: !isExpanded(key, defaultOpen) }));
   };
 
   // Flat visible tree nodes for WAI-ARIA Tree View keyboard navigation
@@ -758,6 +778,7 @@ export function AssetSidebar() {
         <button
           type="button"
           tabIndex={-1}
+          style={{ height: thumbHeight }}
           onClick={() => openImageLightbox(img)}
           className={`win98-plain-btn relative w-full h-20 win98-inset overflow-hidden flex items-center justify-center group ${
             isBg ? "bg-[#222]" : "checkerboard-bg"
@@ -802,6 +823,7 @@ export function AssetSidebar() {
           {(["left", "center", "right"] as const).map((pos) => (
             <button
               key={pos}
+              title={`캐릭터 배치 · ${pos}`}
               type="button"
               tabIndex={-1}
               className="win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9.5px]"
@@ -822,7 +844,7 @@ export function AssetSidebar() {
     );
   };
 
-  const audioList = projectIndex?.audio ?? [];
+  const audioList = (projectIndex?.audio ?? []).filter(a => a.rel_path.toLowerCase().includes(term));
 
   const onSidebarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e) || isTextInputElement(e.target)) return;
@@ -1045,14 +1067,32 @@ export function AssetSidebar() {
         aria-labelledby={`sidebar-tab-${sidebarTab}`}
         onContextMenu={onPanelContextMenu}
         onKeyDown={(e) => {
-          if (sidebarTab === "images" && e.key === "/" && !isTextInputElement(e.target) && !isImeComposing(e)) {
+          if (e.key === "/" && !isTextInputElement(e.target) && !isImeComposing(e)) {
             e.preventDefault();
             searchInputRef.current?.focus();
           }
         }}
         className="flex-1 min-h-0 overflow-y-auto win98-inset p-1.5 space-y-1.5"
       >
-        {/* 1. FILES & TRANSLATIONS TAB */}
+        <div className="flex items-center gap-1">
+          <SilkIcon name="magnifier" size={14} />
+          <input ref={searchInputRef} type="search" aria-label="탐색기 검색" value={query}
+            onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => {
+              if (isImeComposing(e)) return;
+              if (e.key === "Escape") { e.stopPropagation(); setQuery(""); }
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                bodyRef.current?.querySelector<HTMLElement>('[role=treeitem],[role=option]')?.focus();
+              }
+            }}
+            placeholder={sidebarTab === "files" ? "파일·라벨 검색" : sidebarTab === "images" ? "태그 검색" : "이름 검색"}
+            className="flex-1 min-w-0 h-6 px-1.5" />
+        </div>
+        {((sidebarTab === "files" && !mainScripts.length && !tlScripts.length) ||
+          (sidebarTab === "audio" && !audioList.length) || (sidebarTab === "characters" && !filteredChars.length)) &&
+          <p className="ui-muted p-1">{term ? "검색 결과가 없습니다." : "항목이 없습니다."}</p>}
+
         {sidebarTab === "files" && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-1 border-b border-[var(--ui-border)] pb-1">
@@ -1289,7 +1329,7 @@ export function AssetSidebar() {
                         <span className="w-3.5 shrink-0" />
                       )}
                       <SilkIcon name="page_white_code" size={12} />
-                      <span className="truncate">{script.rel_path}</span>
+                      <span title={script.rel_path} className="truncate">{script.rel_path}</span>
                     </div>
 
                     {hasLabels && expanded && (
@@ -1310,7 +1350,7 @@ export function AssetSidebar() {
                               role="treeitem"
                               data-tree-id={lblId}
                               data-pane-focus={effectiveFocusedTreeId === lblId ? "" : undefined}
-                              aria-selected={isOpenFile && cursorLine >= lbl.line && cursorLine < lbl.line + 1}
+                              aria-selected={isOpenFile && cursorLine >= lbl.line && !script.labels.some(l => l.line > lbl.line && l.line <= cursorLine)}
                               tabIndex={effectiveFocusedTreeId === lblId ? 0 : -1}
                               onFocus={() => setFocusedTreeId(lblId)}
                               onClick={() => {
@@ -1447,28 +1487,12 @@ export function AssetSidebar() {
               </div>
             </div>
 
-            <div className="flex items-center gap-1">
-              <SilkIcon name="magnifier" size={12} />
-              <input
-                ref={searchInputRef}
-                type="search"
-                aria-label="이미지 태그 검색"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    if (query) setQuery("");
-                    else bodyRef.current?.querySelector<HTMLElement>("[data-img-idx='0']")?.focus();
-                  } else if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    bodyRef.current?.querySelector<HTMLElement>("[data-img-idx='0']")?.focus();
-                  }
-                }}
-                placeholder="태그 검색 (/ 포커스)"
-                className="flex-1 min-w-0 h-[22px] px-1.5"
-              />
+            <div className="flex items-center gap-2">
+              <button className="win98-btn-compact" aria-pressed={grid} onClick={() => setGrid(!grid)}>{grid ? "목록" : "격자"}</button>
+              <input aria-label="썸네일 높이" title="썸네일 높이" type="range" min={48} max={180} step={4}
+                className="min-w-0 flex-1" value={thumbHeight} onChange={e => setThumbHeight(Number(e.target.value))} />
             </div>
-
+            <p className="ui-muted text-[10px]">클릭해 확대 · 코드로 끌어 삽입</p>
             <div className="flex gap-1" role="group" aria-label="이미지 분류 필터">
               {(
                 [
@@ -1520,7 +1544,7 @@ export function AssetSidebar() {
                   openImageContextMenu(current, rect ? rect.left + 20 : 80, rect ? rect.top + 30 : 120, el);
                 }
               }}
-              className="space-y-1.5"
+              className={grid ? "asset-grid" : "space-y-1.5"}
             >
               {filteredImages.map((img, idx) => renderImageCard(img, idx))}
               {filteredImages.length === 0 && (
@@ -1620,6 +1644,7 @@ export function AssetSidebar() {
                     role="option"
                     aria-selected={isFocused}
                     tabIndex={isFocused ? 0 : -1}
+                    data-playing={isPlaying}
                     data-audio-idx={idx}
                     data-pane-focus={isFocused ? "" : undefined}
                     draggable
@@ -1694,6 +1719,10 @@ export function AssetSidebar() {
                         <div className="text-[9px] ui-muted font-mono truncate">{a.rel_path}</div>
                       </div>
                     </div>
+                    {isPlaying && <div className="flex items-center gap-1">
+                      <progress className="min-w-0 flex-1" max={audioTime.duration || 1} value={audioTime.time} />
+                      <span>{Math.floor(audioTime.time)} / {Math.ceil(audioTime.duration)}초</span>
+                    </div>}
                     <div className="flex gap-1">
                       <button
                         type="button"
@@ -1883,7 +1912,7 @@ export function AssetSidebar() {
                   >
                     <div className="flex items-center gap-1.5">
                       <span
-                        className="w-3 h-3 rounded-sm border border-[var(--ui-border-strong)] shrink-0"
+                        className="w-4 h-4 rounded-sm border border-[var(--ui-border-strong)] shrink-0"
                         style={{ backgroundColor: ch.color ?? "#808080" }}
                       />
                       <span className="text-[11px] font-bold truncate">{ch.display_name}</span>
@@ -1907,7 +1936,7 @@ export function AssetSidebar() {
                       ))}
                     </div>
 
-                    <div className="flex items-center justify-between text-[10px] ui-muted">
+                    <div className="flex flex-wrap gap-1 items-center justify-between text-[10px] ui-muted">
                       <span>
                         대사 {prof?.dialogueCount ?? 0}줄 · 스프라이트 {prof?.availableSprites.length ?? 0}종
                       </span>
@@ -1920,7 +1949,7 @@ export function AssetSidebar() {
                           setSelectedCharacterVar(ch.var_name);
                         }}
                       >
-                        속성 보기
+                        캐릭터 속성
                       </button>
                     </div>
                   </div>
@@ -1963,7 +1992,7 @@ export function AssetSidebar() {
               <div className="flex items-center justify-between gap-1">
                 <span className="font-bold text-[11px] flex items-center gap-1 truncate">
                   <span
-                    className="w-3 h-3 rounded-sm border border-[var(--ui-border-strong)] shrink-0"
+                    className="w-4 h-4 rounded-sm border border-[var(--ui-border-strong)] shrink-0"
                     style={{ backgroundColor: editColor || "#808080" }}
                   />
                   <span className="truncate">{selectedChar.display_name}</span>

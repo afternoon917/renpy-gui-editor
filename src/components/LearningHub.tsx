@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { deriveImageSpec } from "../lib/renpyParser";
 import { useEditorStore } from "../store/editorStore";
@@ -245,9 +245,12 @@ const CHECKLIST_ITEMS: ChecklistItem[] = [
   },
 ];
 
+let lastTab: LearnTab = "structure";
+const offsets = new Map<LearnTab, number>();
+
 export function LearningHub() {
   const {
-    completedChecklistIds,
+    activeFile, cursorLine, completedChecklistIds,
     toggleChecklistItem,
     openFile,
     insertSnippetAndFocus,
@@ -256,7 +259,15 @@ export function LearningHub() {
     setSettingsOpen,
   } = useEditorStore();
 
-  const [tab, setTab] = useState<LearnTab>("structure");
+  const [tab, setTab] = useState<LearnTab>(lastTab);
+  const reader = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = reader.current;
+    if (!el) return;
+    lastTab = tab;
+    el.scrollTop = offsets.get(tab) ?? 0;
+    return () => { offsets.set(tab, el.scrollTop); };
+  }, [tab]);
   const [selectedFolderId, setSelectedFolderId] = useState("script");
   const [samplePath, setSamplePath] = useState("images/sylvie green normal.png");
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -304,7 +315,7 @@ export function LearningHub() {
             <SilkIcon name="book_open" size={14} />
             <span>초보자 학습 가이드 — Ren&apos;Py 구조 &amp; Studio 입문</span>
           </span>
-          <span className="text-[10px] font-normal opacity-85">공식 예제: The Question (Ren&apos;Py 8.6.2)</span>
+          <span className="text-[10px] font-normal opacity-85">사용법 진도 {progressPct}% · The Question</span>
         </div>
 
         <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
@@ -350,8 +361,13 @@ export function LearningHub() {
         </div>
       </div>
 
-      {/* Main Content */}
+      <div className="flex items-center gap-2 px-2">
+        <button className="win98-btn-compact" disabled={tab === "structure"} onClick={() => setTab(tab === "guide" ? "syntax" : "structure")}>← 이전 단계</button>
+        <progress className="flex-1" value={progressPct} max={100} aria-label="사용법 체크리스트 진도" />
+        <button className="win98-btn-compact" disabled={tab === "guide"} onClick={() => setTab(tab === "structure" ? "syntax" : "guide")}>다음 단계 →</button>
+      </div>
       <div
+        ref={reader}
         id={`learn-panel-${tab}`}
         role="tabpanel"
         aria-labelledby={`learn-tab-${tab}`}
@@ -512,7 +528,7 @@ export function LearningHub() {
                       </span>
                     </div>
 
-                    <div className="mt-auto pt-1 flex items-center gap-2">
+                    <div className="mt-auto pt-1 flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={() => void openFile(lesson.sampleFile, lesson.sampleLine)}
@@ -523,9 +539,15 @@ export function LearningHub() {
                           샘플에서 보기 ({lesson.sampleFile}:{lesson.sampleLine})
                         </span>
                       </button>
+                      <button className="win98-btn-compact" onClick={() => void navigator.clipboard.writeText(lesson.code)
+                        .then(() => useEditorStore.getState().setStatus("예시 코드를 복사했습니다."))
+                        .catch(() => useEditorStore.getState().setStatus("복사할 수 없습니다."))}>코드 복사</button>
                       <button
                         type="button"
-                        onClick={() => void insertSnippetAndFocus(lesson.code)}
+                        disabled={!activeFile}
+                        onClick={() => {
+                          if (window.confirm(`${activeFile} L${cursorLine} 아래에 예시를 삽입할까요?`)) void insertSnippetAndFocus(lesson.code);
+                        }}
                         className="win98-btn-compact win98-btn-primary flex-1 text-[11px]"
                       >
                         <SilkIcon name="control_play_blue" size={14} />
@@ -679,7 +701,8 @@ export function LearningHub() {
                   </legend>
                   <ul className="text-[11px] ui-muted space-y-1 list-disc pl-4 leading-relaxed">
                     <li><b>@sveti/blades</b> (MIT) — 기본 라이트/다크 테마</li>
-                    <li><b>Google Material Symbols</b> (Apache-2.0) — 기본 Blades 테마 아이콘</li>
+                    <li><b>@spectrum-web-components/styles</b> (Apache-2.0) — Adobe Spectrum 라이트</li>
+                    <li><b>Google Material Symbols</b> (Apache-2.0) — Blades · Spectrum 아이콘</li>
                     <li><b>7.css</b> (MIT) · <b>98.css</b> (MIT) — Windows 7 / 98 테마</li>
                     <li><b>PSone.css</b> (MIT) · <b>papercss</b> (ISC) · <b>@spiritov/ds.css</b> (ISC)</li>
                     <li>아이콘 (레트로 테마): <b>FAMFAMFAM Silk Icons</b> (CC BY 2.5, Mark James)</li>
@@ -695,7 +718,7 @@ export function LearningHub() {
             <span className="flex items-center gap-1.5">
               <SilkIcon name="information" size={12} />
               <span>
-                테마: <b>Blades</b> · <b>7.css</b> · <b>98.css</b> · <b>PSone.css</b> · <b>PaperCSS</b> · <b>ds.css</b> · 아이콘: <b>famfamfam-silk</b> (CC BY 2.5) · 샘플: <b>The Question</b>
+                테마: <b>Blades</b> · <b>Spectrum</b> · <b>7.css</b> · <b>98.css</b> · <b>PSone.css</b> · <b>PaperCSS</b> · <b>ds.css</b> · 아이콘: <b>famfamfam-silk</b> (CC BY 2.5) · 샘플: <b>The Question</b>
               </span>
             </span>
             <span>Ren&apos;Py Studio</span>

@@ -24,6 +24,8 @@ export function SceneTimeline() {
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
   const announce = useUiOverlayStore((s) => s.announce);
 
+  const [zoom, setZoom] = useState(1);
+  const viewport = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
   const [hovered, setHovered] = useState<TimelineFlag | null>(null);
@@ -43,6 +45,12 @@ export function SceneTimeline() {
     const span = Math.max(1, data.rangeEndLine - data.rangeStartLine);
     return Math.max(0, Math.min(100, ((cursorLine - data.rangeStartLine) / span) * 100));
   }, [cursorLine, data.rangeStartLine, data.rangeEndLine]);
+
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el || draggingRef.current) return;
+    el.scrollLeft = (playheadPct / 100) * el.scrollWidth - el.clientWidth / 2;
+  }, [zoom, playheadPct]);
 
   // Auto-preview playback stepping through timeline flags every 1.4s
   useEffect(() => {
@@ -226,13 +234,13 @@ export function SceneTimeline() {
         e.preventDefault();
         openTimelineMenu(e.clientX, e.clientY, trackRef.current);
       }}
-      className="w-full h-full min-h-0 bg-[var(--ui-surface)] px-2 py-1 select-none flex flex-col justify-center gap-1 overflow-hidden"
+      className="timeline-body w-full h-full min-h-0 bg-[var(--ui-surface)] px-2 select-none flex flex-col gap-0.5 overflow-auto"
     >
       {/* Compact control strip */}
-      <div className="flex items-center justify-between gap-2 text-[11px] min-w-0 shrink-0">
+      <div className="timeline-controls flex items-center justify-between gap-1 text-[11px] min-w-0 shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
           <span className="px-1.5 py-0.5 win98-inset text-[9.5px] font-mono leading-none">
-            {data.scopeLabel} · L{cursorLine}/{data.rangeEndLine} · {data.flags.length}개
+            L{cursorLine} / {data.rangeEndLine}
           </span>
         </div>
 
@@ -245,6 +253,9 @@ export function SceneTimeline() {
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <button className="win98-btn-compact" title="타임라인 축소" disabled={zoom === 1} onClick={() => setZoom(zoom / 2)}>−</button>
+          <button className="win98-btn-compact" title="전체 맞춤" onClick={() => setZoom(1)}>{zoom}×</button>
+          <button className="win98-btn-compact" title="타임라인 확대" disabled={zoom >= 16} onClick={() => setZoom(zoom * 2)}>+</button>
           <button
             type="button"
             className="win98-btn-compact !min-h-[20px] !px-1.5"
@@ -298,9 +309,10 @@ export function SceneTimeline() {
         </div>
       </div>
 
-      {/* APG Slider track */}
+      <div ref={viewport} className="overflow-x-auto overflow-y-hidden shrink-0 py-0.5" style={{ scrollbarWidth: "thin" }}>
       <div
         ref={trackRef}
+        style={{ width: `calc(${zoom * 100}% - 12px)`, marginInline: 6 }}
         role="slider"
         tabIndex={0}
         data-pane-focus
@@ -337,7 +349,7 @@ export function SceneTimeline() {
           if (e.button !== 0) return;
           if ((e.target as HTMLElement).closest("[data-flag-pin='1']")) return;
           draggingRef.current = true;
-          e.currentTarget.setPointerCapture(e.pointerId);
+          if (e.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
           e.currentTarget.focus();
           scrubAtClientX(e.clientX);
         }}
@@ -349,7 +361,7 @@ export function SceneTimeline() {
           draggingRef.current = false;
         }}
       >
-        <div className="absolute inset-x-[2px] bottom-[2px] h-[9px] overflow-hidden flex pointer-events-none">
+        <div className="absolute inset-x-[2px] bottom-[2px] h-[9px] overflow-hidden flex">
           {data.sceneBands.map((band, i) => (
             <div
               key={`${band.spec}-${i}`}
@@ -359,7 +371,7 @@ export function SceneTimeline() {
                 width: `${band.widthPct}%`,
                 backgroundColor: band.color,
               }}
-              className="h-full border-r border-white/60 flex items-center px-1 overflow-hidden"
+              className="timeline-band h-full border-r border-white/60 flex items-center px-1 overflow-hidden"
               title={`${band.spec} (L${band.startLine}–L${band.endLine})`}
             >
               <span className="text-[8.5px] text-white font-bold truncate drop-shadow">{band.spec}</span>
@@ -424,6 +436,7 @@ export function SceneTimeline() {
         >
           <div className="w-[8px] h-[5px] bg-[#ff3b30] border border-[#000000] -ml-[3px]" />
         </div>
+      </div>
       </div>
     </div>
   );

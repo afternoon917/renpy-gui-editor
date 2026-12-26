@@ -1,17 +1,18 @@
 # Ren'Py Studio (`renpy-gui-editor`)
 
-Windows용 **하이브리드 Ren'Py 스크립트 GUI 에디터**입니다. **Tauri v2 (Rust 백엔드) + React/TypeScript + CodeMirror 6**로 제작되었으며, 기본 **Blades CSS (라이트 / 다크)** 테마를 비롯해 **7.css**, **98.css**, **PSone.css**, **PaperCSS**, **ds.css** 총 7종 스킨을 설정에서 실시간 전환할 수 있습니다. 초보자를 위한 **학습 가이드(Learning Hub)**와 **Rust 가속 Ren'Py 8.6.2 실행기 연동**, 그리고 Ren'Py 공식 샘플 프로젝트 **`The Question`**을 기본 제공합니다.
+Windows용 **하이브리드 Ren'Py 스크립트 GUI 에디터**입니다. **Tauri v2 (Rust 백엔드) + React/TypeScript + CodeMirror 6**로 제작되었으며, 기본 **Blades CSS (라이트 / 다크)** 테마를 비롯해 **Spectrum**, **7.css**, **98.css**, **PSone.css**, **PaperCSS**, **ds.css** 총 8종 스킨을 설정에서 실시간 전환할 수 있습니다. 초보자를 위한 **학습 가이드(Learning Hub)**와 **Rust 가속 Ren'Py 8.6.2 실행기 연동**, 그리고 Ren'Py 공식 샘플 프로젝트 **`The Question`**을 기본 제공합니다.
 
-## 지원 UI 테마 (총 7종, 즉시 전환·자동 저장)
+## 지원 UI 테마 (총 8종, 즉시 전환·자동 저장)
 
 상단 툴바의 **라이트/다크 빠른 전환** 버튼 또는 **테마 설정** 갤러리에서 선택할 수 있습니다.
 
 1. **Blades CSS (라이트 / 다크)** *(기본 테마 — OS 설정 연동)*: [`@sveti/blades`](https://github.com/open-sveti/blades) (MIT)
-2. **Windows 7 Aero**: [`7.css`](https://github.com/khang-nd/7.css) (MIT)
-3. **Windows 98**: [`98.css`](https://jdan.github.io/98.css/) (MIT)
-4. **PlayStation 1**: [`PSone.css`](https://github.com/micah5/PSone.css) (MIT)
-5. **Paper 노트**: [`papercss`](https://github.com/papercss/papercss) (ISC)
-6. **Nintendo DS Lite**: [`@spiritov/ds.css`](https://github.com/spiritov/ds.css) (ISC)
+2. **[Spectrum](https://spectrum.adobe.com/) 라이트** — [Adobe Spectrum Web Components 스타일](https://github.com/adobe/spectrum-web-components) (Apache-2.0)
+3. **Paper 노트**: [`papercss`](https://github.com/papercss/papercss) (ISC)
+4. **Windows 7 Aero**: [`7.css`](https://github.com/khang-nd/7.css) (MIT)
+5. **Windows 98**: [`98.css`](https://jdan.github.io/98.css/) (MIT)
+6. **PlayStation 1**: [`PSone.css`](https://github.com/micah5/PSone.css) (MIT)
+7. **Nintendo DS Lite**: [`@spiritov/ds.css`](https://github.com/spiritov/ds.css) (ISC)
 
 ## 주요 기능
 
@@ -64,6 +65,6 @@ pnpm tauri dev    # 데스크톱 개발 모드
 
 ## 오픈소스 출처
 
-- UI 테마: [`@sveti/blades`](https://github.com/open-sveti/blades) (MIT), [`7.css`](https://github.com/khang-nd/7.css) (MIT), [`98.css`](https://jdan.github.io/98.css/) (MIT), [`PSone.css`](https://github.com/micah5/PSone.css) (MIT), [`papercss`](https://github.com/papercss/papercss) (ISC), [`@spiritov/ds.css`](https://github.com/spiritov/ds.css) (ISC)
+- UI 테마: [`@spectrum-web-components/styles`](https://github.com/adobe/spectrum-web-components) (Apache-2.0), [`@sveti/blades`](https://github.com/open-sveti/blades) (MIT), [`7.css`](https://github.com/khang-nd/7.css) (MIT), [`98.css`](https://jdan.github.io/98.css/) (MIT), [`PSone.css`](https://github.com/micah5/PSone.css) (MIT), [`papercss`](https://github.com/papercss/papercss) (ISC), [`@spiritov/ds.css`](https://github.com/spiritov/ds.css) (ISC)
 - 아이콘: [FAMFAMFAM Silk Icons](https://github.com/legacy-icons/famfamfam-silk) (CC BY 2.5, Mark James)
 - 기본 샘플 프로젝트: Ren'Py 8.6.2 공식 예제 **`The Question`**

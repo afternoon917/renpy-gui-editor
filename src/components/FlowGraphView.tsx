@@ -1,7 +1,7 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   Background,
-  Controls,
+  type Viewport,
   Handle,
   MarkerType,
   MiniMap,
@@ -26,7 +26,7 @@ type FlowNodeData = FlowNode & Record<string, unknown>;
 
 function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
   return (
-    <div className="window w-[220px] cursor-pointer shadow-md">
+    <div title="클릭하여 연결 강조 · 더블클릭하여 코드 열기" className="window w-[220px] cursor-pointer shadow-md">
       <Handle type="target" position={Position.Top} className="!bg-[var(--ui-accent)] !w-2 !h-2 !border-[var(--ui-surface)]" />
       <div
         className={`title-bar !py-[2px] !px-[5px] ${
@@ -63,10 +63,24 @@ function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
 
 const nodeTypes = { labelNode: LabelNode };
 
+const viewports = new Map<string, Viewport>();
+
 function FlowGraphInner() {
-  const { graph, uiTheme, openFile, refreshGraph, setWorkspace, setStatus } = useEditorStore();
+  const { graph, activeFile, cursorLine, projectIndex, uiTheme, openFile, refreshGraph, setWorkspace, setStatus } = useEditorStore();
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const { fitView, zoomIn, zoomOut } = useReactFlow();
+  const project = projectIndex?.root_path ?? "";
+  const [initial] = useState(() => viewports.get(project));
+  const [scale, setScale] = useState(initial?.zoom ?? 1);
+  const [selection, setSelection] = useState<string>();
+  const [query, setQuery] = useState("");
+  const current = graph?.nodes.filter(n => n.file === activeFile && n.line <= cursorLine && !n.missing)
+    .sort((a,b) => b.line - a.line)[0]?.id;
+  const selected = selection ?? current;
+  const center = (id: string) => {
+    setSelection(id);
+    void fitView({ nodes: [{ id }], maxZoom: 1.4, duration: 200 });
+  };
   const themeMeta = getThemeMeta(uiTheme);
   const isDark = themeMeta.isDark;
 
@@ -139,6 +153,7 @@ function FlowGraphInner() {
     return { nodes: rfNodes, edges: rfEdges };
   }, [graph, isDark]);
 
+  const matches = nodes.filter(n => n.data.label_name.toLowerCase().includes(query.trim().toLowerCase()));
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e) || isTextInputElement(e.target)) return;
     if (e.key.toLowerCase() === "f" || e.key === "0") {
@@ -165,7 +180,7 @@ function FlowGraphInner() {
       onKeyDown={onKeyDown}
       className="flex-1 flex flex-col min-h-0 bg-[var(--ui-bg)] p-1 gap-1 outline-none"
     >
-      <div className="win98-raised px-2 py-1 flex items-center justify-between gap-2 shrink-0 text-[11px]">
+      <div className="win98-raised px-2 py-1 flex flex-wrap items-center justify-between gap-2 shrink-0 text-[11px]">
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-bold text-[var(--ui-accent)] inline-flex items-center gap-1 shrink-0">
             <SilkIcon name="chart_organisation" size={14} />
@@ -179,8 +194,19 @@ function FlowGraphInner() {
             <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#f87171" : "#c00000" }} />깨진 점프</span>
           </span>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="hidden lg:inline text-[10px] ui-muted font-mono">F 맞춤 · +/- 확대 · R 새로고침</span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input type="search" className="w-32 h-6 px-1" aria-label="라벨 검색" placeholder="라벨 검색 ↵"
+            value={query} onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === "Enter" && !isImeComposing(e) && matches.length) {
+                center(matches[(matches.findIndex(n => n.id === selection) + 1) % matches.length].id);
+              }
+            }} />
+          {query && <span role="status">{matches.length}건</span>}
+          <button className="win98-btn-compact" disabled={!current} onClick={() => current && center(current)}>현재 라벨</button>
+          <button className="win98-btn-compact" title="축소" onClick={() => void zoomOut()}>−</button>
+          <span className="w-10 text-center">{Math.round(scale*100)}%</span>
+          <button className="win98-btn-compact" title="확대" onClick={() => void zoomIn()}>+</button>
           <button type="button" className="win98-btn-compact" onClick={() => void fitView({ duration: 200 })}>
             맞춤 (F)
           </button>
@@ -204,12 +230,18 @@ function FlowGraphInner() {
 
       <div className="win98-inset flex-1 min-h-0" style={{ backgroundColor: "var(--ui-graph-bg)" }}>
         <ReactFlow<Node<FlowNodeData>, Edge>
-          nodes={nodes}
-          edges={edges}
+          nodes={nodes.map(n => ({ ...n, selected: selected === n.id, className: current === n.id ? "editing-label" : "" }))}
+          edges={edges.map(edge => selected && [edge.source,edge.target].includes(selected)
+            ? { ...edge, style: { ...edge.style, strokeWidth: 4 } } : edge)}
           nodeTypes={nodeTypes}
-          fitView
+          fitView={!initial}
+          defaultViewport={initial}
+          onMove={(_, v) => setScale(v.zoom)}
+          onMoveEnd={(_, v) => viewports.set(project, v)}
+          zoomOnDoubleClick={false}
           colorMode={isDark ? "dark" : "light"}
-          onNodeClick={(_e, node) => {
+          onNodeClick={(_e, node) => setSelection(node.id)}
+          onNodeDoubleClick={(_e, node) => {
             if (!node.data.missing) void openFile(node.data.file, node.data.line);
           }}
           onNodeContextMenu={(e, node) => {
@@ -264,7 +296,7 @@ function FlowGraphInner() {
           }}
         >
           <Background color={isDark ? "#2d3a52" : "#9aa0a6"} gap={20} />
-          <Controls />
+
           <MiniMap
             pannable
             zoomable

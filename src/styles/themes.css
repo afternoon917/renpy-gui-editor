@@ -7,6 +7,7 @@
    5. psone         (PSone.css, MIT — offline styling)
    6. paper         (papercss, ISC — offline styling)
    7. ds            (@spiritov/ds.css, ISC — bundled nitrods font)
+   8. spectrum      (@spectrum-web-components/styles, Apache-2.0)
    ============================================================================ */
 
 /* 1. Blades CSS — Light (Default) */
@@ -691,4 +692,79 @@
 :root[data-ui-theme="ds"] .title-bar,
 :root[data-ui-theme="ds"] .win98-titlebar-sm {
   border-bottom: 2px solid #e36100;
+}
+
+/* Spectrum Light. Adobe's bundled medium scale and light palette are injected by themeEngine. */
+:root[data-ui-theme="spectrum"] {
+  --ui-bg: var(--spectrum-global-color-gray-200);
+  --ui-surface: var(--spectrum-global-color-gray-100);
+  --ui-surface-alt: var(--spectrum-global-color-gray-50);
+  --ui-inset-bg: var(--ui-surface-alt);
+  --ui-well-bg: var(--spectrum-global-color-gray-200);
+  --ui-text: var(--spectrum-global-color-gray-800);
+  --ui-text-muted: var(--spectrum-global-color-gray-600);
+  --ui-border: var(--spectrum-global-color-gray-300);
+  --ui-border-strong: var(--spectrum-global-color-gray-400);
+  --ui-accent: var(--spectrum-global-color-blue-500);
+  --ui-accent-hover: var(--spectrum-global-color-blue-600);
+  --ui-accent-text: white;
+  --ui-focus-ring: var(--spectrum-global-color-blue-400);
+  --ui-selection-bg: var(--ui-accent);
+  --ui-selection-text: white;
+  --ui-titlebar-bg: var(--ui-surface-alt);
+  --ui-titlebar-text: var(--ui-text);
+  --ui-subbar-bg: var(--ui-surface);
+  --ui-subbar-text: var(--spectrum-global-color-gray-700);
+  --ui-tip-bg: var(--spectrum-global-color-gray-800);
+  --ui-tip-text: white;
+  --ui-tip-border: var(--ui-tip-bg);
+  --ui-hover-bg: rgba(var(--spectrum-global-color-blue-500-rgb), 0.09);
+  --ui-radius: var(--spectrum-global-dimension-size-100);
+  --ui-radius-sm: var(--spectrum-global-dimension-size-50);
+  --ui-font: "Adobe Clean", "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
+  --ui-danger: var(--spectrum-global-color-red-600);
+  --ui-success: var(--spectrum-global-color-green-600);
+  --ui-code-bg: var(--ui-surface-alt);
+  --ui-code-text: var(--ui-text);
+  --ui-code-gutter-bg: var(--ui-surface);
+  --ui-code-gutter-text: var(--ui-text-muted);
+  --ui-code-active-line: rgba(var(--spectrum-global-color-blue-500-rgb), 0.09);
+  --ui-code-active-gutter: rgba(var(--spectrum-global-color-blue-500-rgb), 0.15);
+  --ui-code-selection: rgba(var(--spectrum-global-color-blue-500-rgb), 0.22);
+  --ui-btn-bg: var(--ui-surface-alt);
+  --ui-btn-text: var(--spectrum-global-color-gray-700);
+  --ui-btn-border: var(--ui-border);
+  --ui-btn-hover-bg: var(--spectrum-global-color-gray-200);
+  --ui-btn-active-bg: var(--ui-hover-bg);
+  --ui-btn-shadow: none;
+  --ui-badge-bg: var(--ui-surface);
+  --ui-badge-border: var(--ui-border);
+  --ui-graph-bg: var(--ui-surface);
+}
+:root[data-ui-theme="spectrum"] :is(.win98-panel,.win98-raised,.win98-inset,.ui-pane-frame) {
+  box-shadow: none;
+}
+:root[data-ui-theme="spectrum"] .ui-pane-frame.is-active-pane > .ui-pane-header {
+  box-shadow: inset 0 -2px var(--ui-accent);
+  color: var(--ui-accent-hover);
+}
+:root[data-ui-theme="spectrum"] button.win98-btn-primary { border-radius: 20px; }
+:root[data-ui-theme="spectrum"] .studio-toolbar [role=tablist] {
+  background: var(--ui-well-bg);
+  border-radius: 7px;
+  padding: 3px;
+}
+:root[data-ui-theme="spectrum"] .studio-toolbar [role=tab] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ui-text-muted);
+}
+:root[data-ui-theme="spectrum"] .studio-toolbar [role=tab]:hover { color: var(--ui-text); }
+:root[data-ui-theme="spectrum"] .studio-toolbar [role=tab][aria-selected=true] {
+  background: white;
+  box-shadow: 0 1px 3px #0002;
+  color: var(--ui-accent-hover);
+}
+:root[data-ui-theme="spectrum"] [data-block-idx][aria-selected=false]:not(:hover) {
+  border-color: transparent;
 }

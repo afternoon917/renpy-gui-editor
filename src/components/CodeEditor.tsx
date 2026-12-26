@@ -13,7 +13,7 @@ import {
 import { HighlightStyle, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { Decoration, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { computeRovingIndex, isImeComposing, isTextInputElement } from "../lib/a11y";
 import { getThemeMeta } from "../lib/themes";
@@ -165,6 +165,10 @@ export function CodeEditor() {
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartmentRef = useRef(new Compartment());
   const highlightCompartmentRef = useRef(new Compartment());
+  const wrap = useLayoutStore(s => s.wrapLines);
+  const block = useEditorStore(s => s.selectedBlockIndex === null ? null : s.blocks[s.selectedBlockIndex]);
+  const wrapMode = useRef(new Compartment());
+  const blockHighlight = useRef(new Compartment());
   const syncingRef = useRef(false);
   const tabFocusModeRef = useRef(false);
 
@@ -260,7 +264,8 @@ export function CodeEditor() {
           ...defaultKeymap,
           ...historyKeymap,
         ]),
-        EditorView.lineWrapping,
+        wrapMode.current.of(EditorView.lineWrapping),
+        blockHighlight.current.of([]),
         EditorView.domEventHandlers({
           drop(event) {
             if (event.dataTransfer?.types.includes(RENPY_ASSET_MIME)) {
@@ -326,6 +331,25 @@ export function CodeEditor() {
     });
     syncingRef.current = false;
   }, [jumpRequest]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: wrapMode.current.reconfigure(wrap ? EditorView.lineWrapping : []) });
+  }, [wrap]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const lines = [];
+    const marker = Decoration.line({ class: "cm-block-range" });
+    const drop = Decoration.line({ class: "cm-asset-drop" });
+    for (let i = block?.start_line ?? 1; i <= Math.min(block?.end_line ?? 0, view.state.doc.lines); i++) {
+      lines.push(marker.range(view.state.doc.line(i).from));
+    }
+    if (dragInfo && dragInfo.line >= 1 && dragInfo.line <= view.state.doc.lines) {
+      lines.push(drop.range(view.state.doc.line(dragInfo.line).from));
+    }
+    view.dispatch({ effects: blockHighlight.current.reconfigure(EditorView.decorations.of(Decoration.set(lines, true))) });
+  }, [block, content, dragInfo]);
 
   // Cross-pane focus requests
   useEffect(() => {

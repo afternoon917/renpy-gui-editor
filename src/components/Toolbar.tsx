@@ -60,7 +60,7 @@ export function Toolbar() {
   const activePresetLabel =
     (activePresetId && getBuiltinPreset(activePresetId)?.shortName) ||
     (activePresetId && customPresets.find((p) => p.id === activePresetId)?.name) ||
-    "사용자";
+    "사용자 배치";
 
   const handleOpenFolder = async () => {
     const selected = await api.pickProjectFolder();
@@ -208,7 +208,7 @@ export function Toolbar() {
       id: "reset-layout",
       label: "기본 레이아웃 복원",
       icon: "arrow_refresh" as const,
-      onSelect: resetLayout,
+      onSelect: () => { if (window.confirm("기본 화면 배치로 초기화할까요?")) resetLayout(); },
     },
   ];
 
@@ -280,7 +280,7 @@ export function Toolbar() {
         aria-label="Ren'Py Studio 도구 모음"
         aria-orientation="horizontal"
         onKeyDown={onToolbarKeyDown}
-        className="h-[36px] px-2 flex items-center justify-between gap-2 overflow-hidden"
+        className="studio-toolbar px-2 grid items-center gap-2"
       >
         {/* Left: App Badge + File Menu + Save + Undo/Redo + Breadcrumb */}
         <div className="flex items-center gap-1 min-w-0">
@@ -370,25 +370,12 @@ export function Toolbar() {
 
         {/* Right: Palette + Layout Presets + Quick Pane Toggles + Run Split + Theme/Settings */}
         <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            className="win98-btn-compact !min-h-[24px] !px-2"
-            onClick={() => openPalette("commands")}
-            aria-label="명령 팔레트 열기"
-            title="명령 팔레트 (Ctrl+K / Ctrl+Shift+P)"
-          >
-            <SilkIcon name="find" size={13} />
-            <span className="hidden xl:inline text-[10.5px]">명령</span>
-            <kbd className="ui-kbd hidden lg:inline px-1 py-0 text-[9px] font-mono leading-tight">Ctrl+K</kbd>
-          </button>
-
           {activeWorkspace === "editor" && (
             <>
-              <span className="hidden md:block w-px h-4 bg-[var(--ui-border-strong)] mx-0.5 opacity-50" />
               <MenuButton
                 label={activePresetLabel}
                 ariaLabel="레이아웃 프리셋 및 창 표시 메뉴"
-                title="레이아웃 프리셋 · 사용자 배치 저장 · 7개 창 복원"
+                title={`레이아웃 프리셋 · ${activePresetLabel} · 창 복원`}
                 icon="layout"
                 align="right"
                 items={layoutMenuItems}
@@ -430,9 +417,21 @@ export function Toolbar() {
             </>
           )}
 
+          <button
+            type="button"
+            className="win98-btn-compact !min-h-[24px] !px-2"
+            onClick={() => openPalette("commands")}
+            aria-label="명령 팔레트 열기"
+            title="명령 팔레트 (Ctrl+K / Ctrl+Shift+P)"
+          >
+            <SilkIcon name="find" size={13} />
+            <span className="hidden xl:inline text-[10.5px]">명령</span>
+            <kbd className="ui-kbd hidden lg:inline px-1 py-0 text-[9px] font-mono leading-tight">Ctrl+K</kbd>
+          </button>
+
           <span className="w-px h-4 bg-[var(--ui-border-strong)] mx-0.5 opacity-50" />
 
-          <div className="inline-flex items-center">
+          <div className="run-actions inline-flex items-center">
             {running ? (
               <button
                 type="button"
@@ -452,7 +451,7 @@ export function Toolbar() {
                 title={
                   settings.rust_accel_enabled
                     ? "Ren'Py 실행 — Rust 가속 활성 (F5)"
-                    : "Ren'Py 실행 — 순정 모드 (F5)"
+                    : "Ren'Py 실행 — 기본 엔진 (F5)"
                 }
               >
                 <SilkIcon name="control_play_blue" size={13} />

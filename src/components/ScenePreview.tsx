@@ -207,17 +207,18 @@ export function ScenePreview() {
         e.preventDefault();
         openStageContextMenu(e.clientX, e.clientY);
       }}
-      className="w-full h-full min-h-0 bg-[var(--ui-surface)] p-1 flex items-center justify-center overflow-hidden"
+      className="preview-viewport w-full h-full min-h-0 bg-[var(--ui-surface)] p-1 flex items-center justify-center overflow-hidden"
     >
       <div
         ref={stageRef}
+        onDoubleClick={() => useLayoutStore.getState().toggleMaximizePane("preview")}
         tabIndex={0}
         data-pane-focus
         role="region"
         aria-label="16:9 장면 프리뷰 무대"
         onKeyDown={onStageKeyDown}
         title="←/→: 장면 넘기기 · Enter: 대사 편집 · Z: 이미지 확대 · B: 배경 코드 · Space: 재생 · 우클릭: 메뉴"
-        className="win98-inset p-[2px] max-w-full max-h-full aspect-video h-full flex items-stretch ui-focus-inset"
+        className="win98-inset p-[2px] max-w-full max-h-full aspect-video h-full preview-stage flex items-stretch ui-focus-inset"
       >
         <div
           className="relative w-full h-full overflow-hidden bg-[#14141c] select-none"
@@ -346,7 +347,7 @@ export function ScenePreview() {
                   key={`${choice.start_line}:${choice.text}`}
                   type="button"
                   onClick={() => setCursorLine(choice.start_line)}
-                  onDoubleClick={() => editCurrentLineInInspector(choice.start_line)}
+                  onDoubleClick={(e) => { e.stopPropagation(); editCurrentLineInInspector(choice.start_line); }}
                   className="win98-btn-compact w-full max-w-[400px] !py-1 !px-2.5 justify-between text-[11px] shadow-md"
                 >
                   <span className="truncate font-bold">{choice.text}</span>

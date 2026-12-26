@@ -268,3 +268,28 @@ impl RenpyRunner {
         Ok(())
     }
 }
+
+/// Inspect the selected entry point without starting a game or changing settings.
+#[tauri::command]
+pub fn check_engine(settings: EditorSettings) -> Result<String, String> {
+    let path = if settings.engine_mode == "sdk_exe" {
+        let path = clean_path_str(&settings.sdk_exe_path);
+        if path.is_dir() {
+            path.join(if cfg!(windows) { "renpy.exe" } else { "renpy.sh" })
+        } else {
+            path
+        }
+    } else {
+        if settings.rust_loader_dir.trim().is_empty() {
+            return Err("로더 폴더를 지정하세요.".into());
+        }
+        if !settings.python_exe.trim().is_empty() && !clean_path_str(&settings.python_exe).is_file() {
+            return Err("Python 실행 파일을 찾을 수 없습니다.".into());
+        }
+        clean_path_str(&settings.rust_loader_dir).join("renpy.py")
+    };
+    if !path.is_file() {
+        return Err("엔진 파일을 찾을 수 없습니다. 경로를 확인하세요.".into());
+    }
+    Ok(format!("엔진 파일 확인됨 · {}", path.display()))
+}

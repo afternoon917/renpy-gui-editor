@@ -85,7 +85,7 @@ interface EditorState {
     next: { display_name: string; color: string | null; image_tag: string | null },
   ) => Promise<boolean>;
   setContentFromEditor: (next: string) => void;
-  applyEdit: (patch: BlockEditPatch, focusLine?: number) => Promise<void>;
+  applyEdit: (patch: BlockEditPatch, focusLine?: number) => Promise<boolean>;
   saveActiveFile: () => Promise<void>;
   undo: () => void;
   redo: () => void;
@@ -199,9 +199,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   openProjectPath: async (path: string) => {
+    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 프로젝트를 열까요?")) return;
     try {
       const idx = await api.openProject(path);
-      set({ projectIndex: idx, graph: null, statusMessage: `프로젝트 열림: ${idx.name}` });
+      set({ projectIndex: idx, activeFile: null, dirty: false, content: "", blocks: [], allScriptContents: {}, graph: null, statusMessage: `프로젝트 열림: ${idx.name}` });
       const preferred =
         idx.scripts.find((s) => s.rel_path.toLowerCase() === "script.rpy") ?? idx.scripts[0];
       if (preferred) {
@@ -216,9 +217,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   openSample: async () => {
+    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 예제를 열까요?")) return;
     try {
       const idx = await api.openSampleProject();
-      set({ projectIndex: idx, statusMessage: `공식 예제 로드됨: ${idx.name}` });
+      set({ projectIndex: idx, activeFile: null, dirty: false, content: "", blocks: [], allScriptContents: {}, graph: null, statusMessage: `공식 예제 로드됨: ${idx.name}` });
       const preferred =
         idx.scripts.find((s) => s.rel_path.toLowerCase() === "script.rpy") ?? idx.scripts[0];
       if (preferred) {
@@ -239,6 +241,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           undoStack: [],
           redoStack: [],
           cursorLine: initialLine,
+          jumpRequest: { line: initialLine, token: 1 },
           selectedBlockIndex: selIdx >= 0 ? selIdx : 0,
         });
         await get().refreshScene();
@@ -254,6 +257,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   openFile: async (relPath: string, jumpLine?: number) => {
     const idx = get().projectIndex;
     if (!idx) return;
+    if (get().activeFile === relPath && get().dirty) {
+      set({ activeWorkspace: "editor", autoPlaying: false });
+      if (jumpLine) get().setCursorLine(jumpLine);
+      return;
+    }
+    if (get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 다른 파일을 열까요?")) return;
     const file = await api.readScriptFile(idx.root_path, relPath);
     const targetLine = jumpLine ?? 1;
     const matchIdx = file.blocks.findIndex((b) => targetLine >= b.start_line && targetLine <= b.end_line);
@@ -268,7 +277,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       redoStack: [],
       cursorLine: targetLine,
       selectedBlockIndex: matchIdx >= 0 ? matchIdx : null,
-      jumpRequest: jumpLine ? { line: targetLine, token: (s.jumpRequest?.token ?? 0) + 1 } : s.jumpRequest,
+      jumpRequest: { line: targetLine, token: (s.jumpRequest?.token ?? 0) + 1 },
       activeWorkspace: "editor",
       autoPlaying: false,
     }));
@@ -394,9 +403,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   applyEdit: async (patch: BlockEditPatch, focusLine?: number) => {
     const { projectIndex, activeFile, content } = get();
-    if (!projectIndex || !activeFile) return;
+    if (!projectIndex || !activeFile) return false;
     try {
       const updated = await api.applyBlockEdit(activeFile, content, patch);
+      if (get().content !== content || get().activeFile !== activeFile || get().projectIndex?.root_path !== projectIndex.root_path) return false;
       const nextLine = focusLine ?? get().cursorLine;
       const sel = updated.blocks.findIndex((b) => nextLine >= b.start_line && nextLine <= b.end_line);
       set((s) => ({
@@ -411,11 +421,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         jumpRequest: { line: nextLine, token: (s.jumpRequest?.token ?? 0) + 1 },
         statusMessage: "스크립트에 반영됨 (저장하려면 Ctrl+S)",
       }));
-      await get().refreshScene();
-      if (get().activeWorkspace === "graph") await get().refreshGraph();
+      const report = (error: unknown) => get().pushLog("stderr", String(error));
+      await get().refreshScene().catch(report);
+      if (get().activeWorkspace === "graph") await get().refreshGraph().catch(report);
+      return true;
     } catch (e) {
       get().pushLog("stderr", String(e));
       set({ consoleOpen: true, statusMessage: `수정 실패: ${String(e)}` });
+      return false;
     }
   },
 
@@ -424,11 +437,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!projectIndex || !activeFile) return;
     try {
       const saved = await api.saveScriptFile(projectIndex.root_path, activeFile, content);
+      if (get().activeFile !== activeFile || get().projectIndex?.root_path !== projectIndex.root_path) return;
       set((s) => ({
-        blocks: saved.blocks,
+        blocks: s.content === content ? saved.blocks : s.blocks,
         savedContent: content,
-        allScriptContents: { ...s.allScriptContents, [activeFile]: content },
-        dirty: false,
+        allScriptContents: { ...s.allScriptContents, [activeFile]: s.content },
+        dirty: s.content !== content,
         statusMessage: `저장 완료: ${activeFile}`,
       }));
       await get().refreshProjectIndex();
@@ -599,6 +613,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { projectIndex, settings, dirty } = get();
     if (!projectIndex) return;
     if (dirty) await get().saveActiveFile();
+    if (get().dirty) return;
     useLayoutStore.getState().ensurePaneVisible("console");
     set({ consoleOpen: true, running: true });
     try {
@@ -613,6 +628,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { projectIndex, dirty } = get();
     if (!projectIndex) return;
     if (dirty) await get().saveActiveFile();
+    if (get().dirty) return;
     useLayoutStore.getState().ensurePaneVisible("console");
     set({ consoleOpen: true, running: true });
     try {

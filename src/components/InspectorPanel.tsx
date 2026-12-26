@@ -1,3 +1,4 @@
+import { useDraftGuard } from "./useDraftGuard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
 import { listCandidateImageTags } from "../lib/characterProfile";
@@ -45,12 +46,19 @@ export function InspectorPanel() {
   const [menuChoices, setMenuChoices] = useState<MenuChoice[]>([]);
   const [rawOpen, setRawOpen] = useState(false);
 
+  const [editing, setEditing] = useState<"raw" | "form" | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const guard = useDraftGuard(panelRef, Boolean(editing));
+
   const candidateImageTags = useMemo(
     () => listCandidateImageTags(projectIndex?.images ?? []),
     [projectIndex?.images],
   );
 
   const resetDrafts = () => {
+    setEditing(null);
+    setError("");
     if (!block) return;
     setRawDraft(block.raw_text);
     const k = block.kind;
@@ -127,26 +135,24 @@ export function InspectorPanel() {
   }
 
   const commitKind = (kind: BlockKind) => {
-    void applyEdit(
+    return applyEdit(
       { op: "replace_kind", start_line: block.start_line, end_line: block.end_line, indent: block.indent, kind },
       block.start_line,
     );
-    announce("속성이 스크립트에 적용되었습니다");
   };
 
   const commitRaw = () => {
-    void applyEdit(
+    return applyEdit(
       { op: "replace", start_line: block.start_line, end_line: block.end_line, replacement: rawDraft },
       block.start_line,
     );
-    announce("원본 코드가 반영되었습니다");
   };
 
   const k = block.kind;
 
   const commitStructured = () => {
     if (k.type === "dialogue") {
-      commitKind({
+      return commitKind({
         type: "dialogue",
         speaker: speakerDraft || null,
         attrs: attrsDraft.split(/\s+/).filter(Boolean),
@@ -154,7 +160,7 @@ export function InspectorPanel() {
         transition: transDraft || null,
       });
     } else if (k.type === "define_character") {
-      commitKind({
+      return commitKind({
         type: "define_character",
         var_name: k.var_name,
         display_name: charNameDraft.trim() || k.display_name,
@@ -162,40 +168,67 @@ export function InspectorPanel() {
         image_tag: charImgTagDraft.trim() || null,
       });
     } else if (k.type === "scene") {
-      commitKind({ type: "scene", image_spec: specDraft, transition: transDraft || null });
+      return commitKind({ type: "scene", image_spec: specDraft, transition: transDraft || null });
     } else if (k.type === "show") {
-      commitKind({ type: "show", image_spec: specDraft, position: posDraft || null, transition: transDraft || null });
+      return commitKind({ type: "show", image_spec: specDraft, position: posDraft || null, transition: transDraft || null });
     } else if (k.type === "hide") {
-      commitKind({ type: "hide", tag: specDraft, transition: transDraft || null });
+      return commitKind({ type: "hide", tag: specDraft, transition: transDraft || null });
     } else if (k.type === "transition") {
-      commitKind({ type: "transition", effect: transDraft || "dissolve" });
+      return commitKind({ type: "transition", effect: transDraft || "dissolve" });
     } else if (k.type === "audio") {
-      commitKind({
+      return commitKind({
         type: "audio",
         action: audioAction,
         channel: audioChannel,
         file: audioAction === "stop" ? null : audioFile,
         fadein: audioFadein || null,
-        fadeout: null,
-        loop_audio: null,
+        fadeout: k.fadeout,
+        loop_audio: k.loop_audio,
       });
     } else if (k.type === "label") {
-      commitKind({ type: "label", name: targetDraft });
+      return commitKind({ type: "label", name: targetDraft });
     } else if (k.type === "jump") {
-      commitKind({ type: "jump", target: targetDraft });
+      return commitKind({ type: "jump", target: targetDraft });
     } else if (k.type === "call") {
-      commitKind({ type: "call", target: targetDraft });
+      return commitKind({ type: "call", target: targetDraft });
     } else if (k.type === "menu") {
-      commitKind({ type: "menu", caption: k.caption, caption_speaker: k.caption_speaker ?? null, choices: menuChoices });
+      return commitKind({ type: "menu", caption: k.caption, caption_speaker: k.caption_speaker ?? null, choices: menuChoices });
     } else {
-      commitRaw();
+      return commitRaw();
     }
+  };
+
+  const applyDraft = async () => {
+    if (!editing || busy) return;
+    if (editing === "form") {
+      const required = k.type === "label" || k.type === "jump" || k.type === "call" ? targetDraft
+        : k.type === "scene" || k.type === "show" || k.type === "hide" ? specDraft
+        : k.type === "audio" && audioAction !== "stop" ? audioFile : null;
+      if (required !== null && !required.trim()) {
+        guard.finish(false);
+        setError("대상 이름을 입력하세요.");
+        return;
+      }
+    }
+    setBusy(true);
+    const ok = await (editing === "raw" ? commitRaw() : commitStructured());
+    setBusy(false);
+    if (!ok) {
+      guard.finish(false);
+      setError("적용하지 못했습니다. 입력 내용과 실행 콘솔을 확인하세요.");
+      return;
+    }
+    setEditing(null);
+    setError("");
+    announce("스크립트에 적용했습니다. Ctrl+S로 저장하세요.");
+    guard.finish(true);
   };
 
   const stepBlock = (delta: -1 | 1) => {
     const idx = selectedBlockIndex ?? 0;
     const next = Math.max(0, Math.min(blocks.length - 1, idx + delta));
     if (next !== idx) {
+      if (editing) return guard.ask(() => selectBlock(next));
       selectBlock(next);
       window.setTimeout(() => {
         panelRef.current?.querySelector<HTMLElement>('[data-inspector-primary="1"]')?.focus();
@@ -207,8 +240,8 @@ export function InspectorPanel() {
     if (isImeComposing(e)) return;
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
-      if ((e.target as HTMLElement)?.id === "inspector-raw-textarea") commitRaw();
-      else commitStructured();
+      e.stopPropagation();
+      void applyDraft();
       return;
     }
     if (e.altKey && (e.key === "PageUp" || e.key === "PageDown")) {
@@ -218,6 +251,7 @@ export function InspectorPanel() {
     }
     if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       resetDrafts();
       announce("변경 사항을 되돌렸습니다");
       requestFocus("blocks");
@@ -225,6 +259,7 @@ export function InspectorPanel() {
   };
 
   const onPanelContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (editing) return;
     if (isTextInputElement(e.target)) return; // Let global text-edit menu handle inputs/textareas
     e.preventDefault();
     const curIdx = selectedBlockIndex ?? 0;
@@ -238,7 +273,7 @@ export function InspectorPanel() {
           label: "변경사항 적용",
           shortcut: "Ctrl+Enter",
           icon: "accept",
-          onSelect: commitStructured,
+          onSelect: () => void applyDraft(),
         },
         {
           id: "insp-reset",
@@ -270,7 +305,7 @@ export function InspectorPanel() {
         { type: "separator" },
         {
           id: "insp-raw",
-          label: rawOpen ? "원본 줄 직접 패치 접기" : "원본 줄 직접 패치 펼치기",
+          label: rawOpen ? "원본 코드 편집 접기" : "원본 코드 편집 펼치기",
           icon: "page_code",
           onSelect: () => setRawOpen((v) => !v),
         },
@@ -294,13 +329,17 @@ export function InspectorPanel() {
   return (
     <div
       ref={panelRef}
+      onChangeCapture={(e) => {
+        setEditing((e.target as HTMLElement).id === "inspector-raw-textarea" ? "raw" : "form");
+        setError("");
+      }}
       onKeyDown={onPanelKeyDown}
       onContextMenu={onPanelContextMenu}
       className="w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] flex flex-col p-1 overflow-hidden"
     >
       <div className="flex-1 overflow-y-auto p-1 space-y-2 text-[11px]">
         {k.type === "dialogue" && (
-          <fieldset className="p-2 space-y-2">
+          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
             <legend>대사 편집</legend>
             <label className="block space-y-0.5">
               <span>화자 (Speaker)</span>
@@ -336,14 +375,11 @@ export function InspectorPanel() {
                 ))}
               </select>
             </label>
-            <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={commitStructured} title="적용 (Ctrl+Enter)">
-              <SilkIcon name="accept" size={12} /> 대사 적용 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
-            </button>
           </fieldset>
         )}
 
         {k.type === "define_character" && (
-          <fieldset className="p-2 space-y-2">
+          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
             <legend>캐릭터 정의 ({k.var_name})</legend>
             <label className="block space-y-0.5">
               <span>표시 이름</span>
@@ -389,9 +425,6 @@ export function InspectorPanel() {
                 {candidateImageTags.map((tag) => (<option key={tag} value={tag} />))}
               </datalist>
             </label>
-            <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={commitStructured} title="적용 (Ctrl+Enter)">
-              <SilkIcon name="accept" size={12} /> 캐릭터 정의 적용 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
-            </button>
             <button
               type="button"
               className="win98-btn-compact w-full"
@@ -406,7 +439,7 @@ export function InspectorPanel() {
         )}
 
         {(k.type === "scene" || k.type === "show" || k.type === "hide") && (
-          <fieldset className="p-2 space-y-2">
+          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
             <legend>{k.type === "scene" ? "배경 연출" : k.type === "show" ? "캐릭터 표시" : "캐릭터 퇴장"}</legend>
             <label className="block space-y-0.5">
               <span>{k.type === "hide" ? "이미지 태그" : "이미지 스펙"}</span>
@@ -436,14 +469,11 @@ export function InspectorPanel() {
                 {TRANSITIONS.map((t) => (<option key={t} value={t}>{t || "(없음)"}</option>))}
               </select>
             </label>
-            <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={commitStructured} title="적용 (Ctrl+Enter)">
-              <SilkIcon name="accept" size={12} /> 적용 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
-            </button>
           </fieldset>
         )}
 
         {k.type === "transition" && (
-          <fieldset className="p-2 space-y-2">
+          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
             <legend>전환 효과 (with)</legend>
             <label className="block space-y-0.5">
               <span>효과 이름</span>
@@ -459,14 +489,11 @@ export function InspectorPanel() {
                 {TRANSITIONS.filter(Boolean).map((t) => (<option key={t} value={t} />))}
               </datalist>
             </label>
-            <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={commitStructured} title="적용 (Ctrl+Enter)">
-              <SilkIcon name="accept" size={12} /> 전환 적용 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
-            </button>
           </fieldset>
         )}
 
         {k.type === "audio" && (
-          <fieldset className="p-2 space-y-2">
+          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
             <legend>오디오 설정</legend>
             <div className="grid grid-cols-2 gap-1.5">
               <label className="block space-y-0.5">
@@ -508,14 +535,11 @@ export function InspectorPanel() {
                 </label>
               </>
             )}
-            <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={commitStructured} title="적용 (Ctrl+Enter)">
-              <SilkIcon name="accept" size={12} /> 오디오 적용 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
-            </button>
           </fieldset>
         )}
 
         {(k.type === "label" || k.type === "jump" || k.type === "call") && (
-          <fieldset className="p-2 space-y-2">
+          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
             <legend>{k.type === "label" ? "라벨 정의" : `${k.type} 대상`}</legend>
             <input
               data-inspector-primary="1"
@@ -528,25 +552,23 @@ export function InspectorPanel() {
             <datalist id="renpy-labels">
               {uniqueLabels.map((l) => (<option key={l} value={l} />))}
             </datalist>
-            <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={commitStructured} title="적용 (Ctrl+Enter)">
-              <SilkIcon name="accept" size={12} /> 적용 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
-            </button>
           </fieldset>
         )}
 
         {k.type === "menu" && (
-          <fieldset className="p-2 space-y-2">
+          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
             <legend>선택지 편집</legend>
             <div className="flex justify-end">
               <button
                 type="button"
                 className="win98-btn-compact !min-h-[19px] text-[10px]"
-                onClick={() =>
+                onClick={() => {
+                  setEditing("form");
                   setMenuChoices((prev) => [
                     ...prev,
                     { text: "새 선택지", condition: null, start_line: 0, end_line: 0, jump_target: null, call_target: null },
-                  ])
-                }
+                  ]);
+                }}
               >
                 <SilkIcon name="add" size={11} /> 추가
               </button>
@@ -570,7 +592,7 @@ export function InspectorPanel() {
                       type="button"
                       aria-label="선택지 삭제"
                       className="win98-btn-compact !min-h-[21px] !px-1"
-                      onClick={() => setMenuChoices((prev) => prev.filter((_, i) => i !== idx))}
+                      onClick={() => { setEditing("form"); setMenuChoices((prev) => prev.filter((_, i) => i !== idx)); }}
                     >
                       <SilkIcon name="delete" size={11} />
                     </button>
@@ -592,15 +614,13 @@ export function InspectorPanel() {
                 {uniqueLabels.map((l) => (<option key={l} value={l} />))}
               </datalist>
             </div>
-            <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={commitStructured} title="적용 (Ctrl+Enter)">
-              <SilkIcon name="accept" size={12} /> 선택지 적용 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
-            </button>
           </fieldset>
         )}
 
         <div className="border border-[var(--ui-border)] rounded bg-[var(--ui-surface)] overflow-hidden">
           <button
             type="button"
+            disabled={editing === "form" || busy}
             aria-expanded={rawOpen}
             aria-controls="inspector-raw-patch"
             onClick={() => setRawOpen((v) => !v)}
@@ -608,7 +628,7 @@ export function InspectorPanel() {
           >
             <span className="inline-flex items-center gap-1">
               <SilkIcon name={rawOpen ? "bullet_toggle_minus" : "bullet_toggle_plus"} size={14} />
-              원본 줄 직접 패치
+              원본 코드 편집
             </span>
             <span className="text-[9px] font-mono opacity-75">{rawOpen ? "접기" : "펼치기"}</span>
           </button>
@@ -616,6 +636,7 @@ export function InspectorPanel() {
           {rawOpen && (
             <div id="inspector-raw-patch" className="p-2 pt-1 space-y-1.5 border-t border-[var(--ui-border)]">
               <textarea
+                disabled={busy || editing === "form"}
                 id="inspector-raw-textarea"
                 data-inspector-primary={["raw_code", "define_image", "return"].includes(k.type) ? "1" : undefined}
                 data-pane-focus={["raw_code", "define_image", "return"].includes(k.type) ? "" : undefined}
@@ -624,13 +645,25 @@ export function InspectorPanel() {
                 onChange={(e) => setRawDraft(e.target.value)}
                 className="w-full p-1 font-mono text-[11px]"
               />
-              <button type="button" className="win98-btn-compact w-full" onClick={commitRaw}>
-                <SilkIcon name="tick" size={12} /> 원본 줄 반영 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
-              </button>
             </div>
           )}
         </div>
       </div>
+      {error && <p role="alert" className="text-[var(--ui-danger)] p-1">{error}</p>}
+      <div className="flex flex-wrap items-center justify-end gap-1 border-t border-[var(--ui-border)] p-1">
+        {editing && <span role="status" className="mr-auto text-[var(--ui-accent)]">● 수정 중</span>}
+        <button className="win98-btn-compact" disabled={!editing || busy} onClick={resetDrafts} title="되돌리기 (Esc)">되돌리기</button>
+        <button className="win98-btn-compact win98-btn-primary" disabled={!editing || busy} onClick={() => void applyDraft()} title="적용 (Ctrl+Enter)">적용 Ctrl+↵</button>
+      </div>
+      <dialog ref={guard.dialog} className="draft-dialog" aria-label="미적용 변경 사항" onCancel={() => guard.finish(false)}>
+        <strong>수정한 내용을 스크립트에 적용할까요?</strong>
+        <p className="my-3">L{block.start_line} · 버리면 입력한 내용이 사라집니다.</p>
+        <div className="flex justify-end gap-2">
+          <button disabled={busy} className="win98-btn-compact" onClick={() => guard.finish(false)}>취소</button>
+          <button disabled={busy} className="win98-btn-compact" onClick={() => { resetDrafts(); guard.finish(true); }}>버리기</button>
+          <button disabled={busy} className="win98-btn-compact win98-btn-primary" onClick={() => void applyDraft()}>적용</button>
+        </div>
+      </dialog>
     </div>
   );
 }

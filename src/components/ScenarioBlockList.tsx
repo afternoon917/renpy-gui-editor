@@ -79,6 +79,22 @@ export function ScenarioBlockList() {
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
   const announce = useUiOverlayStore((s) => s.announce);
 
+  const [folded, setFolded] = useState<Set<number>>(new Set());
+  const visible: number[] = [];
+  let section = -1;
+  const owners = blocks.map((block, index) => {
+    if (block.kind.type === "label") section = index;
+    if (index === section || !folded.has(section)) visible.push(index);
+    return section;
+  });
+  useEffect(() => setFolded(new Set()), [blocks]);
+  useEffect(() => {
+    if (selectedBlockIndex === null) return;
+    const owner = owners[selectedBlockIndex];
+    if (owner !== selectedBlockIndex && folded.has(owner)) {
+      setFolded(new Set([...folded].filter(i => i !== owner)));
+    }
+  }, [selectedBlockIndex]);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropOverIdx, setDropOverIdx] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -89,7 +105,7 @@ export function ScenarioBlockList() {
     if (el instanceof HTMLElement) {
       el.scrollIntoView({ block: "nearest" });
     }
-  }, [selectedBlockIndex]);
+  }, [selectedBlockIndex, folded]);
 
   useEffect(() => {
     if (focusRequest?.target !== "blocks") return;
@@ -149,7 +165,7 @@ export function ScenarioBlockList() {
 
   const deleteBlock = (idx: number) => {
     const block = blocks[idx];
-    if (!block) return;
+    if (!block || !window.confirm(`L${block.start_line} 블록을 삭제할까요?\n${summarizeBlock(block).slice(0, 80)}`)) return;
     void applyEdit(
       { op: "delete", start_line: block.start_line, end_line: block.end_line },
       Math.max(1, block.start_line - 1),
@@ -304,16 +320,16 @@ export function ScenarioBlockList() {
       return;
     }
 
-    const nextIdx = computeRovingIndex(currentIdx, blocks.length, e.key, {
+    const nextIdx = computeRovingIndex(visible.indexOf(currentIdx), visible.length, e.key, {
       orientation: "vertical",
       wrap: false,
       pageSize: 10,
     });
     if (nextIdx !== null) {
       e.preventDefault();
-      selectBlock(nextIdx);
+      selectBlock(visible[nextIdx]);
       window.setTimeout(() => {
-        const el = listRef.current?.querySelector<HTMLElement>(`[data-block-idx="${nextIdx}"]`);
+        const el = listRef.current?.querySelector<HTMLElement>(`[data-block-idx="${visible[nextIdx]}"]`);
         el?.focus();
       }, 0);
     }
@@ -451,7 +467,7 @@ export function ScenarioBlockList() {
       className="flex flex-col w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] p-0.5 gap-0.5 overflow-hidden"
     >
       {/* Decluttered 1-row quick insert bar */}
-      <div className="px-1 py-1 flex items-center gap-1 shrink-0 border-b border-[var(--ui-border)] overflow-x-auto">
+      <div className="block-tools px-1 py-1 flex flex-wrap items-center gap-1 shrink-0 border-b border-[var(--ui-border)]">
         <button
           type="button"
           className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] shrink-0"
@@ -496,7 +512,7 @@ export function ScenarioBlockList() {
         </button>
 
         <MenuButton
-          label="더보기"
+          label="추가 명령"
           ariaLabel="기타 블록 삽입 메뉴"
           icon="add"
           align="right"
@@ -513,7 +529,10 @@ export function ScenarioBlockList() {
         onKeyDown={onListKeyDown}
         className="win98-inset flex-1 overflow-y-auto p-1 space-y-0.5"
       >
-        {blocks.map((block, idx) => {
+        {visible.map((idx) => {
+          const block = blocks[idx];
+          const speaker = block.kind.type === "dialogue" ? block.kind.speaker : null;
+          const character = speaker ? projectIndex?.characters.find(c => c.var_name === speaker) : null;
           const isSelected = idx === selectedBlockIndex;
           const isTabStop = isSelected || (selectedBlockIndex === null && idx === 0);
           const isComment = block.kind.type === "raw_code" && block.kind.summary.trim().startsWith("#");
@@ -525,10 +544,12 @@ export function ScenarioBlockList() {
               role="option"
               aria-selected={isSelected}
               tabIndex={isTabStop ? 0 : -1}
+              data-kind={block.kind.type}
               data-block-idx={idx}
               data-pane-focus={isTabStop ? "" : undefined}
               draggable
               onDragStart={() => setDragIdx(idx)}
+              onDragEnd={() => { setDragIdx(null); setDropOverIdx(null); }}
               onDragOver={(e) => {
                 e.preventDefault();
                 setDropOverIdx(idx);
@@ -545,7 +566,7 @@ export function ScenarioBlockList() {
                 e.stopPropagation();
                 openBlockContextMenu(idx, e.clientX, e.clientY, e.currentTarget);
               }}
-              style={{ marginLeft: `${Math.min(block.indent * 3, 20)}px` }}
+              style={{ marginLeft: `${Math.min(block.indent * 3, 20)}px`, opacity: dragIdx === idx ? 0.55 : 1 }}
               className={`group px-1.5 py-1 cursor-pointer flex items-center gap-1.5 text-[11px] border rounded-sm ui-focus-inset ${
                 dropOverIdx === idx
                   ? "border-t-2 border-t-[var(--ui-accent)] bg-[var(--ui-hover-bg)]"
@@ -557,16 +578,30 @@ export function ScenarioBlockList() {
               }`}
             >
               <span
-                className={`inline-flex items-center gap-0.5 text-[10px] font-bold shrink-0 px-1 border rounded-sm ${
+                className={`block-badge inline-flex items-center gap-0.5 text-[10px] font-bold shrink-0 px-1 border rounded-sm ${
                   isSelected ? "bg-white/20 text-white border-white/40" : `ui-badge ${tint}`
                 }`}
               >
                 <SilkIcon name={icon} size={11} />
-                {label}
+                {block.kind.type === "label" && <button className="win98-plain-btn" tabIndex={-1}
+                  aria-label={folded.has(idx) ? "라벨 펼치기" : "라벨 접기"} aria-expanded={!folded.has(idx)}
+                  onClick={e => {
+                    e.stopPropagation();
+                    selectBlock(idx);
+                    const next = new Set(folded);
+                    if (next.has(idx)) next.delete(idx); else next.add(idx);
+                    setFolded(next);
+                  }}>{folded.has(idx) ? "▸" : "▾"}</button>}
+                {character?.color && <i className="shrink-0 w-2 h-2 rounded-full" style={{ background: character.color }} />}
+                <span className="truncate" title={character?.display_name ?? label}>{character?.display_name ?? label}</span>
               </span>
-              <span className="truncate flex-1">{summary}</span>
+              <span className={isSelected ? "flex-1 min-w-0 break-words" : "truncate flex-1"} title={summary}>
+                {block.kind.type === "menu" && isSelected
+                  ? block.kind.choices.map((choice, i) => <span className="block" key={i}>↳ {choice.text}</span>)
+                  : summary}
+              </span>
               <span
-                className={`text-[9px] font-mono shrink-0 group-hover:hidden group-focus-within:hidden ${
+                className={`text-[9px] font-mono shrink-0  ${
                   isSelected ? "text-white/80" : "ui-muted"
                 }`}
               >

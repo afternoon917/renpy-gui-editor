@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { hasPane, PANE_META } from "../lib/dockLayout";
 import { getThemeMeta } from "../lib/themes";
@@ -14,6 +14,11 @@ const FILE_LINE_RE = /([\w./\\-]+\.rpy):(\d+)/;
 export function ConsolePane() {
   const { logs, clearLogs, openFile, running, runGame, stopGame, lintGame, projectIndex, setStatus } = useEditorStore();
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
+  const output = useRef<HTMLDivElement>(null);
+  const [follow, setFollow] = useState(true);
+  useEffect(() => {
+    if (follow && output.current) output.current.scrollTop = output.current.scrollHeight;
+  }, [logs, follow]);
   const [selectedIdx, setSelectedIdx] = useState(0);
 
   const openConsoleMenu = (x: number, y: number, entryLine?: string, triggerEl?: HTMLElement | null) => {
@@ -114,7 +119,14 @@ export function ConsolePane() {
   };
 
   return (
-    <div
+    <>
+    <div className="flex items-center gap-2 px-2 py-1">
+      <label className="inline-flex items-center gap-1"><input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} />자동 스크롤</label>
+      <button className="win98-btn-compact" disabled={!logs.length} onClick={() => void navigator.clipboard.writeText(logs.map(l => l.line).join("\n"))
+        .then(() => setStatus("로그를 복사했습니다.")).catch(() => setStatus("로그 복사에 실패했습니다."))}>전체 복사</button>
+      <button className="win98-btn-compact" disabled={!logs.length} onClick={clearLogs}>비우기</button>
+    </div>
+    <div ref={output}
       id="run-console-drawer"
       role="log"
       tabIndex={0}
@@ -170,6 +182,7 @@ export function ConsolePane() {
         })
       )}
     </div>
+    </>
   );
 }
 
@@ -177,7 +190,7 @@ export function ConsolePane() {
 export function StatusBar() {
   const {
     logs,
-    statusMessage,
+    statusMessage, dirty,
     running,
     cursorLine,
     cursorCol,
@@ -197,6 +210,14 @@ export function StatusBar() {
   const openPalette = useUiOverlayStore((s) => s.openPalette);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
 
+  const errors = logs.filter(l => /error|exception|오류|실패/i.test(l.line)).length;
+  const warnings = logs.filter(l => /warning|경고/i.test(l.line)).length;
+  const [notice, setNotice] = useState(statusMessage);
+  useEffect(() => {
+    setNotice(statusMessage);
+    const id = window.setTimeout(() => setNotice(null), 5500);
+    return () => clearTimeout(id);
+  }, [statusMessage]);
   const themeMeta = getThemeMeta(uiTheme);
   const consoleVisible = hasPane(dockTree, "console");
   const paneMeta = PANE_META[activePane] ?? PANE_META.blocks;
@@ -295,6 +316,8 @@ export function StatusBar() {
           {logs.length > 0 && <span className="font-mono opacity-80">({logs.length})</span>}
         </button>
 
+        {errors + warnings > 0 && <button className="win98-plain-btn shrink-0" onClick={() => useLayoutStore.getState().ensurePaneVisible("console")}
+          title="로그에서 오류·경고 문구가 있는 줄 수">오류 {errors} · 경고 {warnings}</button>}
         {running && (
           <span className="px-1.5 py-0.5 bg-[var(--ui-success)] text-white text-[9.5px] font-bold rounded-sm shrink-0">
             실행 중
@@ -303,7 +326,7 @@ export function StatusBar() {
 
         {/* Active-pane live contextual keyboard hint */}
         <div
-          className="hidden md:flex items-center gap-1 px-1.5 py-0.5 win98-inset-gray text-[10px] max-w-[480px] min-w-0 truncate"
+          className={`hidden ${notice ? "" : "md:flex"} items-center gap-1 px-1.5 py-0.5 win98-inset-gray text-[10px] max-w-[480px] min-w-0 truncate`}
           title={`[${paneMeta.title}] ${paneMeta.hints}`}
         >
           <SilkIcon name={paneMeta.icon} size={11} />
@@ -312,7 +335,7 @@ export function StatusBar() {
         </div>
 
         <div className="px-1.5 py-0.5 flex-1 min-w-0 truncate text-[10px] ui-muted">
-          {statusMessage ?? "준비됨 · Ctrl+K 명령 · Ctrl+휠 배율"}
+          {notice ?? (dirty ? "저장하지 않은 변경 사항" : "준비됨")}
         </div>
       </div>
 
@@ -347,7 +370,7 @@ export function StatusBar() {
           className="win98-plain-btn hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
         >
           <SilkIcon name={settings.rust_accel_enabled ? "lightning" : "time"} size={11} />
-          <span>{settings.rust_accel_enabled ? "Rust" : "순정"}</span>
+          <span>{settings.rust_accel_enabled ? "Rust" : "기본 엔진"}</span>
         </button>
 
         <button

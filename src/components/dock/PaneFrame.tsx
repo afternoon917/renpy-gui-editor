@@ -208,6 +208,9 @@ export function PaneFrame({
       {!hideHeader && (
         <div
           draggable={!isMaximized}
+          onDoubleClick={(e) => {
+            if (!(e.target as HTMLElement).closest("button")) toggleMaximizePane(paneId);
+          }}
           onDragStart={onHeaderDragStart}
           onDragEnd={onHeaderDragEnd}
           onContextMenu={(e) => {
@@ -222,7 +225,7 @@ export function PaneFrame({
             });
           }}
           title={`${meta.title} — 드래그하여 분할·탭 결합·맞바꾸기 · 우클릭: 배치 메뉴`}
-          className={`ui-pane-header shrink-0 h-[24px] px-1.5 flex items-center justify-between gap-1.5 select-none ${
+          className={`ui-pane-header shrink-0 h-[28px] px-1.5 flex items-center justify-between gap-1.5 select-none ${
             !isMaximized ? "cursor-grab active:cursor-grabbing" : ""
           }`}
         >
@@ -267,7 +270,7 @@ export function PaneFrame({
         </div>
       )}
 
-      <div className="flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
+      <div className="pane-body flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col">
         {children}
       </div>
 

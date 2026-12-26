@@ -325,6 +325,7 @@ pub fn run() {
             compute_scene_state,
             build_project_graph,
             get_settings,
+            runner::check_engine,
             save_settings,
             run_renpy_project,
             lint_renpy_project,

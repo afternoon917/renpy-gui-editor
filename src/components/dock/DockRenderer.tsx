@@ -78,9 +78,19 @@ function PaneHeaderExtras({ paneId }: { paneId: DockPaneId }) {
 function PaneHeaderActions({ paneId }: { paneId: DockPaneId }) {
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
   const clearLogs = useEditorStore((s) => s.clearLogs);
+  const wrap = useLayoutStore(s => s.wrapLines);
+  const maximized = useLayoutStore((s) => s.maximizedPane === "preview");
+  const toggleMaximize = useLayoutStore((s) => s.toggleMaximizePane);
+  if (paneId === "preview") {
+    return <button type="button" className="win98-plain-btn px-1 ui-row-hover" title="장면 크기 전환 (더블클릭)"
+      onClick={() => toggleMaximize("preview")}>{maximized ? "복원" : "확대"}</button>;
+  }
 
   if (paneId === "code") {
     return (
+      <>
+      <button className="win98-plain-btn ui-pane-hdr-btn" aria-label="자동 줄바꿈" title="자동 줄바꿈" aria-pressed={wrap}
+        onClick={useLayoutStore.getState().toggleWrap}>↵</button>
       <button
         type="button"
         onClick={() => requestFocus("code-search")}
@@ -88,8 +98,9 @@ function PaneHeaderActions({ paneId }: { paneId: DockPaneId }) {
         title="찾기 / 바꾸기 (Ctrl+F / Ctrl+H)"
         className="win98-plain-btn ui-pane-hdr-btn"
       >
-        <SilkIcon name="find" size={11} />
+        <SilkIcon name="find" size={14} />
       </button>
+      </>
     );
   }
   if (paneId === "console") {
@@ -145,6 +156,7 @@ function SplitNodeView({ node }: { node: Extract<DockNode, { type: "split" }> })
           flex: `1 1 ${pct}%`,
           flexBasis: `${pct}%`,
           flexGrow: pct,
+          minHeight: !isRow && child.type === "leaf" && child.pane === "timeline" ? 106 : undefined,
           flexShrink: 1,
         };
         return (

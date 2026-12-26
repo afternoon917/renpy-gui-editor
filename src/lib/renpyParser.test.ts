@@ -205,21 +205,24 @@ describe("renpyParser lossless round-trip & analysis", () => {
 import { getThemeMeta, isValidThemeId, UI_THEMES } from "./themes";
 
 describe("UI theme registry", () => {
-  it("registers all 7 requested CSS themes with Blades Light/Dark as default", () => {
+  it("registers all 8 themes in gallery order with Blades Light/Dark as default", () => {
     const ids = UI_THEMES.map((t) => t.id);
     expect(ids).toEqual([
       "blades-light",
       "blades-dark",
+      "spectrum",
+      "paper",
       "win7",
       "win98",
       "psone",
-      "paper",
       "ds",
     ]);
     expect(getThemeMeta("blades-light").isDefault).toBe(true);
     expect(getThemeMeta("blades-dark").isDefault).toBe(true);
     expect(getThemeMeta("blades-dark").isDark).toBe(true);
     expect(getThemeMeta("psone").isDark).toBe(true);
+    expect(isValidThemeId("spectrum")).toBe(true);
+    expect(getThemeMeta("spectrum").isDark).toBe(false);
     expect(isValidThemeId("ds")).toBe(true);
     expect(isValidThemeId("unknown")).toBe(false);
   });

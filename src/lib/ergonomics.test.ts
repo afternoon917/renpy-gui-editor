@@ -15,7 +15,7 @@ describe("desktop editor ergonomics helpers", () => {
     expect(computeRovingIndex(2, 20, "PageDown", { pageSize: 10 })).toBe(12);
     expect(computeRovingIndex(3, 20, "PageUp", { pageSize: 10 })).toBe(0);
 
-    // 7-item 2-column grid (rows: [0,1], [2,3], [4,5], [6])
+    // Incomplete 2-column grid (rows: [0,1], [2,3], [4,5], [6])
     expect(computeRovingIndex(0, 7, "ArrowDown", { orientation: "grid", cols: 2, wrap: true })).toBe(2);
     expect(computeRovingIndex(5, 7, "ArrowDown", { orientation: "grid", cols: 2, wrap: true })).toBe(1);
     expect(computeRovingIndex(1, 7, "ArrowUp", { orientation: "grid", cols: 2, wrap: true })).toBe(5);

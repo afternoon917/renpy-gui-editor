@@ -1,6 +1,7 @@
 export type UiThemeId =
   | "blades-light"
   | "blades-dark"
+  | "spectrum"
   | "win7"
   | "win98"
   | "psone"
@@ -51,6 +52,30 @@ export const UI_THEMES: UiThemeMeta[] = [
     swatches: ["#0e1218", "#161b24", "#01aaff"],
   },
   {
+    id: "spectrum",
+    name: "Spectrum",
+    shortName: "Spectrum",
+    badge: "Adobe",
+    isDark: false,
+    description: "Adobe Spectrum의 밝은 회색 작업 영역과 파란색 강조선으로 선택과 포커스를 구분합니다.",
+    library: "@spectrum-web-components/styles",
+    license: "Apache-2.0",
+    sourceUrl: "https://github.com/adobe/spectrum-web-components",
+    swatches: ["#f8f8f8", "#e6e6e6", "#0265dc"],
+  },
+  {
+    id: "paper",
+    name: "Paper 노트",
+    shortName: "PaperCSS",
+    badge: "스케치",
+    isDark: false,
+    description: "손으로 그린 잉크 테두리와 따뜻한 크림 종이 질감의 노트북 테마입니다.",
+    library: "papercss",
+    license: "ISC",
+    sourceUrl: "https://github.com/papercss/papercss",
+    swatches: ["#f6f2e7", "#41403e", "#0b74d5"],
+  },
+  {
     id: "win7",
     name: "Windows 7 Aero",
     shortName: "7.css",
@@ -85,18 +110,6 @@ export const UI_THEMES: UiThemeMeta[] = [
     license: "MIT",
     sourceUrl: "https://github.com/micah5/PSone.css",
     swatches: ["#0D2289", "#06093B", "#C6C843"],
-  },
-  {
-    id: "paper",
-    name: "Paper 노트",
-    shortName: "PaperCSS",
-    badge: "스케치",
-    isDark: false,
-    description: "손으로 그린 잉크 테두리와 따뜻한 크림 종이 질감의 노트북 테마입니다.",
-    library: "papercss",
-    license: "ISC",
-    sourceUrl: "https://github.com/papercss/papercss",
-    swatches: ["#f6f2e7", "#41403e", "#0b74d5"],
   },
   {
     id: "ds",

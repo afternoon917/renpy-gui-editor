@@ -1,0 +1,82 @@
+import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useEditorStore } from "../store/editorStore";
+import { isImeComposing } from "../lib/a11y";
+
+/** Hold navigation while the inspector owns an uncommitted edit. */
+export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: boolean) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const pending = useRef<(() => void) | null>(null);
+
+  function ask(resume: () => void) {
+    if (!dialog.current || dialog.current.open) return;
+    pending.current = resume;
+    dialog.current.showModal();
+  }
+
+  function finish(resume: boolean) {
+    const action = pending.current;
+    pending.current = null;
+    dialog.current?.close();
+    if (resume && action) requestAnimationFrame(action);
+  }
+
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    useEditorStore.getState().setAutoPlaying(false);
+    const outside = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof Element) || panel.current?.contains(target) || target.closest('[role="menu"]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.type === "pointerdown") return;
+      const button = target.closest<HTMLElement>("button,[role=option],[role=treeitem],[role=tab]");
+      const row = target.closest<HTMLElement>("[data-block-idx]");
+      const index = row?.dataset.blockIdx;
+      const pointer = event instanceof MouseEvent ? { clientX: event.clientX, clientY: event.clientY } : null;
+      ask(() => {
+        if (event.type === "contextmenu" && pointer) {
+          target.dispatchEvent(new MouseEvent("contextmenu", { ...pointer, bubbles: true, cancelable: true }));
+        } else if (button?.isConnected) button.click();
+        else if (index != null) useEditorStore.getState().selectBlock(Number(index));
+        else if (pointer && target.closest(".cm-content,[role=slider]")) {
+          target.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, bubbles: true }));
+          target.dispatchEvent(new MouseEvent("mousedown", { ...pointer, bubbles: true }));
+          target.dispatchEvent(new PointerEvent("pointerup", { ...pointer, bubbles: true }));
+          target.dispatchEvent(new MouseEvent("mouseup", { ...pointer, bubbles: true }));
+        }
+        else if (target instanceof HTMLElement) target.focus();
+      });
+    };
+    const key = (e: KeyboardEvent) => {
+      if (dialog.current?.open) {
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (isImeComposing(e)) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (panel.current?.contains(e.target as Node) && !["F5", "F6"].includes(e.key)
+        && (!mod || ["a","c","v","x","y","z","enter","arrowleft","arrowright","backspace","delete"].includes(e.key.toLowerCase()))) return;
+      if (["Control","Meta","Shift","Alt"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      ask(() => {
+        if (mod && e.key.toLowerCase() === "s") void useEditorStore.getState().saveActiveFile();
+        else window.dispatchEvent(new KeyboardEvent("keydown", e));
+      });
+    };
+    const unload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    const events = ["pointerdown","click","dragstart","contextmenu"];
+    events.forEach(name => window.addEventListener(name, outside, true));
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("beforeunload", unload);
+    return () => {
+      events.forEach(name => window.removeEventListener(name, outside, true));
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("beforeunload", unload);
+    };
+  }, [dirty, panel]);
+  return { dialog, ask, finish };
+}
