@@ -72,29 +72,42 @@ function summarizeBlock(block: ScriptBlock): string {
 }
 
 export function ScenarioBlockList() {
-  const { blocks, selectedBlockIndex, cursorLine, projectIndex, selectBlock, applyEdit } = useEditorStore();
+  const { activeFile, blocks, selectedBlockIndex, cursorLine, projectIndex, selectBlock, applyEdit } = useEditorStore();
   const ensurePaneVisible = useLayoutStore((s) => s.ensurePaneVisible);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
   const announce = useUiOverlayStore((s) => s.announce);
 
-  const [folded, setFolded] = useState<Set<number>>(new Set());
+  const [folded, setFolded] = useState<Set<string>>(new Set());
+  const seenLabels = new Map<string, number>();
   const visible: number[] = [];
-  let section = -1;
-  const owners = blocks.map((block, index) => {
-    if (block.kind.type === "label") section = index;
-    if (index === section || !folded.has(section)) visible.push(index);
-    return section;
+  let currentLabelKey: string | null = null;
+  const owners: (string | null)[] = blocks.map((block, index) => {
+    if (block.kind.type === "label") {
+      const count = (seenLabels.get(block.kind.name) ?? 0) + 1;
+      seenLabels.set(block.kind.name, count);
+      currentLabelKey = count === 1 ? block.kind.name : `${block.kind.name}#${count}`;
+      visible.push(index);
+      return currentLabelKey;
+    }
+    if (!currentLabelKey || !folded.has(currentLabelKey)) visible.push(index);
+    return currentLabelKey;
   });
-  useEffect(() => setFolded(new Set()), [blocks]);
+  useEffect(() => setFolded(new Set()), [activeFile]);
   useEffect(() => {
     if (selectedBlockIndex === null) return;
-    const owner = owners[selectedBlockIndex];
-    if (owner !== selectedBlockIndex && folded.has(owner)) {
-      setFolded(new Set([...folded].filter(i => i !== owner)));
+    const b = blocks[selectedBlockIndex];
+    const ownerKey = owners[selectedBlockIndex];
+    if (b && b.kind.type !== "label" && ownerKey && folded.has(ownerKey)) {
+      setFolded((prev) => {
+        if (!prev.has(ownerKey)) return prev;
+        const next = new Set(prev);
+        next.delete(ownerKey);
+        return next;
+      });
     }
-  }, [selectedBlockIndex]);
+  }, [selectedBlockIndex, blocks]);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropOverIdx, setDropOverIdx] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -146,6 +159,11 @@ export function ScenarioBlockList() {
     const block = blocks[idx];
     const next = blocks[idx + 1];
     if (!block || !next) return;
+    const ownerKey = owners[idx];
+    if (block.kind.type === "label" && ownerKey && folded.has(ownerKey)) {
+      announce("접힌 라벨을 이동하려면 먼저 펼치세요");
+      return;
+    }
     void applyEdit(
       { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: next.end_line },
       next.start_line,
@@ -165,12 +183,12 @@ export function ScenarioBlockList() {
 
   const deleteBlock = (idx: number) => {
     const block = blocks[idx];
-    if (!block || !window.confirm(`L${block.start_line} 블록을 삭제할까요?\n${summarizeBlock(block).slice(0, 80)}`)) return;
+    if (!block) return;
     void applyEdit(
       { op: "delete", start_line: block.start_line, end_line: block.end_line },
       Math.max(1, block.start_line - 1),
     );
-    announce("블록이 삭제되었습니다");
+    announce("블록이 삭제되었습니다 (Ctrl+Z로 되돌리기)");
   };
 
   const focusInspectorFor = (idx: number) => {
@@ -243,7 +261,7 @@ export function ScenarioBlockList() {
           label: "아래로 이동",
           shortcut: "Alt+↓",
           icon: "arrow_down",
-          disabled: idx === blocks.length - 1,
+          disabled: idx === blocks.length - 1 || (block.kind.type === "label" && Boolean(owners[idx] && folded.has(owners[idx]!))),
           onSelect: () => moveBlockDown(idx),
         },
         { type: "separator" },
@@ -267,9 +285,14 @@ export function ScenarioBlockList() {
     }
     const src = blocks[dragIdx];
     const tgt = blocks[targetIdx];
+    const srcOwner = owners[dragIdx];
     setDragIdx(null);
     setDropOverIdx(null);
     if (!src || !tgt) return;
+    if (src.kind.type === "label" && srcOwner && folded.has(srcOwner)) {
+      announce("접힌 라벨을 이동하려면 먼저 펼치세요");
+      return;
+    }
     const afterLine = dragIdx < targetIdx ? tgt.end_line : tgt.start_line - 1;
     void applyEdit(
       { op: "move", src_start: src.start_line, src_end: src.end_line, target_after_line: afterLine },
@@ -583,15 +606,31 @@ export function ScenarioBlockList() {
                 }`}
               >
                 <SilkIcon name={icon} size={11} />
-                {block.kind.type === "label" && <button className="win98-plain-btn" tabIndex={-1}
-                  aria-label={folded.has(idx) ? "라벨 펼치기" : "라벨 접기"} aria-expanded={!folded.has(idx)}
-                  onClick={e => {
-                    e.stopPropagation();
-                    selectBlock(idx);
-                    const next = new Set(folded);
-                    if (next.has(idx)) next.delete(idx); else next.add(idx);
-                    setFolded(next);
-                  }}>{folded.has(idx) ? "▸" : "▾"}</button>}
+                {block.kind.type === "label" && (() => {
+                  const labelKey = owners[idx] ?? block.kind.name;
+                  const isFolded = folded.has(labelKey);
+                  return (
+                    <button
+                      type="button"
+                      className="win98-plain-btn"
+                      tabIndex={-1}
+                      aria-label={isFolded ? "라벨 펼치기" : "라벨 접기"}
+                      aria-expanded={!isFolded}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        selectBlock(idx);
+                        setFolded((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(labelKey)) next.delete(labelKey);
+                          else next.add(labelKey);
+                          return next;
+                        });
+                      }}
+                    >
+                      {isFolded ? "▸" : "▾"}
+                    </button>
+                  );
+                })()}
                 {character?.color && <i className="shrink-0 w-2 h-2 rounded-full" style={{ background: character.color }} />}
                 <span className="truncate" title={character?.display_name ?? label}>{character?.display_name ?? label}</span>
               </span>
@@ -629,7 +668,7 @@ export function ScenarioBlockList() {
                     e.stopPropagation();
                     moveBlockDown(idx);
                   }}
-                  disabled={idx === blocks.length - 1}
+                  disabled={idx === blocks.length - 1 || (block.kind.type === "label" && Boolean(owners[idx] && folded.has(owners[idx]!)))}
                   className="win98-btn-compact !min-h-[16px] !px-0.5"
                   aria-label="아래로 이동"
                   title="아래로 이동 (Alt+↓)"

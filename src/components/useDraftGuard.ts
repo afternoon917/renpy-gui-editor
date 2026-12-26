@@ -53,9 +53,10 @@ export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: bo
         return;
       }
       if (isImeComposing(e)) return;
+      if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
       const mod = e.ctrlKey || e.metaKey;
       if (panel.current?.contains(e.target as Node) && !["F5", "F6"].includes(e.key)
-        && (!mod || ["a","c","v","x","y","z","enter","arrowleft","arrowright","backspace","delete"].includes(e.key.toLowerCase()))) return;
+        && (!mod || ["a","c","v","x","y","z","enter","arrowleft","arrowright","arrowup","arrowdown","home","end","backspace","delete"].includes(e.key.toLowerCase()))) return;
       if (["Control","Meta","Shift","Alt"].includes(e.key)) return;
       e.preventDefault();
       e.stopImmediatePropagation();

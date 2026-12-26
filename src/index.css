@@ -919,7 +919,7 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 .studio-toolbar button.win98-btn-compact { min-height: 28px !important; }
 .studio-toolbar [role="tab"] { min-width: 58px; font-weight: 600; }
 .studio-toolbar [role="tab"]:nth-child(2) { min-width: 92px; }
-.studio-toolbar .run-actions > button:first-child { width: 74px; }
+.studio-toolbar .run-actions > button:first-child { min-width: 74px; }
 .run-actions button[title^="실행 중지"] { background: var(--ui-danger) !important; color: white !important; }
 .studio-toolbar [aria-label^="레이아웃 프리셋"] > span:not(:last-child) {
   max-width: 84px; overflow: hidden; text-overflow: ellipsis;
@@ -941,7 +941,7 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
   .studio-toolbar [aria-label^="레이아웃 프리셋"] span { display: none; }
 }
 .pane-body { container: pane / inline-size; }
-.ui-pane-header > div:first-child > span:first-of-type { font-size: 12px; }
+.ui-pane-header .ui-pane-title { font-size: 12px; }
 .ui-pane-header button.ui-pane-hdr-btn {
   width: 24px; height: 24px; min-height: 24px; min-width: 24px; font-size: 15px;
 }
@@ -961,7 +961,7 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 [data-block-idx] { min-height: 28px; font-size: 12px; }
 [data-block-idx][data-kind="label"] { font-weight: bold; border-left: 3px solid var(--ui-accent); }
 [data-block-idx][aria-selected=true] { background: var(--ui-selection-bg); color: var(--ui-selection-text); }
-.block-badge { width: 66px; overflow: hidden; white-space: nowrap; }
+.block-badge { width: 72px; overflow: hidden; white-space: nowrap; }
 [data-tree-id^="lbl:"][aria-selected=true]:not(:hover) { color: var(--ui-accent); font-weight: bold; background: var(--ui-hover-bg); }
 @container pane (max-width: 365px) {
   .block-tools button[title$="추가"] { font-size: 0; gap: 0; min-width: 26px; }
@@ -978,9 +978,9 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
   [data-block-idx] > div:last-child { display: none; }
 }
 .studio-toolbar button[aria-label="명령 팔레트 열기"] > .ui-ms-icon { display: inline-block; }
-.studio-toolbar button[title="저장 (Ctrl+S)"] { width: 66px; }
-.studio-toolbar [role=tab] { width: 64px; }
-.studio-toolbar [role=tab]:nth-child(2) { width: 106px; }
+.studio-toolbar button[title="저장 (Ctrl+S)"] { min-width: 66px; }
+.studio-toolbar [role=tab] { min-width: 64px; }
+.studio-toolbar [role=tab]:nth-child(2) { min-width: 106px; }
 .block-tools button[title^="대사"] { font-size: 11px; gap: 3px; }
 .preview-viewport { container-type: size; }
 .preview-stage { width: min(100cqw, 177.778cqh); height: min(100cqh, 56.25cqw); }
@@ -1030,13 +1030,11 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 @container (max-width: 560px) {
   #settings-panel-theme [role=radiogroup] { grid-template-columns: minmax(0,1fr); }
 }
-.asset-grid { display:grid; gap:6px; grid-template-columns:repeat(auto-fill,minmax(min(100%,165px),1fr)); }
+.asset-grid { display:grid; gap:6px; grid-template-columns:repeat(auto-fill,minmax(min(100%,96px),1fr)); }
 [data-img-idx] { min-width:0; }
 [data-img-idx] > div:last-child { display:flex; flex-wrap:wrap; gap:2px; }
 [data-img-idx] > div:last-child button { flex:1; min-height:22px !important; }
 [data-img-idx]:is(:hover,:focus-within), [data-playing=true] { outline: 2px solid var(--ui-accent); outline-offset:-2px; }
-.block-badge { width: 72px; }
 @container pane (max-width: 300px) {
   [data-block-idx] > div:last-child { display:none; }
-  .block-badge { width: 66px; }
 }

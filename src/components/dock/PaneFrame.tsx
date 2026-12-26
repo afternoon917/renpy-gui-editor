@@ -231,7 +231,7 @@ export function PaneFrame({
         >
           <div className="flex items-center gap-1 min-w-0 flex-1">
             <SilkIcon name={meta.icon} size={12} />
-            <span className="font-bold text-[10.5px] truncate">{meta.title}</span>
+            <span className="ui-pane-title font-bold text-[12px] truncate">{meta.title}</span>
             {headerExtra}
           </div>
 

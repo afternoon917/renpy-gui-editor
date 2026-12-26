@@ -79,17 +79,11 @@ function PaneHeaderActions({ paneId }: { paneId: DockPaneId }) {
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
   const clearLogs = useEditorStore((s) => s.clearLogs);
   const wrap = useLayoutStore(s => s.wrapLines);
-  const maximized = useLayoutStore((s) => s.maximizedPane === "preview");
-  const toggleMaximize = useLayoutStore((s) => s.toggleMaximizePane);
-  if (paneId === "preview") {
-    return <button type="button" className="win98-plain-btn px-1 ui-row-hover" title="장면 크기 전환 (더블클릭)"
-      onClick={() => toggleMaximize("preview")}>{maximized ? "복원" : "확대"}</button>;
-  }
 
   if (paneId === "code") {
     return (
       <>
-      <button className="win98-plain-btn ui-pane-hdr-btn" aria-label="자동 줄바꿈" title="자동 줄바꿈" aria-pressed={wrap}
+      <button type="button" className="win98-plain-btn ui-pane-hdr-btn" aria-label="자동 줄바꿈" title="자동 줄바꿈" aria-pressed={wrap}
         onClick={useLayoutStore.getState().toggleWrap}>↵</button>
       <button
         type="button"
@@ -257,7 +251,7 @@ function TabsNodeView({ node }: { node: Extract<DockNode, { type: "tabs" }> }) {
             items: buildMenuItems(currentTabPane),
           });
         }}
-        className="ui-pane-header shrink-0 h-[25px] px-1 flex items-center justify-between gap-1 select-none"
+        className="ui-pane-header shrink-0 h-[28px] px-1 flex items-center justify-between gap-1 select-none"
       >
         <div role="tablist" aria-label="도킹 탭 그룹" className="flex items-center gap-0.5 min-w-0 flex-1 overflow-x-auto">
           {node.panes.map((p, idx) => {

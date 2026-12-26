@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { computeRovingIndex, isImeComposing } from "../../lib/a11y";
 import { getCssZoomFactor } from "../../lib/uiScale";
 import type { ContextMenuItem } from "../../store/uiOverlayStore";
@@ -179,61 +180,64 @@ export function MenuButton({
         {showCaret && <span className="text-[9px] leading-none opacity-80 ml-0.5">▾</span>}
       </button>
 
-      {open && (
-        <div
-          id={menuId}
-          ref={menuRef}
-          role="menu"
-          aria-label={ariaLabel}
-          onKeyDown={handleMenuKeyDown}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          style={{ left: coords.x, top: coords.y }}
-          className="ui-menu fixed z-[100] min-w-[196px] max-w-[300px] max-h-[82vh] overflow-y-auto py-1"
-        >
-          {items.map((item, idx) => {
-            if (!isActionItem(item)) {
-              return <div key={`sep-${idx}`} role="separator" className="ui-menu-sep my-1" />;
-            }
-            runningIdx += 1;
-            const thisIdx = runningIdx;
-            const role = item.checked !== undefined ? "menuitemcheckbox" : "menuitem";
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role={role}
-                aria-checked={item.checked}
-                aria-disabled={item.disabled || undefined}
-                tabIndex={thisIdx === activeIdx ? 0 : -1}
-                onMouseEnter={() => {
-                  if (!item.disabled) setActiveIdx(thisIdx);
-                }}
-                onClick={() => {
-                  if (item.disabled) return;
-                  closeAndRestore();
-                  item.onSelect();
-                }}
-                className={`ui-menu-item w-full text-left flex items-center gap-2 px-2.5 py-1 text-[11px] ${
-                  thisIdx === activeIdx ? "is-active" : ""
-                } ${item.disabled ? "opacity-45 cursor-default" : ""} ${item.danger ? "text-[var(--ui-danger)]" : ""}`}
-              >
-                <span className="w-4 flex items-center justify-center shrink-0">
-                  {item.checked !== undefined ? (
-                    item.checked ? <SilkIcon name="accept" size={12} /> : null
-                  ) : item.icon ? (
-                    <SilkIcon name={item.icon} size={13} />
-                  ) : null}
-                </span>
-                <span className="flex-1 truncate">{item.label}</span>
-                {item.shortcut && <kbd className="ui-menu-kbd shrink-0 font-mono text-[9.5px] opacity-80">{item.shortcut}</kbd>}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            id={menuId}
+            ref={menuRef}
+            role="menu"
+            aria-label={ariaLabel}
+            onKeyDown={handleMenuKeyDown}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            style={{ left: coords.x, top: coords.y }}
+            className="ui-menu fixed z-[100] min-w-[196px] max-w-[300px] max-h-[82vh] overflow-y-auto py-1"
+          >
+            {items.map((item, idx) => {
+              if (!isActionItem(item)) {
+                return <div key={`sep-${idx}`} role="separator" className="ui-menu-sep my-1" />;
+              }
+              runningIdx += 1;
+              const thisIdx = runningIdx;
+              const role = item.checked !== undefined ? "menuitemcheckbox" : "menuitem";
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role={role}
+                  aria-checked={item.checked}
+                  aria-disabled={item.disabled || undefined}
+                  tabIndex={thisIdx === activeIdx ? 0 : -1}
+                  onMouseEnter={() => {
+                    if (!item.disabled) setActiveIdx(thisIdx);
+                  }}
+                  onClick={() => {
+                    if (item.disabled) return;
+                    closeAndRestore();
+                    item.onSelect();
+                  }}
+                  className={`ui-menu-item w-full text-left flex items-center gap-2 px-2.5 py-1 text-[11px] ${
+                    thisIdx === activeIdx ? "is-active" : ""
+                  } ${item.disabled ? "opacity-45 cursor-default" : ""} ${item.danger ? "text-[var(--ui-danger)]" : ""}`}
+                >
+                  <span className="w-4 flex items-center justify-center shrink-0">
+                    {item.checked !== undefined ? (
+                      item.checked ? <SilkIcon name="accept" size={12} /> : null
+                    ) : item.icon ? (
+                      <SilkIcon name={item.icon} size={13} />
+                    ) : null}
+                  </span>
+                  <span className="flex-1 truncate">{item.label}</span>
+                  {item.shortcut && <kbd className="ui-menu-kbd shrink-0 font-mono text-[9.5px] opacity-80">{item.shortcut}</kbd>}
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

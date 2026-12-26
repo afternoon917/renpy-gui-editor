@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   type Viewport,
@@ -68,12 +68,28 @@ const viewports = new Map<string, Viewport>();
 function FlowGraphInner() {
   const { graph, activeFile, cursorLine, projectIndex, uiTheme, openFile, refreshGraph, setWorkspace, setStatus } = useEditorStore();
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
-  const { fitView, zoomIn, zoomOut } = useReactFlow();
+  const { fitView, zoomIn, zoomOut, setViewport } = useReactFlow();
   const project = projectIndex?.root_path ?? "";
+  const prevProjectRef = useRef(project);
   const [initial] = useState(() => viewports.get(project));
   const [scale, setScale] = useState(initial?.zoom ?? 1);
   const [selection, setSelection] = useState<string>();
   const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    if (prevProjectRef.current === project) return;
+    prevProjectRef.current = project;
+    setSelection(undefined);
+    setQuery("");
+    const saved = viewports.get(project);
+    if (saved) {
+      setScale(saved.zoom);
+      void setViewport(saved);
+    } else {
+      setScale(1);
+      void fitView({ duration: 200 });
+    }
+  }, [project, fitView, setViewport]);
   const current = graph?.nodes.filter(n => n.file === activeFile && n.line <= cursorLine && !n.missing)
     .sort((a,b) => b.line - a.line)[0]?.id;
   const selected = selection ?? current;
@@ -203,10 +219,10 @@ function FlowGraphInner() {
               }
             }} />
           {query && <span role="status">{matches.length}건</span>}
-          <button className="win98-btn-compact" disabled={!current} onClick={() => current && center(current)}>현재 라벨</button>
-          <button className="win98-btn-compact" title="축소" onClick={() => void zoomOut()}>−</button>
+          <button type="button" className="win98-btn-compact" disabled={!current} onClick={() => current && center(current)}>현재 라벨</button>
+          <button type="button" className="win98-btn-compact" title="축소" onClick={() => void zoomOut()}>−</button>
           <span className="w-10 text-center">{Math.round(scale*100)}%</span>
-          <button className="win98-btn-compact" title="확대" onClick={() => void zoomIn()}>+</button>
+          <button type="button" className="win98-btn-compact" title="확대" onClick={() => void zoomIn()}>+</button>
           <button type="button" className="win98-btn-compact" onClick={() => void fitView({ duration: 200 })}>
             맞춤 (F)
           </button>

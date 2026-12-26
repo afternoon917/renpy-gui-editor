@@ -506,7 +506,7 @@ export function SettingsModal() {
               )}
 
               <div className="flex items-center gap-2 flex-wrap">
-                <button className="win98-btn-compact" onClick={() => {
+                <button type="button" className="win98-btn-compact" onClick={() => {
                   setCheck("확인 중…");
                   void checkEngine(draft).then(setCheck).catch(e => setCheck(String(e)));
                 }}>엔진 경로 확인</button>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { autocompletion, type CompletionContext } from "@codemirror/autocomplete";
 import {
   defaultKeymap,
@@ -669,62 +670,65 @@ export function CodeEditor() {
       <div ref={containerRef} className="win98-inset flex-1 min-h-0 overflow-hidden" />
 
       {/* Smart Asset Drop Recommendation APG Menu */}
-      {pendingDrop && (
-        <div
-          ref={dropMenuRef}
-          role="menu"
-          aria-label={`L${pendingDrop.line} 아래에 ${pendingDrop.assetName} 삽입`}
-          onKeyDown={onDropMenuKeyDown}
-          style={{ left: pendingDrop.x, top: pendingDrop.y, maxHeight: "340px" }}
-          className="ui-menu fixed z-[100] w-[324px] flex flex-col overflow-hidden"
-        >
-          <div className="px-2.5 py-1.5 border-b border-[var(--ui-border)] flex items-center justify-between gap-2 text-[10.5px] font-bold bg-[var(--ui-subbar-bg)] text-[var(--ui-subbar-text)] shrink-0">
-            <span className="inline-flex items-center gap-1 truncate">
-              <SilkIcon name="wand" size={12} />
-              <span className="truncate">L{pendingDrop.line} 아래에 &apos;{pendingDrop.assetName}&apos; 삽입</span>
-            </span>
-            <button
-              type="button"
-              aria-label="닫기"
-              onClick={() => {
-                setPendingDrop(null);
-                viewRef.current?.focus();
-              }}
-              className="win98-plain-btn px-1 text-[12px] leading-none"
-            >
-              ×
-            </button>
-          </div>
-          <div className="p-1 space-y-0.5 overflow-y-auto flex-1 min-h-0">
-            {pendingDrop.suggestions.map((sug, idx) => (
+      {pendingDrop &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={dropMenuRef}
+            role="menu"
+            aria-label={`L${pendingDrop.line} 아래에 ${pendingDrop.assetName} 삽입`}
+            onKeyDown={onDropMenuKeyDown}
+            style={{ left: pendingDrop.x, top: pendingDrop.y, maxHeight: "340px" }}
+            className="ui-menu fixed z-[100] w-[324px] flex flex-col overflow-hidden"
+          >
+            <div className="px-2.5 py-1.5 border-b border-[var(--ui-border)] flex items-center justify-between gap-2 text-[10.5px] font-bold bg-[var(--ui-subbar-bg)] text-[var(--ui-subbar-text)] shrink-0">
+              <span className="inline-flex items-center gap-1 truncate">
+                <SilkIcon name="wand" size={12} />
+                <span className="truncate">L{pendingDrop.line} 아래에 &apos;{pendingDrop.assetName}&apos; 삽입</span>
+              </span>
               <button
-                key={sug.title}
                 type="button"
-                role="menuitem"
-                tabIndex={idx === activeDropIdx ? 0 : -1}
-                onMouseEnter={() => setActiveDropIdx(idx)}
-                onClick={() => applyDropSuggestion(sug)}
-                className={`ui-menu-item w-full text-left px-2 py-1.5 flex flex-col gap-0.5 rounded-sm ${
-                  idx === activeDropIdx ? "is-active" : ""
-                }`}
+                aria-label="닫기"
+                onClick={() => {
+                  setPendingDrop(null);
+                  viewRef.current?.focus();
+                }}
+                className="win98-plain-btn px-1 text-[12px] leading-none"
               >
-                <div className="text-[10.5px] font-bold flex items-center justify-between gap-2 w-full">
-                  <span className="truncate">
-                    {idx + 1}. {sug.title}
-                  </span>
-                  <span className="text-[9px] font-normal opacity-80 shrink-0">{sug.desc}</span>
-                </div>
-                <pre className="text-[9.5px] font-mono opacity-90 whitespace-nowrap overflow-hidden text-ellipsis w-full">
-                  {sug.code.trim()}
-                </pre>
+                ×
               </button>
-            ))}
-          </div>
-          <div className="px-2 py-1 border-t border-[var(--ui-border)] text-[9.5px] ui-muted text-right shrink-0">
-            ↑↓ / 1–5 선택 · Enter 삽입 · Esc 취소
-          </div>
-        </div>
-      )}
+            </div>
+            <div className="p-1 space-y-0.5 overflow-y-auto flex-1 min-h-0">
+              {pendingDrop.suggestions.map((sug, idx) => (
+                <button
+                  key={sug.title}
+                  type="button"
+                  role="menuitem"
+                  tabIndex={idx === activeDropIdx ? 0 : -1}
+                  onMouseEnter={() => setActiveDropIdx(idx)}
+                  onClick={() => applyDropSuggestion(sug)}
+                  className={`ui-menu-item w-full text-left px-2 py-1.5 flex flex-col gap-0.5 rounded-sm ${
+                    idx === activeDropIdx ? "is-active" : ""
+                  }`}
+                >
+                  <div className="text-[10.5px] font-bold flex items-center justify-between gap-2 w-full">
+                    <span className="truncate">
+                      {idx + 1}. {sug.title}
+                    </span>
+                    <span className="text-[9px] font-normal opacity-80 shrink-0">{sug.desc}</span>
+                  </div>
+                  <pre className="text-[9.5px] font-mono opacity-90 whitespace-nowrap overflow-hidden text-ellipsis w-full">
+                    {sug.code.trim()}
+                  </pre>
+                </button>
+              ))}
+            </div>
+            <div className="px-2 py-1 border-t border-[var(--ui-border)] text-[9.5px] ui-muted text-right shrink-0">
+              ↑↓ / 1–5 선택 · Enter 삽입 · Esc 취소
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

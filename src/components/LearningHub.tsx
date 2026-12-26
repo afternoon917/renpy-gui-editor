@@ -362,9 +362,9 @@ export function LearningHub() {
       </div>
 
       <div className="flex items-center gap-2 px-2">
-        <button className="win98-btn-compact" disabled={tab === "structure"} onClick={() => setTab(tab === "guide" ? "syntax" : "structure")}>← 이전 단계</button>
+        <button type="button" className="win98-btn-compact" disabled={tab === "structure"} onClick={() => setTab(tab === "guide" ? "syntax" : "structure")}>← 이전 단계</button>
         <progress className="flex-1" value={progressPct} max={100} aria-label="사용법 체크리스트 진도" />
-        <button className="win98-btn-compact" disabled={tab === "guide"} onClick={() => setTab(tab === "structure" ? "syntax" : "guide")}>다음 단계 →</button>
+        <button type="button" className="win98-btn-compact" disabled={tab === "guide"} onClick={() => setTab(tab === "structure" ? "syntax" : "guide")}>다음 단계 →</button>
       </div>
       <div
         ref={reader}
@@ -539,7 +539,7 @@ export function LearningHub() {
                           샘플에서 보기 ({lesson.sampleFile}:{lesson.sampleLine})
                         </span>
                       </button>
-                      <button className="win98-btn-compact" onClick={() => void navigator.clipboard.writeText(lesson.code)
+                      <button type="button" className="win98-btn-compact" onClick={() => void navigator.clipboard.writeText(lesson.code)
                         .then(() => useEditorStore.getState().setStatus("예시 코드를 복사했습니다."))
                         .catch(() => useEditorStore.getState().setStatus("복사할 수 없습니다."))}>코드 복사</button>
                       <button
@@ -718,7 +718,7 @@ export function LearningHub() {
             <span className="flex items-center gap-1.5">
               <SilkIcon name="information" size={12} />
               <span>
-                테마: <b>Blades</b> · <b>Spectrum</b> · <b>7.css</b> · <b>98.css</b> · <b>PSone.css</b> · <b>PaperCSS</b> · <b>ds.css</b> · 아이콘: <b>famfamfam-silk</b> (CC BY 2.5) · 샘플: <b>The Question</b>
+                테마: <b>Blades</b> · <b>Spectrum</b> · <b>7.css</b> · <b>98.css</b> · <b>PSone.css</b> · <b>PaperCSS</b> · <b>ds.css</b> · 아이콘: <b>Material Symbols</b> · <b>famfamfam-silk</b> (CC BY 2.5) · 샘플: <b>The Question</b>
               </span>
             </span>
             <span>Ren&apos;Py Studio</span>

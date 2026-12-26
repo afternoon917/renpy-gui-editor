@@ -846,6 +846,8 @@ export function AssetSidebar() {
 
   const audioList = (projectIndex?.audio ?? []).filter(a => a.rel_path.toLowerCase().includes(term));
 
+  const showingCharDetail = sidebarTab === "characters" && Boolean(selectedChar);
+
   const onSidebarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e) || isTextInputElement(e.target)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -855,10 +857,9 @@ export function AssetSidebar() {
       const targetTab = keyMap[e.key];
       setSidebarTab(targetTab);
       window.setTimeout(() => tabRefs.current[targetTab]?.focus(), 0);
-    } else if (e.key === "/") {
+    } else if (e.key === "/" && !showingCharDetail) {
       e.preventDefault();
-      setSidebarTab("images");
-      window.setTimeout(() => searchInputRef.current?.focus(), 20);
+      window.setTimeout(() => searchInputRef.current?.focus(), 0);
     }
   };
 
@@ -1066,32 +1067,30 @@ export function AssetSidebar() {
         role="tabpanel"
         aria-labelledby={`sidebar-tab-${sidebarTab}`}
         onContextMenu={onPanelContextMenu}
-        onKeyDown={(e) => {
-          if (e.key === "/" && !isTextInputElement(e.target) && !isImeComposing(e)) {
-            e.preventDefault();
-            searchInputRef.current?.focus();
-          }
-        }}
         className="flex-1 min-h-0 overflow-y-auto win98-inset p-1.5 space-y-1.5"
       >
-        <div className="flex items-center gap-1">
-          <SilkIcon name="magnifier" size={14} />
-          <input ref={searchInputRef} type="search" aria-label="탐색기 검색" value={query}
-            onChange={e => setQuery(e.target.value)}
-            onKeyDown={e => {
-              if (isImeComposing(e)) return;
-              if (e.key === "Escape") { e.stopPropagation(); setQuery(""); }
-              if (e.key === "ArrowDown") {
-                e.preventDefault();
-                bodyRef.current?.querySelector<HTMLElement>('[role=treeitem],[role=option]')?.focus();
-              }
-            }}
-            placeholder={sidebarTab === "files" ? "파일·라벨 검색" : sidebarTab === "images" ? "태그 검색" : "이름 검색"}
-            className="flex-1 min-w-0 h-6 px-1.5" />
-        </div>
-        {((sidebarTab === "files" && !mainScripts.length && !tlScripts.length) ||
-          (sidebarTab === "audio" && !audioList.length) || (sidebarTab === "characters" && !filteredChars.length)) &&
-          <p className="ui-muted p-1">{term ? "검색 결과가 없습니다." : "항목이 없습니다."}</p>}
+        {!showingCharDetail && (
+          <>
+            <div className="flex items-center gap-1">
+              <SilkIcon name="magnifier" size={14} />
+              <input ref={searchInputRef} type="search" aria-label="탐색기 검색" value={query}
+                onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => {
+                  if (isImeComposing(e)) return;
+                  if (e.key === "Escape") { e.stopPropagation(); setQuery(""); }
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    bodyRef.current?.querySelector<HTMLElement>('[role=treeitem],[role=option]')?.focus();
+                  }
+                }}
+                placeholder={sidebarTab === "files" ? "파일·라벨 검색" : sidebarTab === "images" ? "태그 검색" : "이름 검색"}
+                className="flex-1 min-w-0 h-6 px-1.5" />
+            </div>
+            {((sidebarTab === "files" && !mainScripts.length && !tlScripts.length) ||
+              (sidebarTab === "audio" && !audioList.length) || (sidebarTab === "characters" && !filteredChars.length)) &&
+              <p className="ui-muted p-1">{term ? "검색 결과가 없습니다." : "항목이 없습니다."}</p>}
+          </>
+        )}
 
         {sidebarTab === "files" && (
           <div className="space-y-1.5">
@@ -1488,7 +1487,7 @@ export function AssetSidebar() {
             </div>
 
             <div className="flex items-center gap-2">
-              <button className="win98-btn-compact" aria-pressed={grid} onClick={() => setGrid(!grid)}>{grid ? "목록" : "격자"}</button>
+              <button type="button" className="win98-btn-compact" aria-pressed={grid} onClick={() => setGrid(!grid)}>{grid ? "목록" : "격자"}</button>
               <input aria-label="썸네일 높이" title="썸네일 높이" type="range" min={48} max={180} step={4}
                 className="min-w-0 flex-1" value={thumbHeight} onChange={e => setThumbHeight(Number(e.target.value))} />
             </div>

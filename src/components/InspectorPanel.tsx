@@ -259,7 +259,6 @@ export function InspectorPanel() {
   };
 
   const onPanelContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (editing) return;
     if (isTextInputElement(e.target)) return; // Let global text-edit menu handle inputs/textareas
     e.preventDefault();
     const curIdx = selectedBlockIndex ?? 0;
@@ -273,6 +272,7 @@ export function InspectorPanel() {
           label: "변경사항 적용",
           shortcut: "Ctrl+Enter",
           icon: "accept",
+          disabled: !editing || busy,
           onSelect: () => void applyDraft(),
         },
         {
@@ -280,6 +280,7 @@ export function InspectorPanel() {
           label: "변경사항 되돌리기",
           shortcut: "Esc",
           icon: "arrow_undo",
+          disabled: !editing || busy,
           onSelect: () => {
             resetDrafts();
             announce("변경 사항을 되돌렸습니다");
@@ -307,6 +308,7 @@ export function InspectorPanel() {
           id: "insp-raw",
           label: rawOpen ? "원본 코드 편집 접기" : "원본 코드 편집 펼치기",
           icon: "page_code",
+          disabled: Boolean(editing) || busy,
           onSelect: () => setRawOpen((v) => !v),
         },
         {
@@ -620,7 +622,7 @@ export function InspectorPanel() {
         <div className="border border-[var(--ui-border)] rounded bg-[var(--ui-surface)] overflow-hidden">
           <button
             type="button"
-            disabled={editing === "form" || busy}
+            disabled={Boolean(editing) || busy}
             aria-expanded={rawOpen}
             aria-controls="inspector-raw-patch"
             onClick={() => setRawOpen((v) => !v)}
@@ -652,16 +654,16 @@ export function InspectorPanel() {
       {error && <p role="alert" className="text-[var(--ui-danger)] p-1">{error}</p>}
       <div className="flex flex-wrap items-center justify-end gap-1 border-t border-[var(--ui-border)] p-1">
         {editing && <span role="status" className="mr-auto text-[var(--ui-accent)]">● 수정 중</span>}
-        <button className="win98-btn-compact" disabled={!editing || busy} onClick={resetDrafts} title="되돌리기 (Esc)">되돌리기</button>
-        <button className="win98-btn-compact win98-btn-primary" disabled={!editing || busy} onClick={() => void applyDraft()} title="적용 (Ctrl+Enter)">적용 Ctrl+↵</button>
+        <button type="button" className="win98-btn-compact" disabled={!editing || busy} onClick={resetDrafts} title="되돌리기 (Esc)">되돌리기</button>
+        <button type="button" className="win98-btn-compact win98-btn-primary" disabled={!editing || busy} onClick={() => void applyDraft()} title="적용 (Ctrl+Enter)">적용 Ctrl+↵</button>
       </div>
       <dialog ref={guard.dialog} className="draft-dialog" aria-label="미적용 변경 사항" onCancel={() => guard.finish(false)}>
         <strong>수정한 내용을 스크립트에 적용할까요?</strong>
         <p className="my-3">L{block.start_line} · 버리면 입력한 내용이 사라집니다.</p>
         <div className="flex justify-end gap-2">
-          <button disabled={busy} className="win98-btn-compact" onClick={() => guard.finish(false)}>취소</button>
-          <button disabled={busy} className="win98-btn-compact" onClick={() => { resetDrafts(); guard.finish(true); }}>버리기</button>
-          <button disabled={busy} className="win98-btn-compact win98-btn-primary" onClick={() => void applyDraft()}>적용</button>
+          <button type="button" disabled={busy} className="win98-btn-compact" onClick={() => guard.finish(false)}>취소</button>
+          <button type="button" disabled={busy} className="win98-btn-compact" onClick={() => { resetDrafts(); guard.finish(true); }}>버리기</button>
+          <button type="button" disabled={busy} className="win98-btn-compact win98-btn-primary" onClick={() => void applyDraft()}>적용</button>
         </div>
       </dialog>
     </div>

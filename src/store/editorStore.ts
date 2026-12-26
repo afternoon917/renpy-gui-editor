@@ -77,7 +77,7 @@ interface EditorState {
   init: () => Promise<void>;
   openProjectPath: (path: string) => Promise<void>;
   openSample: () => Promise<void>;
-  openFile: (relPath: string, jumpLine?: number) => Promise<void>;
+  openFile: (relPath: string, jumpLine?: number, force?: boolean) => Promise<void>;
   createNewScript: (relPath: string, initialContent: string) => Promise<boolean>;
   importProjectAssets: (kind: "image" | "audio", targetSubdir: string, browserFiles?: File[]) => Promise<number>;
   updateCharacterDef: (
@@ -254,7 +254,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  openFile: async (relPath: string, jumpLine?: number) => {
+  openFile: async (relPath: string, jumpLine?: number, force = false) => {
     const idx = get().projectIndex;
     if (!idx) return;
     if (get().activeFile === relPath && get().dirty) {
@@ -262,7 +262,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (jumpLine) get().setCursorLine(jumpLine);
       return;
     }
-    if (get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 다른 파일을 열까요?")) return;
+    if (!force && get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 다른 파일을 열까요?")) return;
     const file = await api.readScriptFile(idx.root_path, relPath);
     const targetLine = jumpLine ?? 1;
     const matchIdx = file.blocks.findIndex((b) => targetLine >= b.start_line && targetLine <= b.end_line);
@@ -287,6 +287,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   createNewScript: async (relPath: string, initialContent: string) => {
     const idx = get().projectIndex;
     if (!idx) return false;
+    if (get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 새 파일을 생성할까요?")) {
+      return false;
+    }
     try {
       const created = await api.createScriptFile(idx.root_path, relPath, initialContent);
       set((s) => ({
@@ -294,7 +297,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         statusMessage: `새 파일 생성됨: ${created.rel_path}`,
       }));
       await get().refreshProjectIndex();
-      await get().openFile(created.rel_path, 1);
+      await get().openFile(created.rel_path, 1, true);
       await get().refreshGraph();
       return true;
     } catch (e) {

@@ -66,5 +66,5 @@ pnpm tauri dev    # 데스크톱 개발 모드
 ## 오픈소스 출처
 
 - UI 테마: [`@spectrum-web-components/styles`](https://github.com/adobe/spectrum-web-components) (Apache-2.0), [`@sveti/blades`](https://github.com/open-sveti/blades) (MIT), [`7.css`](https://github.com/khang-nd/7.css) (MIT), [`98.css`](https://jdan.github.io/98.css/) (MIT), [`PSone.css`](https://github.com/micah5/PSone.css) (MIT), [`papercss`](https://github.com/papercss/papercss) (ISC), [`@spiritov/ds.css`](https://github.com/spiritov/ds.css) (ISC)
-- 아이콘: [FAMFAMFAM Silk Icons](https://github.com/legacy-icons/famfamfam-silk) (CC BY 2.5, Mark James)
+- 아이콘: [Google Material Symbols](https://fonts.google.com/icons) (Apache-2.0, Blades · Spectrum 테마), [FAMFAMFAM Silk Icons](https://github.com/legacy-icons/famfamfam-silk) (CC BY 2.5, Mark James, 레트로 테마)
 - 기본 샘플 프로젝트: Ren'Py 8.6.2 공식 예제 **`The Question`**

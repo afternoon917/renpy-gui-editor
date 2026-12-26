@@ -122,9 +122,9 @@ export function ConsolePane() {
     <>
     <div className="flex items-center gap-2 px-2 py-1">
       <label className="inline-flex items-center gap-1"><input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} />자동 스크롤</label>
-      <button className="win98-btn-compact" disabled={!logs.length} onClick={() => void navigator.clipboard.writeText(logs.map(l => l.line).join("\n"))
+      <button type="button" className="win98-btn-compact" disabled={!logs.length} onClick={() => void navigator.clipboard.writeText(logs.map(l => l.line).join("\n"))
         .then(() => setStatus("로그를 복사했습니다.")).catch(() => setStatus("로그 복사에 실패했습니다."))}>전체 복사</button>
-      <button className="win98-btn-compact" disabled={!logs.length} onClick={clearLogs}>비우기</button>
+      <button type="button" className="win98-btn-compact" disabled={!logs.length} onClick={clearLogs}>비우기</button>
     </div>
     <div ref={output}
       id="run-console-drawer"
@@ -316,7 +316,7 @@ export function StatusBar() {
           {logs.length > 0 && <span className="font-mono opacity-80">({logs.length})</span>}
         </button>
 
-        {errors + warnings > 0 && <button className="win98-plain-btn shrink-0" onClick={() => useLayoutStore.getState().ensurePaneVisible("console")}
+        {errors + warnings > 0 && <button type="button" className="win98-plain-btn shrink-0" onClick={() => useLayoutStore.getState().ensurePaneVisible("console")}
           title="로그에서 오류·경고 문구가 있는 줄 수">오류 {errors} · 경고 {warnings}</button>}
         {running && (
           <span className="px-1.5 py-0.5 bg-[var(--ui-success)] text-white text-[9.5px] font-bold rounded-sm shrink-0">

@@ -273,6 +273,9 @@ impl RenpyRunner {
 #[tauri::command]
 pub fn check_engine(settings: EditorSettings) -> Result<String, String> {
     let path = if settings.engine_mode == "sdk_exe" {
+        if settings.sdk_exe_path.trim().is_empty() {
+            return Err("Ren'Py SDK 실행 파일(renpy.exe) 경로를 지정하세요.".into());
+        }
         let path = clean_path_str(&settings.sdk_exe_path);
         if path.is_dir() {
             path.join(if cfg!(windows) { "renpy.exe" } else { "renpy.sh" })
