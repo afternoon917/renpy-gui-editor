@@ -23,6 +23,8 @@ export function Toolbar() {
     uiTheme,
     setWorkspace,
     openSettings,
+    setNewProjectOpen,
+    openExportModal,
     toggleLightDark,
     openProjectPath,
     openSample,
@@ -106,6 +108,29 @@ export function Toolbar() {
   };
 
   const fileMenuItems = [
+    {
+      id: "new-project",
+      label: "새 프로젝트 만들기...",
+      shortcut: "Ctrl+Shift+N",
+      icon: "folder_palette" as const,
+      onSelect: () => setNewProjectOpen(true),
+    },
+    {
+      id: "project-settings",
+      label: "프로젝트 설정 (options.rpy)...",
+      icon: "cog" as const,
+      disabled: !projectIndex,
+      onSelect: () => openExportModal("metadata"),
+    },
+    {
+      id: "export-game",
+      label: "게임으로 내보내기...",
+      shortcut: "Ctrl+Shift+E",
+      icon: "folder_go" as const,
+      disabled: !projectIndex,
+      onSelect: () => openExportModal("sdk"),
+    },
+    { type: "separator" as const },
     {
       id: "new-script",
       label: "새 스크립트 파일...",
@@ -228,6 +253,14 @@ export function Toolbar() {
       icon: "shield" as const,
       disabled: !projectIndex || running,
       onSelect: () => void lintGame(),
+    },
+    {
+      id: "run-export-game",
+      label: "게임으로 내보내기 / 배포판 빌드...",
+      shortcut: "Ctrl+Shift+E",
+      icon: "folder_go" as const,
+      disabled: !projectIndex,
+      onSelect: () => openExportModal("sdk"),
     },
     { type: "separator" as const },
     {

@@ -237,3 +237,87 @@ export interface LogEntry {
   stream: "stdout" | "stderr" | "system";
   line: string;
 }
+
+export type ExportModalTab = "sdk" | "metadata" | "zip";
+
+export interface NewProjectOptions {
+  parent_dir: string;
+  folder_name: string;
+  game_title: string;
+  build_name: string;
+  version: string;
+  language: "korean" | "english" | "japanese";
+  resolution_width: number;
+  resolution_height: number;
+  theme_mode: "dark" | "light";
+  accent_color: string;
+  template: "starter" | "multichapter" | "blank";
+  has_sound: boolean;
+  has_music: boolean;
+  has_voice: boolean;
+  about_text: string;
+  custom_font_path: string | null;
+}
+
+export interface ProjectBuildConfig {
+  game_title: string;
+  build_name: string;
+  version: string;
+  save_directory: string;
+  about_text: string;
+  has_sound: boolean;
+  has_music: boolean;
+  has_voice: boolean;
+  archive_images: boolean;
+  archive_audio: boolean;
+  archive_scripts: boolean;
+  resolution_width: number;
+  resolution_height: number;
+  has_options_rpy: boolean;
+  has_gui_rpy: boolean;
+  has_android_config: boolean;
+  validation_warnings: string[];
+}
+
+export interface SdkExportCapabilities {
+  sdk_root: string | null;
+  cli_executable: string | null;
+  can_distribute_desktop: boolean;
+  has_web_support: boolean;
+  has_android_support: boolean;
+  summary: string;
+}
+
+export interface ExportGameRequest {
+  project_root: string;
+  destination_dir: string;
+  sdk_path_override: string | null;
+  packages: string[];
+  build_web: boolean;
+  build_android: boolean;
+  android_bundle: boolean;
+  run_lint_first: boolean;
+  run_add_from: boolean;
+  no_archive: boolean;
+  no_update: boolean;
+}
+
+export interface ExportArtifactEntry {
+  name: string;
+  path: string;
+  size_bytes: number;
+}
+
+export interface ExportDoneEvent {
+  success: boolean;
+  code: number | null;
+  destination_dir: string;
+  artifacts: ExportArtifactEntry[];
+  message: string;
+}
+
+export interface ZipExportResult {
+  output_path: string;
+  file_count: number;
+  size_bytes: number;
+}

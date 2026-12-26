@@ -1,17 +1,28 @@
 mod runner;
 
-use std::fs;
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Mutex;
 
 use renpy_editor_core::{
-    apply_edit_patch, build_flow_graph, evaluate_scene_state, parse_script, read_text_lossy,
-    resolve_game_dir, sanitize_rel_path, scan_project, strip_windows_verbatim_prefix,
-    unique_dest_path, BlockEditPatch, FlowGraph, ProjectIndex, SceneState, ScriptBlock,
+    apply_edit_patch, build_flow_graph, evaluate_scene_state, parse_script,
+    read_project_build_config as core_read_build_config, read_text_lossy, resolve_game_dir,
+    sanitize_rel_path, scaffold_new_project, scan_project, strip_windows_verbatim_prefix,
+    unique_dest_path, update_project_build_config as core_update_build_config, BlockEditPatch,
+    FlowGraph, NewProjectOptions, ProjectBuildConfig, ProjectIndex, SceneState, ScriptBlock,
 };
-use runner::{EditorSettings, RenpyRunner};
+use runner::{
+    clean_path_str, inspect_sdk_capabilities, list_dir_artifacts, run_sdk_generate_gui,
+    EditorSettings, ExportArtifactEntry, ExportGameRequest, RenpyRunner, SdkExportCapabilities,
+    ZipExportResult,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
+use walkdir::WalkDir;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
 
 struct AppState {
     settings: Mutex<EditorSettings>,
@@ -55,8 +66,7 @@ fn open_project(app: AppHandle, path: String) -> Result<ProjectIndex, String> {
     Ok(index)
 }
 
-#[tauri::command]
-fn open_sample_project(app: AppHandle) -> Result<ProjectIndex, String> {
+fn find_bundled_sample_dir(app: &AppHandle) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(res_dir) = app.path().resource_dir() {
         candidates.push(res_dir.join("sample-project"));
@@ -68,13 +78,19 @@ fn open_sample_project(app: AppHandle) -> Result<ProjectIndex, String> {
     }
     for cand in candidates {
         if cand.join("game").is_dir() {
-            let canonical = strip_windows_verbatim_prefix(&cand.canonicalize().unwrap_or(cand));
-            let index = scan_project(&canonical)?;
-            allow_project_assets(&app, &index.root_path);
-            return Ok(index);
+            return Some(strip_windows_verbatim_prefix(&cand.canonicalize().unwrap_or(cand)));
         }
     }
-    Err("내장 샘플 프로젝트(sample-project)를 찾을 수 없습니다.".to_string())
+    None
+}
+
+#[tauri::command]
+fn open_sample_project(app: AppHandle) -> Result<ProjectIndex, String> {
+    let sample_dir = find_bundled_sample_dir(&app)
+        .ok_or_else(|| "내장 샘플 프로젝트(sample-project)를 찾을 수 없습니다.".to_string())?;
+    let index = scan_project(&sample_dir)?;
+    allow_project_assets(&app, &index.root_path);
+    Ok(index)
 }
 
 #[tauri::command]
@@ -301,6 +317,206 @@ fn stop_renpy_project(app: AppHandle, state: State<'_, AppState>) -> Result<(), 
     state.runner.stop(&app)
 }
 
+#[tauri::command]
+fn create_new_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    options: NewProjectOptions,
+    use_sdk_generate_gui: bool,
+) -> Result<ProjectIndex, String> {
+    let sample_dir = find_bundled_sample_dir(&app);
+    let index = scaffold_new_project(&options, sample_dir.as_deref())?;
+    if use_sdk_generate_gui {
+        let settings = state
+            .settings
+            .lock()
+            .map_err(|_| "설정 락 획득 실패")?
+            .clone();
+        let _ = run_sdk_generate_gui(&app, &settings, Path::new(&index.root_path), &options);
+    }
+    allow_project_assets(&app, &index.root_path);
+    Ok(index)
+}
+
+#[tauri::command]
+fn read_project_build_config(project_root: String) -> Result<ProjectBuildConfig, String> {
+    core_read_build_config(Path::new(&project_root))
+}
+
+#[tauri::command]
+fn save_project_build_config(
+    project_root: String,
+    config: ProjectBuildConfig,
+) -> Result<ProjectBuildConfig, String> {
+    core_update_build_config(Path::new(&project_root), &config)
+}
+
+#[tauri::command]
+fn inspect_export_sdk(
+    state: State<'_, AppState>,
+    sdk_path_override: Option<String>,
+) -> Result<SdkExportCapabilities, String> {
+    let settings = state
+        .settings
+        .lock()
+        .map_err(|_| "설정 락 획득 실패")?
+        .clone();
+    Ok(inspect_sdk_capabilities(
+        &settings,
+        sdk_path_override.as_deref(),
+    ))
+}
+
+#[tauri::command]
+fn export_renpy_game(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: ExportGameRequest,
+) -> Result<(), String> {
+    let settings = state
+        .settings
+        .lock()
+        .map_err(|_| "설정 락 획득 실패")?
+        .clone();
+    state.runner.launch_export_pipeline(app, &settings, request)
+}
+
+fn should_skip_zip_entry(entry: &walkdir::DirEntry, root: &Path, include_rpyc: bool) -> bool {
+    if entry.path() == root {
+        return false;
+    }
+    let name = entry.file_name().to_string_lossy();
+    let lower = name.to_lowercase();
+    if entry.file_type().is_dir() {
+        return matches!(
+            lower.as_str(),
+            ".git" | "cache" | "saves" | "tmp" | "__pycache__"
+        );
+    }
+    if lower.ends_with(".bak") || lower.ends_with('~') {
+        return true;
+    }
+    if !include_rpyc && (lower.ends_with(".rpyc") || lower.ends_with(".rpyb")) {
+        return true;
+    }
+    false
+}
+
+#[tauri::command]
+fn export_project_zip(
+    project_root: String,
+    dest_zip_path: String,
+    include_rpyc: bool,
+) -> Result<ZipExportResult, String> {
+    let (root, _) = resolve_game_dir(Path::new(&project_root))?;
+    let root_canon = strip_windows_verbatim_prefix(&root.canonicalize().unwrap_or_else(|_| root.clone()));
+    let dest = clean_path_str(&dest_zip_path);
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("저장 폴더를 생성할 수 없습니다: {e}"))?;
+        }
+    }
+    let dest_canon = {
+        let parent_canon = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .and_then(|p| p.canonicalize().ok())
+            .map(|p| strip_windows_verbatim_prefix(&p));
+        match (parent_canon, dest.file_name()) {
+            (Some(p), Some(n)) => p.join(n),
+            _ => dest.clone(),
+        }
+    };
+
+    let zip_file = File::create(&dest).map_err(|e| format!("ZIP 파일을 만들 수 없습니다: {e}"))?;
+    let mut writer = ZipWriter::new(zip_file);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let prefix = root_canon
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("renpy_project");
+
+    let mut file_count = 0usize;
+    for entry in WalkDir::new(&root_canon)
+        .into_iter()
+        .filter_entry(|e| !should_skip_zip_entry(e, &root_canon, include_rpyc))
+        .filter_map(|e| e.ok())
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let path_canon = strip_windows_verbatim_prefix(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+        if path_canon == dest_canon {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(&root_canon)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let zip_name = format!("{prefix}/{rel}");
+        writer
+            .start_file(&zip_name, options)
+            .map_err(|e| format!("ZIP 항목 생성 실패 ({zip_name}): {e}"))?;
+        let mut src = File::open(path).map_err(|e| format!("파일 열기 실패 ({rel}): {e}"))?;
+        io::copy(&mut src, &mut writer).map_err(|e| format!("ZIP 쓰기 실패 ({rel}): {e}"))?;
+        file_count += 1;
+    }
+
+    writer
+        .finish()
+        .map_err(|e| format!("ZIP 마무리 실패: {e}"))?;
+    let size_bytes = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+    Ok(ZipExportResult {
+        output_path: dest.to_string_lossy().to_string(),
+        file_count,
+        size_bytes,
+    })
+}
+
+#[tauri::command]
+fn list_export_artifacts(dest_dir: String) -> Result<Vec<ExportArtifactEntry>, String> {
+    let dir = clean_path_str(&dest_dir);
+    Ok(list_dir_artifacts(&dir))
+}
+
+#[tauri::command]
+fn open_path_in_explorer(path: String) -> Result<(), String> {
+    let raw = clean_path_str(&path);
+    if !raw.exists() {
+        return Err(format!("경로가 존재하지 않습니다: {}", raw.display()));
+    }
+    let dir = if raw.is_file() {
+        raw.parent().unwrap_or(&raw).to_path_buf()
+    } else {
+        raw
+    };
+    #[cfg(windows)]
+    {
+        Command::new("explorer.exe")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("탐색기 열기 실패: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Finder 열기 실패: {e}"))?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("폴더 열기 실패: {e}"))?;
+    }
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -330,6 +546,14 @@ pub fn run() {
             run_renpy_project,
             lint_renpy_project,
             stop_renpy_project,
+            create_new_project,
+            read_project_build_config,
+            save_project_build_config,
+            inspect_export_sdk,
+            export_renpy_game,
+            export_project_zip,
+            list_export_artifacts,
+            open_path_in_explorer,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

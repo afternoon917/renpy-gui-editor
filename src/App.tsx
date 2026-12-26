@@ -1,9 +1,11 @@
 import { useEffect } from "react";
 import { CommandPalette } from "./components/CommandPalette";
 import { DockRenderer } from "./components/dock/DockRenderer";
+import { ExportGameModal } from "./components/ExportGameModal";
 import { FlowGraphView } from "./components/FlowGraphView";
 import { ImageLightboxModal } from "./components/ImageLightboxModal";
 import { LearningHub } from "./components/LearningHub";
+import { NewProjectModal } from "./components/NewProjectModal";
 import { StatusBar } from "./components/RunConsole";
 import { SettingsModal } from "./components/SettingsModal";
 import { Toolbar } from "./components/Toolbar";
@@ -193,7 +195,9 @@ export function App() {
       const es = useEditorStore.getState();
       const os = useUiOverlayStore.getState();
       const ls = useLayoutStore.getState();
-      const modalOpen = Boolean(es.settingsOpen || es.lightboxImage || os.paletteMode);
+      const modalOpen = Boolean(
+        es.settingsOpen || es.lightboxImage || os.paletteMode || es.newProjectOpen || es.exportModalOpen,
+      );
       const key = e.key.toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
 
@@ -252,6 +256,16 @@ export function App() {
         if (e.shiftKey && key === "m") {
           e.preventDefault();
           ls.toggleMaximizePane(os.activePane);
+          return;
+        }
+        if (e.shiftKey && key === "n") {
+          e.preventDefault();
+          es.setNewProjectOpen(true);
+          return;
+        }
+        if (e.shiftKey && key === "e") {
+          e.preventDefault();
+          if (es.projectIndex) es.openExportModal("sdk");
           return;
         }
         if (key === "k" || (e.shiftKey && key === "p")) {
@@ -383,6 +397,8 @@ export function App() {
       <CommandPalette />
       <ContextMenu />
       <SettingsModal />
+      <NewProjectModal />
+      <ExportGameModal />
       <ImageLightboxModal />
 
       <div className="sr-only" aria-live="polite" aria-atomic="true">

@@ -8,9 +8,14 @@ import type {
   BlockEditPatch,
   CharacterDef,
   EditorSettings,
+  ExportArtifactEntry,
+  ExportDoneEvent,
+  ExportGameRequest,
+  ExportModalTab,
   FlowGraph,
   ImageAsset,
   LogEntry,
+  NewProjectOptions,
   ProjectIndex,
   SceneState,
   ScriptBlock,
@@ -61,6 +66,9 @@ interface EditorState {
   consoleOpen: boolean;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
+  newProjectOpen: boolean;
+  exportModalOpen: boolean;
+  exportModalTab: ExportModalTab;
   uiTheme: UiThemeId;
   lightboxImage: ImageAsset | null;
   timelineScope: TimelineScope;
@@ -70,6 +78,9 @@ interface EditorState {
 
   settings: EditorSettings;
   running: boolean;
+  exportRunning: boolean;
+  exportArtifacts: ExportArtifactEntry[];
+  exportLastResult: ExportDoneEvent | null;
   logs: LogEntry[];
   nextLogId: number;
   completedChecklistIds: string[];
@@ -78,6 +89,7 @@ interface EditorState {
   openProjectPath: (path: string) => Promise<void>;
   openSample: () => Promise<void>;
   openFile: (relPath: string, jumpLine?: number, force?: boolean) => Promise<void>;
+  createNewProject: (options: NewProjectOptions, useSdkGenerateGui: boolean) => Promise<boolean>;
   createNewScript: (relPath: string, initialContent: string) => Promise<boolean>;
   importProjectAssets: (kind: "image" | "audio", targetSubdir: string, browserFiles?: File[]) => Promise<number>;
   updateCharacterDef: (
@@ -106,6 +118,10 @@ interface EditorState {
   setSettingsOpen: (open: boolean) => void;
   setSettingsTab: (tab: SettingsTab) => void;
   openSettings: (tab?: SettingsTab) => void;
+  setNewProjectOpen: (open: boolean) => void;
+  setExportModalOpen: (open: boolean) => void;
+  setExportModalTab: (tab: ExportModalTab) => void;
+  openExportModal: (tab?: ExportModalTab) => void;
   setUiTheme: (theme: UiThemeId) => void;
   toggleLightDark: () => void;
   openImageLightbox: (img: ImageAsset) => void;
@@ -121,6 +137,9 @@ interface EditorState {
   clearLogs: () => void;
   runGame: () => Promise<void>;
   lintGame: () => Promise<void>;
+  startExportBuild: (req: ExportGameRequest, autoSave: boolean) => Promise<boolean>;
+  clearExportResult: () => void;
+  reloadConfigFilesIfOpen: () => Promise<void>;
   stopGame: () => Promise<void>;
   toggleChecklistItem: (id: string) => void;
   insertSnippetAndFocus: (snippet: string) => Promise<void>;
@@ -154,6 +173,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   consoleOpen: false,
   settingsOpen: false,
   settingsTab: "theme",
+  newProjectOpen: false,
+  exportModalOpen: false,
+  exportModalTab: "sdk",
   uiTheme: loadSavedThemeId(),
   lightboxImage: null,
   timelineScope: "file",
@@ -170,6 +192,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     rpyc_prefetch_enabled: true,
   },
   running: false,
+  exportRunning: false,
+  exportArtifacts: [],
+  exportLastResult: null,
   logs: [],
   nextLogId: 1,
   completedChecklistIds: loadChecklist(),
@@ -181,6 +206,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       (stream, line) => get().pushLog(stream, line),
       () => set({ running: false }),
     );
+    await api.subscribeExportDone((ev) => {
+      set({
+        running: false,
+        exportRunning: false,
+        exportArtifacts: ev.artifacts,
+        exportLastResult: ev,
+        statusMessage: ev.message,
+      });
+    });
     await get().openSample();
   },
 
@@ -282,6 +316,45 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       autoPlaying: false,
     }));
     await get().refreshScene();
+  },
+
+  createNewProject: async (options: NewProjectOptions, useSdkGenerateGui: boolean) => {
+    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 새 프로젝트를 생성할까요?")) {
+      return false;
+    }
+    try {
+      const idx = await api.createNewProject(options, useSdkGenerateGui);
+      set({
+        projectIndex: idx,
+        activeFile: null,
+        dirty: false,
+        content: "",
+        savedContent: "",
+        blocks: [],
+        undoStack: [],
+        redoStack: [],
+        allScriptContents: {},
+        graph: null,
+        selectedCharacterVar: null,
+        activeWorkspace: "editor",
+        exportArtifacts: [],
+        exportLastResult: null,
+        statusMessage: `새 프로젝트 생성됨: ${idx.name}`,
+      });
+      const preferred =
+        idx.scripts.find((s) => s.rel_path.toLowerCase() === "script.rpy") ?? idx.scripts[0];
+      if (preferred) {
+        await get().openFile(preferred.rel_path, 1, true);
+      }
+      void get().preloadAllScripts(idx);
+      await get().refreshGraph();
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `새 프로젝트 생성 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return false;
+    }
   },
 
   createNewScript: async (relPath: string, initialContent: string) => {
@@ -570,6 +643,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setSettingsOpen: (open) => set({ settingsOpen: open }),
   setSettingsTab: (tab) => set({ settingsTab: tab }),
   openSettings: (tab = "theme") => set({ settingsTab: tab, settingsOpen: true }),
+  setNewProjectOpen: (open) => set({ newProjectOpen: open }),
+  setExportModalOpen: (open) => set({ exportModalOpen: open }),
+  setExportModalTab: (tab) => set({ exportModalTab: tab }),
+  openExportModal: (tab = "sdk") => set({ exportModalTab: tab, exportModalOpen: true }),
   setUiTheme: (theme) => {
     applyUiTheme(theme);
     const meta = getThemeMeta(theme);
@@ -642,9 +719,62 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
+  startExportBuild: async (req: ExportGameRequest, autoSave: boolean) => {
+    const { dirty } = get();
+    if (autoSave && dirty) {
+      await get().saveActiveFile();
+      if (get().dirty) {
+        set({ statusMessage: "미저장 스크립트 저장에 실패하여 빌드를 취소했습니다." });
+        return false;
+      }
+    }
+    set({ running: true, exportRunning: true, exportArtifacts: [], exportLastResult: null });
+    try {
+      await api.exportRenpyGame(req);
+      set({ statusMessage: "게임 배포판 빌드를 시작했습니다…" });
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({
+        running: false,
+        exportRunning: false,
+        statusMessage: msg,
+        exportLastResult: {
+          success: false,
+          code: null,
+          destination_dir: req.destination_dir,
+          artifacts: [],
+          message: msg,
+        },
+      });
+      get().pushLog("stderr", msg);
+      return false;
+    }
+  },
+
+  clearExportResult: () => set({ exportArtifacts: [], exportLastResult: null }),
+
+  reloadConfigFilesIfOpen: async () => {
+    const { projectIndex, activeFile } = get();
+    if (!projectIndex) return;
+    for (const rel of ["options.rpy", "gui.rpy"]) {
+      try {
+        const f = await api.readScriptFile(projectIndex.root_path, rel);
+        set((s) => ({
+          allScriptContents: { ...s.allScriptContents, [rel]: f.content },
+          ...(activeFile === rel
+            ? { content: f.content, savedContent: f.content, blocks: f.blocks, dirty: false }
+            : {}),
+        }));
+      } catch {
+        // file may not exist
+      }
+    }
+  },
+
   stopGame: async () => {
     await api.stopRenpyProject();
-    set({ running: false });
+    set({ running: false, exportRunning: false });
   },
 
   toggleChecklistItem: (id: string) =>

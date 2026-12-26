@@ -2,6 +2,7 @@ pub mod graph;
 pub mod model;
 pub mod parser;
 pub mod project;
+pub mod project_ops;
 pub mod scene_state;
 
 pub use graph::build_flow_graph;
@@ -11,6 +12,7 @@ pub use project::{
     derive_image_spec, read_text_lossy, resolve_game_dir, resolve_image_asset, sanitize_rel_path,
     scan_project, strip_windows_verbatim_prefix, unique_dest_path,
 };
+pub use project_ops::*;
 pub use scene_state::evaluate_scene_state;
 
 #[cfg(test)]
@@ -201,6 +203,132 @@ label start:
         fs::write(&p1, b"b").unwrap();
         let p2 = unique_dest_path(&dir, "hero.png");
         assert_eq!(p2.file_name().unwrap(), "hero_2.png");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_slugify_and_validate_project_names() {
+        assert_eq!(slugify_build_name("Starlight Academy!"), "starlight_academy");
+        assert_eq!(slugify_build_name("별빛 아카데미"), "my_renpy_game");
+        assert_eq!(slugify_build_name("My---Game 2"), "my_game_2");
+        assert!(validate_build_name("starlight_2").is_ok());
+        assert!(validate_build_name("별빛").is_err());
+        assert!(validate_build_name("bad name").is_err());
+        assert!(validate_build_name("bad:name").is_err());
+        assert!(validate_folder_name("StarlightAcademy").is_ok());
+        assert!(validate_folder_name("별빛 아카데미").is_ok());
+        assert!(validate_folder_name("../escape").is_err());
+        assert!(validate_folder_name("a/b").is_err());
+    }
+
+    #[test]
+    fn test_scaffold_new_project_templates_and_korean_tl() {
+        let sample_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample-project");
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let parent = std::env::temp_dir().join(format!("renpy_studio_scaffold_{nanos}"));
+        fs::create_dir_all(&parent).unwrap();
+
+        for tpl in ["starter", "multichapter", "blank"] {
+            let folder = format!("proj_{tpl}");
+            let opts = NewProjectOptions {
+                parent_dir: parent.to_string_lossy().to_string(),
+                folder_name: folder.clone(),
+                game_title: format!("테스트 게임 {tpl}"),
+                build_name: format!("test_{tpl}"),
+                version: "0.2".to_string(),
+                language: "korean".to_string(),
+                resolution_width: 1920,
+                resolution_height: 1080,
+                theme_mode: "dark".to_string(),
+                accent_color: "#3b82f6".to_string(),
+                template: tpl.to_string(),
+                has_sound: true,
+                has_music: true,
+                has_voice: false,
+                about_text: "Made with Ren'Py Studio".to_string(),
+                custom_font_path: None,
+            };
+            let idx = scaffold_new_project(&opts, Some(&sample_root)).expect("scaffold should succeed");
+            let root = std::path::Path::new(&idx.root_path);
+            let game = root.join("game");
+            assert!(game.join("options.rpy").is_file());
+            assert!(game.join("gui.rpy").is_file());
+            assert!(game.join("screens.rpy").is_file());
+            assert!(game.join("tl/None/common.rpy").is_file());
+            assert!(game.join("tl/None/screens.rpy").is_file());
+            // Ensure The Question menu artwork is never copied
+            assert!(!game.join("gui/main_menu.png").exists());
+            assert!(!game.join("gui/game_menu.png").exists());
+            // Ensure generated graph has zero broken jumps
+            let graph = build_flow_graph(&idx);
+            assert!(
+                graph.warnings.iter().all(|w| w.kind != "broken_jump"),
+                "template {tpl} produced broken jump: {:?}",
+                graph.warnings
+            );
+            // Ensure tl/None converted translate header
+            let tl_common = read_text_lossy(&game.join("tl/None/common.rpy")).unwrap();
+            assert!(tl_common.contains("translate None strings:"));
+            assert!(!tl_common.contains("translate korean strings:"));
+            // Verify Korean font guard is emitted
+            let gui_text = read_text_lossy(&game.join("gui.rpy")).unwrap();
+            assert!(gui_text.contains("gui.init(1920, 1080)"));
+            assert!(gui_text.contains("SourceHanSansLite.ttf"));
+        }
+
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn test_read_and_update_project_build_config_roundtrip() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("renpy_studio_cfg_{nanos}"));
+        let game = dir.join("game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(
+            game.join("options.rpy"),
+            "## user header comment\ndefine config.name = _(\"Old Title\")\ndefine build.name = \"old_game\"\ndefine config.version = \"1.0\"\ndefine config.save_directory = \"old_saves\"\ndefine gui.about = _(\"\"\"Line 1\nLine 2\"\"\")\ndefine config.has_sound = True\ndefine config.has_music = True\ndefine config.has_voice = False\n# keep this custom comment\ninit python:\n    build.classify('**~', None)\n",
+        )
+        .unwrap();
+        fs::write(game.join("gui.rpy"), "init python:\n    gui.init(1280, 720)\n").unwrap();
+        fs::write(game.join("script.rpy"), "label start:\n    \"hello\"\n    return\n").unwrap();
+
+        let cfg = read_project_build_config(&dir).unwrap();
+        assert_eq!(cfg.game_title, "Old Title");
+        assert_eq!(cfg.build_name, "old_game");
+        assert_eq!(cfg.version, "1.0");
+        assert_eq!(cfg.resolution_width, 1280);
+        assert!(cfg.validation_warnings.is_empty(), "warnings: {:?}", cfg.validation_warnings);
+
+        let mut next = cfg.clone();
+        next.game_title = "New Title".to_string();
+        next.build_name = "new_game_2".to_string();
+        next.version = "2.1.0".to_string();
+        next.has_voice = true;
+        next.archive_images = true;
+        next.archive_scripts = true;
+        next.resolution_width = 1920;
+        next.resolution_height = 1080;
+        next.about_text = "Credits line".to_string();
+
+        let saved = update_project_build_config(&dir, &next).unwrap();
+        assert_eq!(saved.game_title, "New Title");
+        assert_eq!(saved.build_name, "new_game_2");
+        assert_eq!(saved.version, "2.1.0");
+        assert!(saved.has_voice);
+        assert!(saved.archive_images);
+        assert!(!saved.archive_audio);
+        assert!(saved.archive_scripts);
+        assert_eq!(saved.resolution_width, 1920);
+        assert_eq!(saved.resolution_height, 1080);
+
+        let raw_opt = read_text_lossy(&game.join("options.rpy")).unwrap();
+        assert!(raw_opt.contains("## user header comment"));
+        assert!(raw_opt.contains("# keep this custom comment"));
+        assert!(raw_opt.contains("build.classify('**~', None)"));
+        assert!(raw_opt.contains("build.classify('game/**.png', 'archive')"));
+        assert!(raw_opt.contains("build.classify('game/**.rpyc', 'archive')"));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

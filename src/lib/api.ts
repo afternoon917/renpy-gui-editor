@@ -1,6 +1,13 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import {
+  buildZipBlob,
+  generateBrowserStarterFiles,
+  parseOptionsAndGui,
+  patchOptionsAndGui,
+  slugifyBuildName,
+} from "./projectHelpers";
 import {
   applyEditPatch,
   buildFlowGraphFromFiles,
@@ -12,11 +19,18 @@ import {
 import type {
   BlockEditPatch,
   EditorSettings,
+  ExportArtifactEntry,
+  ExportDoneEvent,
+  ExportGameRequest,
   FlowGraph,
+  NewProjectOptions,
+  ProjectBuildConfig,
   ProjectIndex,
   SceneState,
   ScriptFilePayload,
   ScriptSummary,
+  SdkExportCapabilities,
+  ZipExportResult,
 } from "./types";
 
 export const isTauri = (): boolean =>
@@ -339,4 +353,169 @@ export async function subscribeRunnerEvents(
 export async function checkEngine(settings: EditorSettings): Promise<string> {
   if (!isTauri()) return "데스크톱 앱에서 엔진 경로를 확인할 수 있습니다.";
   return invoke<string>("check_engine", { settings });
+}
+
+export async function pickDirectory(title: string): Promise<string | null> {
+  if (!isTauri()) return null;
+  const selected = await openDialog({ directory: true, multiple: false, title });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickFontFile(): Promise<string | null> {
+  if (!isTauri()) return null;
+  const selected = await openDialog({
+    directory: false,
+    multiple: false,
+    title: "프로젝트 기본 폰트 선택",
+    filters: [{ name: "폰트 파일", extensions: ["ttf", "otf", "ttc", "woff", "woff2"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickSaveZipPath(defaultName: string): Promise<string | null> {
+  if (!isTauri()) return null;
+  const selected = await saveDialog({
+    title: "프로젝트 소스 ZIP 저장 위치 선택",
+    defaultPath: defaultName,
+    filters: [{ name: "ZIP 아카이브", extensions: ["zip"] }],
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function pickSdkPath(): Promise<string | null> {
+  if (!isTauri()) return null;
+  const selected = await openDialog({
+    directory: true,
+    multiple: false,
+    title: "공식 Ren'Py SDK 폴더 선택 (renpy.py · launcher/ 포함)",
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function createNewProject(
+  options: NewProjectOptions,
+  useSdkGenerateGui: boolean,
+): Promise<ProjectIndex> {
+  if (isTauri()) {
+    return invoke<ProjectIndex>("create_new_project", { options, useSdkGenerateGui });
+  }
+  const files = generateBrowserStarterFiles(options);
+  browserFiles.clear();
+  for (const [rel, body] of Object.entries(files)) {
+    browserFiles.set(rel, body);
+  }
+  const folder = options.folder_name.trim() || slugifyBuildName(options.game_title);
+  browserIndex = {
+    root_path: `/browser-projects/${folder}`,
+    game_path: `/browser-projects/${folder}/game`,
+    name: options.game_title.trim() || folder,
+    scripts: buildBrowserScriptSummaries(),
+    images: [],
+    audio: [],
+    characters: extractCharactersFromFiles(files),
+  };
+  return browserIndex;
+}
+
+export async function readProjectBuildConfig(projectRoot: string): Promise<ProjectBuildConfig> {
+  if (isTauri()) return invoke<ProjectBuildConfig>("read_project_build_config", { projectRoot });
+  const optText = browserFiles.get("options.rpy") ?? "";
+  const guiText = browserFiles.get("gui.rpy") ?? "";
+  const hasStart = Array.from(browserFiles.entries())
+    .filter(([k]) => !k.startsWith("tl/"))
+    .some(([, body]) => /^\s*label\s+start\s*:/m.test(body));
+  return parseOptionsAndGui(
+    optText,
+    guiText,
+    browserIndex?.name ?? "My Game",
+    hasStart,
+    browserFiles.has("options.rpy"),
+    browserFiles.has("gui.rpy"),
+    false,
+  );
+}
+
+export async function saveProjectBuildConfig(
+  projectRoot: string,
+  config: ProjectBuildConfig,
+): Promise<ProjectBuildConfig> {
+  if (isTauri()) {
+    return invoke<ProjectBuildConfig>("save_project_build_config", { projectRoot, config });
+  }
+  const optText = browserFiles.get("options.rpy") ?? "";
+  const guiText = browserFiles.get("gui.rpy") ?? "";
+  const patched = patchOptionsAndGui(optText, guiText, config);
+  browserFiles.set("options.rpy", patched.optionsText);
+  if (browserFiles.has("gui.rpy")) browserFiles.set("gui.rpy", patched.guiText);
+  refreshBrowserIndex();
+  return readProjectBuildConfig(projectRoot);
+}
+
+export async function inspectExportSdk(sdkPathOverride?: string | null): Promise<SdkExportCapabilities> {
+  if (isTauri()) {
+    return invoke<SdkExportCapabilities>("inspect_export_sdk", {
+      sdkPathOverride: sdkPathOverride ?? null,
+    });
+  }
+  return {
+    sdk_root: null,
+    cli_executable: null,
+    can_distribute_desktop: false,
+    has_web_support: false,
+    has_android_support: false,
+    summary:
+      "브라우저 미리보기 모드에서는 로컬 Ren'Py SDK를 감지할 수 없습니다. Windows 데스크톱 앱(.exe)에서 배포판(Windows/macOS/Linux/웹/Android)을 빌드해 주세요.",
+  };
+}
+
+export async function exportRenpyGame(request: ExportGameRequest): Promise<void> {
+  if (isTauri()) return invoke("export_renpy_game", { request });
+  throw new Error("브라우저 미리보기 모드에서는 SDK 배포판 빌드를 실행할 수 없습니다. Windows 데스크톱 앱(.exe)에서 실행해 주세요.");
+}
+
+export async function exportProjectZip(
+  projectRoot: string,
+  destZipPath: string,
+  includeRpyc: boolean,
+): Promise<ZipExportResult> {
+  if (isTauri()) {
+    return invoke<ZipExportResult>("export_project_zip", { projectRoot, destZipPath, includeRpyc });
+  }
+  const prefix = browserIndex?.name ? slugifyBuildName(browserIndex.name) : "renpy_project";
+  const entries = Array.from(browserFiles.entries()).map(([rel, content]) => ({
+    path: `${prefix}/game/${rel}`,
+    content,
+  }));
+  const blob = buildZipBlob(entries);
+  const fileName = destZipPath.trim() || `${prefix}-source.zip`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return {
+    output_path: fileName,
+    file_count: entries.length,
+    size_bytes: blob.size,
+  };
+}
+
+export async function listExportArtifacts(destDir: string): Promise<ExportArtifactEntry[]> {
+  if (!isTauri()) return [];
+  return invoke<ExportArtifactEntry[]>("list_export_artifacts", { destDir });
+}
+
+export async function openPathInExplorer(path: string): Promise<void> {
+  if (!isTauri()) return;
+  return invoke("open_path_in_explorer", { path });
+}
+
+export async function subscribeExportDone(
+  onDone: (ev: ExportDoneEvent) => void,
+): Promise<UnlistenFn | null> {
+  if (!isTauri()) return null;
+  return listen<ExportDoneEvent>("renpy-export-done", (e) => onDone(e.payload));
 }

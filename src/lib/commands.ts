@@ -64,6 +64,10 @@ export interface CommandDeps {
   customPresets: CustomLayoutPreset[];
   activePane: DockPaneId;
   saveActiveFile: () => void;
+  newProject: () => void;
+  openProjectSettings: () => void;
+  openExportGame: () => void;
+  openExportZip: () => void;
   newScriptFile: () => void;
   newTranslationFile: () => void;
   importImages: () => void;
@@ -95,6 +99,10 @@ export interface CommandDeps {
 
 export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
   const cmds: EditorCommand[] = [
+    { id: "file.newProject", category: "프로젝트", label: "새 Ren'Py 프로젝트 만들기...", shortcut: "Ctrl+Shift+N", icon: "folder_palette", keywords: "new project create wizard 새 프로젝트", run: deps.newProject },
+    { id: "file.projectSettings", category: "프로젝트", label: "프로젝트 설정 (options.rpy / gui.rpy)...", icon: "cog", keywords: "project settings options build.name 프로젝트 설정", run: deps.openProjectSettings },
+    { id: "export.game", category: "내보내기", label: "게임으로 내보내기 (배포판 빌드)...", shortcut: "Ctrl+Shift+E", icon: "folder_go", keywords: "export build distribute exe pc mac linux web android 내보내기 빌드", run: deps.openExportGame },
+    { id: "export.zip", category: "내보내기", label: "프로젝트 소스 ZIP 내보내기...", icon: "disk", keywords: "export zip backup source archive 압축", run: deps.openExportZip },
     { id: "file.newScript", category: "파일", label: "새 스크립트 파일 생성 (.rpy)...", icon: "note_add", keywords: "new script create rpy", run: deps.newScriptFile },
     { id: "file.newTranslation", category: "파일", label: "새 번역 파일 생성 (tl/)...", icon: "translate", keywords: "new translation tl korean", run: deps.newTranslationFile },
     { id: "asset.importImages", category: "에셋", label: "이미지 파일 추가 (images/)...", icon: "add_photo", keywords: "import image upload png jpg", run: deps.importImages },
