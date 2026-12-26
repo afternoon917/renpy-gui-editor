@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState } from "react";
 import { autocompletion, type CompletionContext } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab, toggleComment } from "@codemirror/commands";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  redo as cmRedo,
+  selectAll as cmSelectAll,
+  toggleComment,
+  undo as cmUndo,
+} from "@codemirror/commands";
 import { HighlightStyle, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import { computeRovingIndex, isImeComposing } from "../lib/a11y";
+import { computeRovingIndex, isImeComposing, isTextInputElement } from "../lib/a11y";
 import { getThemeMeta } from "../lib/themes";
 import { getCssZoomFactor } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
+import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { RENPY_ASSET_MIME, type DraggedAssetPayload } from "./AssetSidebar";
 import { SilkIcon } from "./SilkIcon";
@@ -441,6 +451,172 @@ export function CodeEditor() {
     });
   };
 
+  const openCodeContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    // Allow .cm-search inputs to use global text-edit menu
+    if (isTextInputElement(e.target) && (e.target as HTMLElement).closest(".cm-search")) return;
+    const view = viewRef.current;
+    if (!view) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    // Move caret to clicked position if click is outside current selection
+    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+    const sel = view.state.selection.main;
+    if (pos !== null && (pos < sel.from || pos > sel.to)) {
+      view.dispatch({ selection: { anchor: pos } });
+    }
+    const curSel = view.state.selection.main;
+    const hasSel = curSel.to > curSel.from;
+    const selectedText = hasSel ? view.state.sliceDoc(curSel.from, curSel.to) : "";
+    const curLineNum = view.state.doc.lineAt(curSel.head).number;
+
+    const es = useEditorStore.getState();
+    const os = useUiOverlayStore.getState();
+
+    os.openContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      label: "코드 에디터 메뉴",
+      items: [
+        {
+          id: "cm-cut",
+          label: "잘라내기",
+          shortcut: "Ctrl+X",
+          icon: "content_cut",
+          disabled: !hasSel,
+          onSelect: () => {
+            void navigator.clipboard?.writeText(selectedText).catch(() => {});
+            view.dispatch(view.state.replaceSelection(""));
+            view.focus();
+          },
+        },
+        {
+          id: "cm-copy",
+          label: "복사",
+          shortcut: "Ctrl+C",
+          icon: "page_copy",
+          disabled: !hasSel,
+          onSelect: () => {
+            void navigator.clipboard?.writeText(selectedText).catch(() => {});
+            view.focus();
+          },
+        },
+        {
+          id: "cm-paste",
+          label: "붙여넣기",
+          shortcut: "Ctrl+V",
+          icon: "content_paste",
+          onSelect: () => {
+            void navigator.clipboard
+              ?.readText()
+              .then((text) => {
+                if (!text) return;
+                view.dispatch(view.state.replaceSelection(text));
+                view.focus();
+              })
+              .catch(() => {
+                view.focus();
+                try {
+                  document.execCommand("paste");
+                } catch {
+                  // ignore
+                }
+              });
+          },
+        },
+        {
+          id: "cm-select-all",
+          label: "모두 선택",
+          shortcut: "Ctrl+A",
+          icon: "select_all",
+          onSelect: () => {
+            cmSelectAll(view);
+            view.focus();
+          },
+        },
+        { type: "separator" },
+        {
+          id: "cm-undo",
+          label: "실행 취소",
+          shortcut: "Ctrl+Z",
+          icon: "arrow_undo",
+          onSelect: () => {
+            cmUndo(view);
+            view.focus();
+          },
+        },
+        {
+          id: "cm-redo",
+          label: "다시 실행",
+          shortcut: "Ctrl+Y",
+          icon: "arrow_redo",
+          onSelect: () => {
+            cmRedo(view);
+            view.focus();
+          },
+        },
+        {
+          id: "cm-comment",
+          label: "줄 주석 토글",
+          shortcut: "Ctrl+/",
+          icon: "page_code",
+          onSelect: () => {
+            toggleComment(view);
+            view.focus();
+          },
+        },
+        { type: "separator" },
+        {
+          id: "cm-find",
+          label: "찾기 / 바꾸기",
+          shortcut: "Ctrl+F / H",
+          icon: "find",
+          onSelect: () => {
+            view.focus();
+            openSearchPanel(view);
+          },
+        },
+        {
+          id: "cm-goto",
+          label: "줄 번호로 이동...",
+          shortcut: "Ctrl+G",
+          icon: "bullet_go",
+          onSelect: () => os.openPalette("line"),
+        },
+        {
+          id: "cm-inspect-line",
+          label: `현재 줄 인스펙터에서 편집 (L${curLineNum})`,
+          icon: "wrench",
+          onSelect: () => {
+            es.setCursorLine(curLineNum);
+            useLayoutStore.getState().ensurePaneVisible("inspector");
+            window.setTimeout(() => os.requestFocus("inspector"), 20);
+          },
+        },
+        {
+          id: "cm-tab-mode",
+          label: "Tab 키 포커스 이동 모드",
+          shortcut: "Ctrl+M",
+          checked: tabFocusModeRef.current,
+          onSelect: () => {
+            const next = !tabFocusModeRef.current;
+            tabFocusModeRef.current = next;
+            setTabFocusMode(next);
+            setStatus(next ? "Tab 키 모드: 포커스 이동 (Ctrl+M 해제)" : "Tab 키 모드: 들여쓰기 (Ctrl+M 전환)");
+          },
+        },
+        { type: "separator" },
+        {
+          id: "cm-save",
+          label: "현재 스크립트 저장",
+          shortcut: "Ctrl+S",
+          icon: "disk",
+          onSelect: () => void es.saveActiveFile(),
+        },
+      ],
+    });
+  };
+
   return (
     <div
       ref={wrapperRef}
@@ -450,6 +626,7 @@ export function CodeEditor() {
         if (!wrapperRef.current?.contains(e.relatedTarget as Node)) setDragInfo(null);
       }}
       onDrop={handleDrop}
+      onContextMenu={openCodeContextMenu}
       className="relative h-full w-full min-h-0 min-w-0 flex flex-col bg-[var(--ui-surface)] p-0.5 outline-none overflow-hidden"
     >
       {tabFocusMode && (

@@ -186,8 +186,12 @@ export function MenuButton({
           role="menu"
           aria-label={ariaLabel}
           onKeyDown={handleMenuKeyDown}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
           style={{ left: coords.x, top: coords.y }}
-          className="ui-menu fixed z-[100] min-w-[196px] max-w-[300px] py-1"
+          className="ui-menu fixed z-[100] min-w-[196px] max-w-[300px] max-h-[82vh] overflow-y-auto py-1"
         >
           {items.map((item, idx) => {
             if (!isActionItem(item)) {

@@ -1,10 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, isTextInputElement } from "../lib/a11y";
-import { assetUrl } from "../lib/api";
-import type { ImageAsset } from "../lib/types";
+import { assetUrl, isTauri } from "../lib/api";
+import {
+  analyzeCharacterProfile,
+  listCandidateImageTags,
+  loadCharacterTagsMap,
+  PRESET_CHAR_TAGS,
+  saveCharacterTagsMap,
+} from "../lib/characterProfile";
+import {
+  buildScriptTemplate,
+  buildTranslationRelPath,
+  buildTranslationTemplate,
+  sanitizeScriptRelPath,
+  type ScriptTemplateId,
+  type TranslationTemplateId,
+} from "../lib/projectHelpers";
+import type { CharacterDef, ImageAsset } from "../lib/types";
 import { useEditorStore, type SidebarTab } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
+import { MenuButton } from "./ui/MenuButton";
 
 export type DraggedAssetPayload =
   | { kind: "image"; spec: string; relPath: string; isBg: boolean }
@@ -31,14 +47,22 @@ export function AssetSidebar() {
     cursorLine,
     blocks,
     sidebarTab,
+    sidebarActionRequest,
+    selectedCharacterVar,
     setSidebarTab,
+    setSelectedCharacterVar,
     openFile,
+    createNewScript,
+    importProjectAssets,
+    updateCharacterDef,
+    refreshProjectIndex,
     applyEdit,
     openImageLightbox,
     setStatus,
   } = useEditorStore();
 
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
+  const openPalette = useUiOverlayStore((s) => s.openPalette);
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
 
@@ -51,16 +75,65 @@ export function AssetSidebar() {
   const [focusedCharIdx, setFocusedCharIdx] = useState(0);
   const [playingAudio, setPlayingAudio] = useState<string | null>(null);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
-  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  // Script & translation creation form state
+  const [createMode, setCreateMode] = useState<null | "script" | "translation">(null);
+  const [newScriptName, setNewScriptName] = useState("chapter2.rpy");
+  const [newScriptTemplate, setNewScriptTemplate] = useState<ScriptTemplateId>("label");
+  const [tlLang, setTlLang] = useState("korean");
+  const [tlFile, setTlFile] = useState("script.rpy");
+  const [tlTemplate, setTlTemplate] = useState<TranslationTemplateId>("strings");
+  const [createError, setCreateError] = useState<string | null>(null);
 
+  // Asset import state (for browser file input target)
+  const [pendingImgSubdir, setPendingImgSubdir] = useState("images");
+
+  // Character creation & viewer state
   const [showAddChar, setShowAddChar] = useState(false);
   const [newVar, setNewVar] = useState("e");
   const [newName, setNewName] = useState("Eileen");
   const [newColor, setNewColor] = useState("#ffd89b");
   const [newImgTag, setNewImgTag] = useState("");
+  const [charTagsMap, setCharTagsMap] = useState<Record<string, string[]>>({});
+  const [charTagFilter, setCharTagFilter] = useState<string>("all");
+  const [newCustomTag, setNewCustomTag] = useState("");
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [editColor, setEditColor] = useState("#ffffff");
+  const [editImageTag, setEditImageTag] = useState("");
+  const [spriteViewTab, setSpriteViewTab] = useState<"used" | "all">("all");
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const imgInputRef = useRef<HTMLInputElement | null>(null);
+  const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const createInputRef = useRef<HTMLInputElement | null>(null);
+
+  const mainScripts = useMemo(
+    () => (projectIndex?.scripts ?? []).filter((s) => !s.rel_path.startsWith("tl/")),
+    [projectIndex?.scripts],
+  );
+  const tlScripts = useMemo(
+    () => (projectIndex?.scripts ?? []).filter((s) => s.rel_path.startsWith("tl/")),
+    [projectIndex?.scripts],
+  );
+  const detectedTlLangs = useMemo(() => {
+    const langs = new Set<string>(["korean", "english", "japanese", "chinese"]);
+    for (const sc of tlScripts) {
+      const m = sc.rel_path.match(/^tl\/([^/]+)\//);
+      if (m) langs.add(m[1]);
+    }
+    return Array.from(langs);
+  }, [tlScripts]);
+
+  // Load persisted custom character tags for active project
+  useEffect(() => {
+    if (!projectIndex?.root_path) {
+      setCharTagsMap({});
+      return;
+    }
+    setCharTagsMap(loadCharacterTagsMap(projectIndex.root_path));
+  }, [projectIndex?.root_path]);
 
   // Auto-expand active file in tree when switching scripts
   useEffect(() => {
@@ -76,10 +149,146 @@ export function AssetSidebar() {
     preferred?.focus();
   }, [focusRequest]);
 
+  // Respond to external create/import requests from Toolbar / Command Palette
+  useEffect(() => {
+    if (!sidebarActionRequest) return;
+    if (sidebarActionRequest.kind === "new-script") {
+      setCreateMode("script");
+      setCreateError(null);
+      window.setTimeout(() => createInputRef.current?.focus(), 20);
+    } else if (sidebarActionRequest.kind === "new-translation") {
+      setCreateMode("translation");
+      setCreateError(null);
+      if (activeFile && !activeFile.startsWith("tl/")) setTlFile(activeFile);
+      window.setTimeout(() => createInputRef.current?.focus(), 20);
+    } else if (sidebarActionRequest.kind === "import-image") {
+      void triggerImport("image", "images");
+    } else if (sidebarActionRequest.kind === "import-audio") {
+      void triggerImport("audio", "audio");
+    }
+  }, [sidebarActionRequest]);
+
+  const charList = projectIndex?.characters ?? [];
+  const selectedChar = useMemo<CharacterDef | null>(() => {
+    if (!selectedCharacterVar) return null;
+    return charList.find((c) => c.var_name === selectedCharacterVar) ?? null;
+  }, [charList, selectedCharacterVar]);
+
+  // Sync character viewer drafts when selected character changes
+  useEffect(() => {
+    if (!selectedChar) return;
+    setEditDisplayName(selectedChar.display_name);
+    setEditColor(selectedChar.color ?? "#ffffff");
+    setEditImageTag(selectedChar.image_tag ?? "");
+  }, [selectedChar?.var_name, selectedChar?.display_name, selectedChar?.color, selectedChar?.image_tag, selectedChar?.line]);
+
+  const candidateImageTags = useMemo(
+    () => listCandidateImageTags(projectIndex?.images ?? []),
+    [projectIndex?.images],
+  );
+
+  const selectedProfile = useMemo(() => {
+    if (!selectedChar) return null;
+    return analyzeCharacterProfile(selectedChar, allScriptContents, projectIndex?.images ?? []);
+  }, [selectedChar, allScriptContents, projectIndex?.images]);
+
+  const allProfiles = useMemo(() => {
+    const map: Record<string, ReturnType<typeof analyzeCharacterProfile>> = {};
+    for (const ch of charList) {
+      map[ch.var_name] = analyzeCharacterProfile(ch, allScriptContents, projectIndex?.images ?? []);
+    }
+    return map;
+  }, [charList, allScriptContents, projectIndex?.images]);
+
+  const allCustomTags = useMemo(() => {
+    const s = new Set<string>();
+    for (const tags of Object.values(charTagsMap)) {
+      for (const t of tags) s.add(t);
+    }
+    return Array.from(s).sort();
+  }, [charTagsMap]);
+
+  const filteredChars = useMemo(() => {
+    if (charTagFilter === "all") return charList;
+    return charList.filter((ch) => (charTagsMap[ch.var_name] ?? []).includes(charTagFilter));
+  }, [charList, charTagFilter, charTagsMap]);
+
   const activeIndent = blocks.find((b) => cursorLine >= b.start_line && cursorLine <= b.end_line)?.indent ?? 4;
 
   const insertAtCursor = async (patch: Parameters<typeof applyEdit>[0]) => {
     await applyEdit(patch, cursorLine + 1);
+  };
+
+  const triggerImport = async (kind: "image" | "audio", targetSubdir: string) => {
+    if (isTauri()) {
+      await importProjectAssets(kind, targetSubdir);
+      return;
+    }
+    if (kind === "image") {
+      setPendingImgSubdir(targetSubdir);
+      imgInputRef.current?.click();
+    } else {
+      audioInputRef.current?.click();
+    }
+  };
+
+  const handleCreateScriptSubmit = async () => {
+    setCreateError(null);
+    const res = sanitizeScriptRelPath(newScriptName);
+    if (!res.ok) {
+      setCreateError(res.error);
+      return;
+    }
+    const content = buildScriptTemplate(res.relPath, newScriptTemplate);
+    const ok = await createNewScript(res.relPath, content);
+    if (ok) {
+      setCreateMode(null);
+      setNewScriptName("chapter2.rpy");
+      setExpandedPaths((prev) => ({ ...prev, [res.relPath]: true }));
+      requestFocus("code");
+    } else {
+      setCreateError(useEditorStore.getState().statusMessage ?? "생성 실패");
+    }
+  };
+
+  const handleCreateTranslationSubmit = async () => {
+    setCreateError(null);
+    const res = buildTranslationRelPath(tlLang, tlFile);
+    if (!res.ok) {
+      setCreateError(res.error);
+      return;
+    }
+    const srcName = tlFile.trim().replace(/^tl\/[^/]+\//i, "");
+    const srcContent = allScriptContents[srcName] ?? "";
+    const content = buildTranslationTemplate(tlLang, srcName, srcContent, tlTemplate);
+    const ok = await createNewScript(res.relPath, content);
+    if (ok) {
+      setCreateMode(null);
+      setExpandedPaths((prev) => ({ ...prev, __tl__: true }));
+      requestFocus("code");
+    } else {
+      setCreateError(useEditorStore.getState().statusMessage ?? "생성 실패");
+    }
+  };
+
+  const updateCharCustomTags = (varName: string, nextTags: string[]) => {
+    const clean = Array.from(new Set(nextTags.map((t) => t.trim()).filter(Boolean)));
+    const nextMap = { ...charTagsMap };
+    if (clean.length === 0) delete nextMap[varName];
+    else nextMap[varName] = clean;
+    setCharTagsMap(nextMap);
+    if (projectIndex?.root_path) {
+      saveCharacterTagsMap(projectIndex.root_path, nextMap);
+    }
+  };
+
+  const handleAddCustomTag = (varName: string, raw: string) => {
+    const tag = raw.trim().replace(/^#/, "");
+    if (!tag) return;
+    const cur = charTagsMap[varName] ?? [];
+    updateCharCustomTags(varName, [...cur, tag]);
+    setNewCustomTag("");
+    setStatus(`캐릭터 태그 추가됨: #${tag}`);
   };
 
   const toggleAudioPreview = (relPath: string, absPath: string) => {
@@ -119,16 +328,8 @@ export function AssetSidebar() {
     setNewVar("");
     setNewName("");
     setNewImgTag("");
+    await refreshProjectIndex();
   };
-
-  const mainScripts = useMemo(
-    () => (projectIndex?.scripts ?? []).filter((s) => !s.rel_path.startsWith("tl/")),
-    [projectIndex?.scripts],
-  );
-  const tlScripts = useMemo(
-    () => (projectIndex?.scripts ?? []).filter((s) => s.rel_path.startsWith("tl/")),
-    [projectIndex?.scripts],
-  );
 
   const isExpanded = (key: string, defaultOpen = false): boolean =>
     expandedPaths[key] !== undefined ? expandedPaths[key] : defaultOpen;
@@ -189,6 +390,51 @@ export function AssetSidebar() {
     }, 0);
   };
 
+  const openFilesEmptyContextMenu = (x: number, y: number) => {
+    openContextMenu({
+      x,
+      y,
+      label: "스크립트 탐색기 메뉴",
+      items: [
+        {
+          id: "files-new-script",
+          label: "새 스크립트 생성 (.rpy)",
+          icon: "note_add",
+          onSelect: () => {
+            setCreateMode("script");
+            setCreateError(null);
+            window.setTimeout(() => createInputRef.current?.focus(), 20);
+          },
+        },
+        {
+          id: "files-new-tl",
+          label: "새 번역 파일 생성 (tl/)",
+          icon: "translate",
+          onSelect: () => {
+            setCreateMode("translation");
+            setCreateError(null);
+            if (activeFile && !activeFile.startsWith("tl/")) setTlFile(activeFile);
+            window.setTimeout(() => createInputRef.current?.focus(), 20);
+          },
+        },
+        { type: "separator" },
+        {
+          id: "files-quick-open",
+          label: "빠른 파일 · 라벨 이동",
+          shortcut: "Ctrl+P",
+          icon: "find",
+          onSelect: () => openPalette("files"),
+        },
+        {
+          id: "files-refresh",
+          label: "프로젝트 새로고침",
+          icon: "arrow_refresh",
+          onSelect: () => void refreshProjectIndex(),
+        },
+      ],
+    });
+  };
+
   const onTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return;
     const idx = visibleTreeNodes.findIndex((n) => n.id === effectiveFocusedTreeId);
@@ -226,7 +472,12 @@ export function AssetSidebar() {
       e.preventDefault();
       if (node.kind === "tl-folder" && isExpanded("__tl__", false)) {
         toggleExpanded("__tl__", false);
-      } else if (node.kind === "script" && node.hasChildren && node.relPath && isExpanded(node.relPath, node.relPath === activeFile)) {
+      } else if (
+        node.kind === "script" &&
+        node.hasChildren &&
+        node.relPath &&
+        isExpanded(node.relPath, node.relPath === activeFile)
+      ) {
         toggleExpanded(node.relPath, node.relPath === activeFile);
       } else if (node.parentId) {
         focusTreeEl(node.parentId);
@@ -287,10 +538,21 @@ export function AssetSidebar() {
             icon: "folder_go",
             onSelect: () => toggleExpanded("__tl__", false),
           },
+          {
+            id: "tl-new-file",
+            label: "새 번역 파일 생성...",
+            icon: "translate",
+            onSelect: () => {
+              setCreateMode("translation");
+              setCreateError(null);
+              window.setTimeout(() => createInputRef.current?.focus(), 20);
+            },
+          },
         ],
       });
       return;
     }
+    const isTlFile = Boolean(node.relPath?.startsWith("tl/"));
     openContextMenu({
       x,
       y,
@@ -299,7 +561,7 @@ export function AssetSidebar() {
       items: [
         {
           id: "open-item",
-          label: node.kind === "label" ? `라벨로 이동 (L${node.line})` : "파일 열기",
+          label: node.kind === "label" ? `라벨로 이동 (L${node.line})` : isTlFile ? "번역 파일 열기" : "파일 열기",
           shortcut: "Enter",
           icon: node.kind === "label" ? "flag_purple" : "page_white_code",
           onSelect: () => {
@@ -332,7 +594,43 @@ export function AssetSidebar() {
                   }
                 },
               },
+              ...(isTlFile
+                ? []
+                : [
+                    {
+                      id: "create-tl-for-file",
+                      label: "이 파일의 번역 파일 만들기...",
+                      icon: "translate" as const,
+                      onSelect: () => {
+                        if (node.relPath) setTlFile(node.relPath);
+                        setCreateMode("translation");
+                        setCreateError(null);
+                        window.setTimeout(() => createInputRef.current?.focus(), 20);
+                      },
+                    },
+                  ]),
             ]),
+        { type: "separator" },
+        {
+          id: "tree-new-script",
+          label: "새 스크립트 생성...",
+          icon: "note_add",
+          onSelect: () => {
+            setCreateMode("script");
+            setCreateError(null);
+            window.setTimeout(() => createInputRef.current?.focus(), 20);
+          },
+        },
+        {
+          id: "tree-new-tl",
+          label: "새 번역 파일 생성...",
+          icon: "translate",
+          onSelect: () => {
+            setCreateMode("translation");
+            setCreateError(null);
+            window.setTimeout(() => createInputRef.current?.focus(), 20);
+          },
+        },
       ],
     });
   };
@@ -349,19 +647,6 @@ export function AssetSidebar() {
 
   const gameImgCount = (projectIndex?.images ?? []).filter((i) => !i.is_gui).length;
   const guiImgCount = (projectIndex?.images ?? []).filter((i) => i.is_gui).length;
-
-  const charCounts = useMemo(() => {
-    const map: Record<string, number> = {};
-    for (const [file, text] of Object.entries(allScriptContents)) {
-      if (file.startsWith("tl/")) continue;
-      for (const ch of projectIndex?.characters ?? []) {
-        const re = new RegExp(`^\\s*${ch.var_name}\\s+["']`, "gm");
-        const m = text.match(re);
-        map[ch.var_name] = (map[ch.var_name] ?? 0) + (m?.length ?? 0);
-      }
-    }
-    return map;
-  }, [allScriptContents, projectIndex?.characters]);
 
   const setDragPayload = (e: React.DragEvent, payload: DraggedAssetPayload) => {
     e.dataTransfer.setData(RENPY_ASSET_MIME, JSON.stringify(payload));
@@ -434,6 +719,13 @@ export function AssetSidebar() {
               kind: { type: "show", image_spec: img.spec, position: pos, transition: "dissolve" },
             }),
         })),
+        { type: "separator" },
+        {
+          id: "img-import-more",
+          label: "이미지 추가 (images/)",
+          icon: "add_photo",
+          onSelect: () => void triggerImport("image", "images"),
+        },
       ],
     });
   };
@@ -456,6 +748,7 @@ export function AssetSidebar() {
         onDragStart={(e) => setDragPayload(e, { kind: "image", spec: img.spec, relPath: img.rel_path, isBg })}
         onContextMenu={(e) => {
           e.preventDefault();
+          e.stopPropagation();
           setFocusedImgIdx(idx);
           openImageContextMenu(img, e.clientX, e.clientY, e.currentTarget);
         }}
@@ -530,7 +823,6 @@ export function AssetSidebar() {
   };
 
   const audioList = projectIndex?.audio ?? [];
-  const charList = projectIndex?.characters ?? [];
 
   const onSidebarKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e) || isTextInputElement(e.target)) return;
@@ -548,11 +840,174 @@ export function AssetSidebar() {
     }
   };
 
+  const onPanelContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isTextInputElement(e.target)) return;
+    e.preventDefault();
+    if (sidebarTab === "files") {
+      openFilesEmptyContextMenu(e.clientX, e.clientY);
+    } else if (sidebarTab === "images") {
+      openContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        label: "이미지 탐색기 메뉴",
+        items: [
+          { id: "imgs-add", label: "이미지 추가 (images/)", icon: "add_photo", onSelect: () => void triggerImport("image", "images") },
+          { id: "imgs-add-bg", label: "배경 이미지 추가 (images/bg/)", icon: "image", onSelect: () => void triggerImport("image", "images/bg") },
+          { id: "imgs-add-gui", label: "GUI 이미지 추가 (gui/)", icon: "folder_palette", onSelect: () => void triggerImport("image", "gui") },
+          { type: "separator" },
+          { id: "imgs-search", label: "태그 검색창 포커스", shortcut: "/", icon: "magnifier", onSelect: () => searchInputRef.current?.focus() },
+          {
+            id: "imgs-filter-cycle",
+            label: `분류 전환 (현재: ${imageFilter === "game" ? "게임" : imageFilter === "gui" ? "GUI" : "전체"})`,
+            icon: "images",
+            onSelect: () => setImageFilter((f) => (f === "game" ? "gui" : f === "gui" ? "all" : "game")),
+          },
+          { id: "imgs-refresh", label: "프로젝트 새로고침", icon: "arrow_refresh", onSelect: () => void refreshProjectIndex() },
+        ],
+      });
+    } else if (sidebarTab === "audio") {
+      openContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        label: "오디오 탐색기 메뉴",
+        items: [
+          { id: "aud-add", label: "오디오 파일 추가 (audio/)", icon: "audio_add", onSelect: () => void triggerImport("audio", "audio") },
+          ...(playingAudio
+            ? [
+                {
+                  id: "aud-stop",
+                  label: "미리듣기 정지",
+                  icon: "control_stop_blue" as const,
+                  onSelect: () => {
+                    audioRef.current?.pause();
+                    setPlayingAudio(null);
+                  },
+                },
+              ]
+            : []),
+          { type: "separator" },
+          { id: "aud-refresh", label: "프로젝트 새로고침", icon: "arrow_refresh", onSelect: () => void refreshProjectIndex() },
+        ],
+      });
+    } else {
+      openContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        label: "캐릭터 탐색기 메뉴",
+        items: [
+          {
+            id: "chr-add",
+            label: "새 캐릭터 정의 추가",
+            icon: "add",
+            onSelect: () => {
+              setSelectedCharacterVar(null);
+              setShowAddChar(true);
+            },
+          },
+          ...(selectedChar
+            ? [
+                {
+                  id: "chr-back",
+                  label: "캐릭터 목록으로 돌아가기",
+                  icon: "arrow_left" as const,
+                  onSelect: () => setSelectedCharacterVar(null),
+                },
+              ]
+            : []),
+          { type: "separator" },
+          { id: "chr-refresh", label: "프로젝트 새로고침", icon: "arrow_refresh", onSelect: () => void refreshProjectIndex() },
+        ],
+      });
+    }
+  };
+
+  const tlPreviewPath = useMemo(() => {
+    const res = buildTranslationRelPath(tlLang, tlFile);
+    return res.ok ? res.relPath : "";
+  }, [tlLang, tlFile]);
+
+  const imgImportMenuItems = [
+    { id: "imp-img-default", label: "images/ 폴더에 추가...", icon: "add_photo" as const, onSelect: () => void triggerImport("image", "images") },
+    { id: "imp-img-bg", label: "images/bg/ (배경)에 추가...", icon: "image" as const, onSelect: () => void triggerImport("image", "images/bg") },
+    { id: "imp-img-gui", label: "gui/ 폴더에 추가...", icon: "folder_palette" as const, onSelect: () => void triggerImport("image", "gui") },
+  ];
+
+  const openSpriteContextMenu = (img: ImageAsset, firstOcc: { file: string; line: number } | undefined, x: number, y: number) => {
+    openContextMenu({
+      x,
+      y,
+      label: `${img.spec} 스프라이트 메뉴`,
+      items: [
+        { id: "csp-zoom", label: "크게 보기 (Lightbox)", icon: "magnifier_zoom_in", onSelect: () => openImageLightbox(img) },
+        {
+          id: "csp-show",
+          label: "show (중앙) 삽입",
+          icon: "user",
+          onSelect: () =>
+            void insertAtCursor({
+              op: "insert_kind_after",
+              after_line: cursorLine,
+              indent: activeIndent,
+              kind: { type: "show", image_spec: img.spec, position: "center", transition: "dissolve" },
+            }),
+        },
+        ...(firstOcc
+          ? [
+              {
+                id: "csp-jump",
+                label: `사용 위치 이동 (${firstOcc.file}:L${firstOcc.line})`,
+                icon: "bullet_go" as const,
+                onSelect: () => {
+                  void openFile(firstOcc.file, firstOcc.line);
+                  requestFocus("code");
+                },
+              },
+            ]
+          : []),
+        {
+          id: "csp-copy",
+          label: "태그 복사",
+          icon: "page_copy",
+          onSelect: () => {
+            void navigator.clipboard?.writeText(img.spec).catch(() => {});
+            setStatus(`복사됨: ${img.spec}`);
+          },
+        },
+      ],
+    });
+  };
+
   return (
     <div
       onKeyDown={onSidebarKeyDown}
       className="w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] flex flex-col p-1 gap-1 overflow-hidden"
     >
+      {/* Hidden browser file inputs for non-Tauri preview uploads */}
+      <input
+        ref={imgInputRef}
+        type="file"
+        multiple
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          e.target.value = "";
+          if (files.length > 0) void importProjectAssets("image", pendingImgSubdir, files);
+        }}
+      />
+      <input
+        ref={audioInputRef}
+        type="file"
+        multiple
+        accept="audio/*"
+        className="hidden"
+        onChange={(e) => {
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          e.target.value = "";
+          if (files.length > 0) void importProjectAssets("audio", "audio", files);
+        }}
+      />
+
       {/* APG Tablist */}
       <div role="tablist" aria-label="탐색기 탭" className="grid grid-cols-4 gap-0.5 shrink-0">
         {tabs.map((t, idx) => {
@@ -588,6 +1043,7 @@ export function AssetSidebar() {
         ref={bodyRef}
         role="tabpanel"
         aria-labelledby={`sidebar-tab-${sidebarTab}`}
+        onContextMenu={onPanelContextMenu}
         onKeyDown={(e) => {
           if (sidebarTab === "images" && e.key === "/" && !isTextInputElement(e.target) && !isImeComposing(e)) {
             e.preventDefault();
@@ -596,12 +1052,181 @@ export function AssetSidebar() {
         }}
         className="flex-1 min-h-0 overflow-y-auto win98-inset p-1.5 space-y-1.5"
       >
+        {/* 1. FILES & TRANSLATIONS TAB */}
         {sidebarTab === "files" && (
-          <div className="space-y-1">
-            <div className="text-[10px] font-bold text-[var(--ui-accent)] px-1 flex items-center gap-1 border-b border-[var(--ui-border)] pb-1">
-              <SilkIcon name="folder" size={12} />
-              <span>game/ 스크립트 ({mainScripts.length})</span>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-1 border-b border-[var(--ui-border)] pb-1">
+              <span className="text-[10px] font-bold text-[var(--ui-accent)] inline-flex items-center gap-1 min-w-0 truncate">
+                <SilkIcon name="folder" size={12} />
+                <span className="truncate">game/ ({mainScripts.length})</span>
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  title="새 스크립트 파일 생성 (.rpy)"
+                  aria-label="새 스크립트 생성"
+                  aria-expanded={createMode === "script"}
+                  onClick={() => {
+                    setCreateMode((m) => (m === "script" ? null : "script"));
+                    setCreateError(null);
+                    window.setTimeout(() => createInputRef.current?.focus(), 20);
+                  }}
+                  className={`win98-btn-compact !min-h-[19px] !py-0 !px-1 text-[9.5px] ${
+                    createMode === "script" ? "is-active" : ""
+                  }`}
+                >
+                  <SilkIcon name="note_add" size={11} />
+                  <span>스크립트</span>
+                </button>
+                <button
+                  type="button"
+                  title="새 번역 파일 생성 (tl/<언어>/)"
+                  aria-label="새 번역 파일 생성"
+                  aria-expanded={createMode === "translation"}
+                  onClick={() => {
+                    if (activeFile && !activeFile.startsWith("tl/")) setTlFile(activeFile);
+                    setCreateMode((m) => (m === "translation" ? null : "translation"));
+                    setCreateError(null);
+                    window.setTimeout(() => createInputRef.current?.focus(), 20);
+                  }}
+                  className={`win98-btn-compact !min-h-[19px] !py-0 !px-1 text-[9.5px] ${
+                    createMode === "translation" ? "is-active" : ""
+                  }`}
+                >
+                  <SilkIcon name="translate" size={11} />
+                  <span>번역</span>
+                </button>
+              </div>
             </div>
+
+            {createMode === "script" && (
+              <div
+                className="win98-raised p-1.5 space-y-1.5 text-[10.5px]"
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setCreateMode(null);
+                    setCreateError(null);
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleCreateScriptSubmit();
+                  }
+                }}
+              >
+                <div className="font-bold text-[var(--ui-accent)] flex items-center gap-1">
+                  <SilkIcon name="note_add" size={12} /> 새 스크립트 파일
+                </div>
+                <input
+                  ref={createInputRef}
+                  type="text"
+                  value={newScriptName}
+                  onChange={(e) => {
+                    setNewScriptName(e.target.value);
+                    setCreateError(null);
+                  }}
+                  placeholder="예: chapter2.rpy"
+                  aria-label="새 스크립트 파일명"
+                  className="w-full h-[22px] px-1.5 font-mono text-[10.5px]"
+                />
+                <select
+                  aria-label="스크립트 템플릿"
+                  value={newScriptTemplate}
+                  onChange={(e) => setNewScriptTemplate(e.target.value as ScriptTemplateId)}
+                  className="w-full h-[22px] px-1 text-[10.5px]"
+                >
+                  <option value="label">빈 라벨 템플릿</option>
+                  <option value="characters">캐릭터 정의 파일</option>
+                  <option value="empty">빈 파일</option>
+                </select>
+                {createError && <div className="text-[10px] text-[var(--ui-danger)]">{createError}</div>}
+                <div className="flex gap-1">
+                  <button type="button" className="win98-btn-compact win98-btn-primary flex-1 !min-h-[20px]" onClick={() => void handleCreateScriptSubmit()}>
+                    생성
+                  </button>
+                  <button type="button" className="win98-btn-compact !min-h-[20px]" onClick={() => { setCreateMode(null); setCreateError(null); }}>
+                    취소
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {createMode === "translation" && (
+              <div
+                className="win98-raised p-1.5 space-y-1.5 text-[10.5px]"
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) return;
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setCreateMode(null);
+                    setCreateError(null);
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    void handleCreateTranslationSubmit();
+                  }
+                }}
+              >
+                <div className="font-bold text-[var(--ui-accent)] flex items-center gap-1">
+                  <SilkIcon name="translate" size={12} /> 새 번역 파일 (tl/)
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  <input
+                    ref={createInputRef}
+                    type="text"
+                    list="tl-lang-options"
+                    value={tlLang}
+                    onChange={(e) => {
+                      setTlLang(e.target.value);
+                      setCreateError(null);
+                    }}
+                    placeholder="언어 (korean)"
+                    aria-label="번역 언어 코드"
+                    className="h-[22px] px-1 font-mono text-[10px]"
+                  />
+                  <datalist id="tl-lang-options">
+                    {detectedTlLangs.map((l) => <option key={l} value={l} />)}
+                  </datalist>
+                  <input
+                    type="text"
+                    list="tl-file-options"
+                    value={tlFile}
+                    onChange={(e) => {
+                      setTlFile(e.target.value);
+                      setCreateError(null);
+                    }}
+                    placeholder="파일명 (script.rpy)"
+                    aria-label="대상 스크립트 파일"
+                    className="h-[22px] px-1 font-mono text-[10px]"
+                  />
+                  <datalist id="tl-file-options">
+                    {mainScripts.map((s) => <option key={s.rel_path} value={s.rel_path} />)}
+                    <option value="common.rpy" />
+                  </datalist>
+                </div>
+                <select
+                  aria-label="번역 템플릿"
+                  value={tlTemplate}
+                  onChange={(e) => setTlTemplate(e.target.value as TranslationTemplateId)}
+                  className="w-full h-[22px] px-1 text-[10.5px]"
+                >
+                  <option value="strings">문자열 번역 (_() 자동 추출)</option>
+                  <option value="dialogue">대사 번역 스켈레톤</option>
+                  <option value="empty">빈 번역 파일</option>
+                </select>
+                {tlPreviewPath && (
+                  <div className="text-[9.5px] font-mono ui-muted truncate">경로: {tlPreviewPath}</div>
+                )}
+                {createError && <div className="text-[10px] text-[var(--ui-danger)]">{createError}</div>}
+                <div className="flex gap-1">
+                  <button type="button" className="win98-btn-compact win98-btn-primary flex-1 !min-h-[20px]" onClick={() => void handleCreateTranslationSubmit()}>
+                    번역 파일 생성
+                  </button>
+                  <button type="button" className="win98-btn-compact !min-h-[20px]" onClick={() => { setCreateMode(null); setCreateError(null); }}>
+                    취소
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div role="tree" aria-label="스크립트 및 라벨 트리" onKeyDown={onTreeKeyDown} className="space-y-0.5">
               {mainScripts.map((script) => {
@@ -637,6 +1262,7 @@ export function AssetSidebar() {
                       }}
                       onContextMenu={(e) => {
                         e.preventDefault();
+                        e.stopPropagation();
                         setFocusedTreeId(fileId);
                         openTreeContextMenu(fileNode, e.clientX, e.clientY, e.currentTarget);
                       }}
@@ -697,6 +1323,7 @@ export function AssetSidebar() {
                               }}
                               onContextMenu={(e) => {
                                 e.preventDefault();
+                                e.stopPropagation();
                                 setFocusedTreeId(lblId);
                                 openTreeContextMenu(lblNode, e.clientX, e.clientY, e.currentTarget);
                               }}
@@ -729,6 +1356,7 @@ export function AssetSidebar() {
                     onClick={() => toggleExpanded("__tl__", false)}
                     onContextMenu={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       openTreeContextMenu(
                         { id: "folder:__tl__", label: "tl/", parentId: null, kind: "tl-folder", hasChildren: true },
                         e.clientX,
@@ -746,6 +1374,14 @@ export function AssetSidebar() {
                     <div role="group" className="pl-4 space-y-0.5 mt-0.5">
                       {tlScripts.map((sc) => {
                         const tlId = `file:${sc.rel_path}`;
+                        const tlNode: FlatTreeNode = {
+                          id: tlId,
+                          label: sc.rel_path,
+                          parentId: "folder:__tl__",
+                          kind: "script",
+                          relPath: sc.rel_path,
+                          hasChildren: false,
+                        };
                         return (
                           <div
                             key={tlId}
@@ -758,6 +1394,12 @@ export function AssetSidebar() {
                             onDoubleClick={() => {
                               void openFile(sc.rel_path);
                               requestFocus("code");
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setFocusedTreeId(tlId);
+                              openTreeContextMenu(tlNode, e.clientX, e.clientY, e.currentTarget);
                             }}
                             className={`w-full text-left px-1.5 py-0.5 text-[10px] flex items-center gap-1 rounded-sm cursor-pointer ui-focus-inset ${
                               sc.rel_path === activeFile
@@ -778,8 +1420,33 @@ export function AssetSidebar() {
           </div>
         )}
 
+        {/* 2. IMAGES TAB */}
         {sidebarTab === "images" && (
           <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-1 border-b border-[var(--ui-border)] pb-1">
+              <span className="text-[10px] font-bold text-[var(--ui-accent)] truncate">
+                이미지 ({gameImgCount + guiImgCount})
+              </span>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void triggerImport("image", "images")}
+                  title="images/ 폴더에 이미지 추가"
+                  className="win98-btn-compact !min-h-[19px] !py-0 !px-1.5 text-[9.5px]"
+                >
+                  <SilkIcon name="add_photo" size={11} />
+                  <span>추가</span>
+                </button>
+                <MenuButton
+                  ariaLabel="이미지 추가 위치 선택"
+                  title="추가 대상 폴더 선택 (images / images/bg / gui)"
+                  align="right"
+                  items={imgImportMenuItems}
+                  className="win98-btn-compact !min-h-[19px] !py-0 !px-1"
+                />
+              </div>
+            </div>
+
             <div className="flex items-center gap-1">
               <SilkIcon name="magnifier" size={12} />
               <input
@@ -863,10 +1530,22 @@ export function AssetSidebar() {
           </div>
         )}
 
+        {/* 3. AUDIO TAB */}
         {sidebarTab === "audio" && (
           <div className="space-y-1.5">
-            <div className="text-[10px] font-bold text-[var(--ui-accent)] px-1 border-b border-[var(--ui-border)] pb-1">
-              오디오 파일 ({audioList.length})
+            <div className="flex items-center justify-between gap-1 border-b border-[var(--ui-border)] pb-1">
+              <span className="text-[10px] font-bold text-[var(--ui-accent)] truncate">
+                오디오 ({audioList.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => void triggerImport("audio", "audio")}
+                title="audio/ 폴더에 오디오 파일 추가 (.ogg/.opus/.mp3/.wav)"
+                className="win98-btn-compact !min-h-[19px] !py-0 !px-1.5 text-[9.5px] shrink-0"
+              >
+                <SilkIcon name="audio_add" size={11} />
+                <span>추가</span>
+              </button>
             </div>
             <div
               role="listbox"
@@ -948,6 +1627,7 @@ export function AssetSidebar() {
                     onDragStart={(e) => setDragPayload(e, { kind: "audio", relPath: a.rel_path, name: a.name })}
                     onContextMenu={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       setFocusedAudioIdx(idx);
                       openContextMenu({
                         x: e.clientX,
@@ -985,6 +1665,13 @@ export function AssetSidebar() {
                                 indent: activeIndent,
                                 kind: { type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null },
                               }),
+                          },
+                          { type: "separator" },
+                          {
+                            id: "audio-add-more",
+                            label: "오디오 파일 추가 (audio/)",
+                            icon: "audio_add",
+                            onSelect: () => void triggerImport("audio", "audio"),
                           },
                         ],
                       });
@@ -1046,11 +1733,12 @@ export function AssetSidebar() {
           </div>
         )}
 
-        {sidebarTab === "characters" && (
+        {/* 4. CHARACTERS & PROPERTY VIEWER TAB */}
+        {sidebarTab === "characters" && !selectedChar && (
           <div className="space-y-1.5">
             <div className="flex items-center justify-between px-0.5 border-b border-[var(--ui-border)] pb-1">
               <span className="text-[10px] font-bold text-[var(--ui-accent)]">
-                캐릭터 ({charList.length})
+                캐릭터 ({filteredChars.length})
               </span>
               <button
                 type="button"
@@ -1062,13 +1750,38 @@ export function AssetSidebar() {
               </button>
             </div>
 
+            {allCustomTags.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCharTagFilter("all")}
+                  className={`win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9.5px] ${charTagFilter === "all" ? "is-active text-[var(--ui-accent)]" : ""}`}
+                >
+                  전체
+                </button>
+                {allCustomTags.map((tg) => (
+                  <button
+                    key={tg}
+                    type="button"
+                    onClick={() => setCharTagFilter(tg)}
+                    className={`win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9.5px] ${charTagFilter === tg ? "is-active text-[var(--ui-accent)]" : ""}`}
+                  >
+                    #{tg}
+                  </button>
+                ))}
+              </div>
+            )}
+
             {showAddChar && (
               <div className="win98-raised p-1.5 space-y-1.5">
                 <input value={newVar} onChange={(e) => setNewVar(e.target.value)} placeholder="변수명 (예: e)" className="w-full h-[22px] px-1" />
                 <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="표시 이름 (예: Eileen)" className="w-full h-[22px] px-1" />
                 <div className="flex gap-1">
                   <input type="color" value={newColor} onChange={(e) => setNewColor(e.target.value)} className="w-8 h-[22px]" aria-label="화자 이름 색상" />
-                  <input value={newImgTag} onChange={(e) => setNewImgTag(e.target.value)} placeholder="이미지 태그(선택)" className="flex-1 min-w-0 h-[22px] px-1" />
+                  <input list="new-char-img-tags" value={newImgTag} onChange={(e) => setNewImgTag(e.target.value)} placeholder="이미지 태그(선택)" className="flex-1 min-w-0 h-[22px] px-1" />
+                  <datalist id="new-char-img-tags">
+                    {candidateImageTags.map((t) => <option key={t} value={t} />)}
+                  </datalist>
                 </div>
                 <button type="button" className="win98-btn-compact w-full win98-btn-primary" onClick={() => void handleAddCharacter()}>
                   Character 정의 삽입
@@ -1080,26 +1793,27 @@ export function AssetSidebar() {
               role="listbox"
               aria-label="캐릭터 목록"
               onKeyDown={(e) => {
-                if (isImeComposing(e) || charList.length === 0) return;
-                const next = computeRovingIndex(focusedCharIdx, charList.length, e.key, { orientation: "vertical" });
+                if (isImeComposing(e) || filteredChars.length === 0) return;
+                const next = computeRovingIndex(focusedCharIdx, filteredChars.length, e.key, { orientation: "vertical" });
                 if (next !== null) {
                   e.preventDefault();
                   setFocusedCharIdx(next);
                   bodyRef.current?.querySelector<HTMLElement>(`[data-char-idx="${next}"]`)?.focus();
                   return;
                 }
-                const ch = charList[focusedCharIdx];
+                const ch = filteredChars[focusedCharIdx];
                 if (!ch) return;
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  void openFile(ch.file, ch.line);
-                  requestFocus("code");
+                  setSelectedCharacterVar(ch.var_name);
                 }
               }}
               className="space-y-1.5"
             >
-              {charList.map((ch, idx) => {
+              {filteredChars.map((ch, idx) => {
                 const isFocused = idx === focusedCharIdx;
+                const prof = allProfiles[ch.var_name];
+                const customTags = charTagsMap[ch.var_name] ?? [];
                 return (
                   <div
                     key={`${ch.file}:${ch.var_name}:${ch.line}`}
@@ -1110,11 +1824,13 @@ export function AssetSidebar() {
                     data-pane-focus={isFocused ? "" : undefined}
                     draggable
                     onFocus={() => setFocusedCharIdx(idx)}
+                    onClick={() => setSelectedCharacterVar(ch.var_name)}
                     onDragStart={(e) =>
                       setDragPayload(e, { kind: "character", varName: ch.var_name, displayName: ch.display_name })
                     }
                     onContextMenu={(e) => {
                       e.preventDefault();
+                      e.stopPropagation();
                       setFocusedCharIdx(idx);
                       openContextMenu({
                         x: e.clientX,
@@ -1123,9 +1839,15 @@ export function AssetSidebar() {
                         triggerEl: e.currentTarget,
                         items: [
                           {
+                            id: "char-viewer",
+                            label: "속성 뷰어 열기 (스프라이트 · 태그)",
+                            shortcut: "Enter",
+                            icon: "person_search",
+                            onSelect: () => setSelectedCharacterVar(ch.var_name),
+                          },
+                          {
                             id: "char-def",
                             label: `정의 이동 (${ch.file}:L${ch.line})`,
-                            shortcut: "Enter",
                             icon: "bullet_go",
                             onSelect: () => {
                               void openFile(ch.file, ch.line);
@@ -1156,11 +1878,12 @@ export function AssetSidebar() {
                         ],
                       });
                     }}
-                    className="win98-raised p-1.5 space-y-1 cursor-grab active:cursor-grabbing ui-focus-inset"
+                    className="win98-raised p-1.5 space-y-1 cursor-pointer hover:border-[var(--ui-accent)] ui-focus-inset"
+                    title="클릭: 캐릭터 속성 뷰어 · 드래그: 대사 삽입 · 우클릭: 메뉴"
                   >
                     <div className="flex items-center gap-1.5">
                       <span
-                        className="w-3 h-3 border border-[var(--ui-border-strong)] shrink-0"
+                        className="w-3 h-3 rounded-sm border border-[var(--ui-border-strong)] shrink-0"
                         style={{ backgroundColor: ch.color ?? "#808080" }}
                       />
                       <span className="text-[11px] font-bold truncate">{ch.display_name}</span>
@@ -1168,23 +1891,435 @@ export function AssetSidebar() {
                         {ch.var_name}
                       </code>
                     </div>
+
+                    <div className="flex flex-wrap items-center gap-1 text-[9.5px]">
+                      {prof?.effectiveTag ? (
+                        <span className="px-1 ui-badge font-mono text-[var(--ui-accent)]">
+                          {prof.tagSource === "explicit" ? `img:${prof.effectiveTag}` : `자동:${prof.effectiveTag}`}
+                        </span>
+                      ) : (
+                        <span className="px-1 ui-badge ui-muted">태그 미지정</span>
+                      )}
+                      {customTags.map((tg) => (
+                        <span key={tg} className="px-1 ui-badge text-[var(--ui-badge-purple)]">
+                          #{tg}
+                        </span>
+                      ))}
+                    </div>
+
                     <div className="flex items-center justify-between text-[10px] ui-muted">
-                      <span>대사 {charCounts[ch.var_name] ?? 0}줄</span>
+                      <span>
+                        대사 {prof?.dialogueCount ?? 0}줄 · 스프라이트 {prof?.availableSprites.length ?? 0}종
+                      </span>
                       <button
                         type="button"
                         tabIndex={-1}
-                        className="win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[10px]"
-                        onClick={() => {
-                          void openFile(ch.file, ch.line);
-                          requestFocus("code");
+                        className="win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9.5px]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedCharacterVar(ch.var_name);
                         }}
                       >
-                        정의 (L{ch.line})
+                        속성 보기
                       </button>
                     </div>
                   </div>
                 );
               })}
+            </div>
+          </div>
+        )}
+
+        {/* 4B. CHARACTER PROPERTY VIEWER DETAIL */}
+        {sidebarTab === "characters" && selectedChar && selectedProfile && (
+          <div className="space-y-2 text-[10.5px]">
+            {/* Top Navigation Bar */}
+            <div className="flex items-center gap-1 border-b border-[var(--ui-border)] pb-1">
+              <button
+                type="button"
+                onClick={() => setSelectedCharacterVar(null)}
+                className="win98-btn-compact !min-h-[20px] !py-0 !px-1.5 text-[10px] shrink-0"
+              >
+                <SilkIcon name="arrow_left" size={11} /> 목록
+              </button>
+              <div className="flex items-center gap-0.5 overflow-x-auto min-w-0 flex-1">
+                {charList.map((ch) => (
+                  <button
+                    key={ch.var_name}
+                    type="button"
+                    onClick={() => setSelectedCharacterVar(ch.var_name)}
+                    className={`win98-btn-compact !min-h-[20px] !py-0 !px-1.5 text-[9.5px] shrink-0 ${
+                      ch.var_name === selectedChar.var_name ? "is-active text-[var(--ui-accent)] font-bold" : ""
+                    }`}
+                  >
+                    {ch.display_name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Definition & Image Tag Assignment Card */}
+            <div className="win98-raised p-1.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-bold text-[11px] flex items-center gap-1 truncate">
+                  <span
+                    className="w-3 h-3 rounded-sm border border-[var(--ui-border-strong)] shrink-0"
+                    style={{ backgroundColor: editColor || "#808080" }}
+                  />
+                  <span className="truncate">{selectedChar.display_name}</span>
+                  <code className="px-1 ui-code-chip text-[9.5px] text-[var(--ui-accent)]">
+                    {selectedChar.var_name}
+                  </code>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void openFile(selectedChar.file, selectedChar.line);
+                    requestFocus("code");
+                  }}
+                  title="정의 줄로 이동"
+                  className="win98-plain-btn text-[9.5px] font-mono text-[var(--ui-accent)] underline shrink-0"
+                >
+                  {selectedChar.file}:L{selectedChar.line}
+                </button>
+              </div>
+
+              <label className="block space-y-0.5">
+                <span className="text-[9.5px] ui-muted">표시 이름</span>
+                <input
+                  type="text"
+                  value={editDisplayName}
+                  onChange={(e) => setEditDisplayName(e.target.value)}
+                  className="w-full h-[22px] px-1.5 text-[10.5px]"
+                />
+              </label>
+
+              <div className="flex items-end gap-1">
+                <label className="space-y-0.5 shrink-0">
+                  <span className="text-[9.5px] ui-muted block">화자 색</span>
+                  <input
+                    type="color"
+                    value={/^#[0-9a-fA-F]{6}$/.test(editColor) ? editColor : "#ffffff"}
+                    onChange={(e) => setEditColor(e.target.value)}
+                    className="w-7 h-[22px]"
+                    aria-label="캐릭터 색상 피커"
+                  />
+                </label>
+                <input
+                  type="text"
+                  value={editColor}
+                  onChange={(e) => setEditColor(e.target.value)}
+                  placeholder="#c8ffc8"
+                  aria-label="캐릭터 색상 HEX"
+                  className="w-[74px] h-[22px] px-1 font-mono text-[10px]"
+                />
+                <label className="flex-1 min-w-0 space-y-0.5">
+                  <span className="text-[9.5px] ui-muted block">이미지 태그 (image=)</span>
+                  <input
+                    type="text"
+                    list="char-viewer-img-tags"
+                    value={editImageTag}
+                    onChange={(e) => setEditImageTag(e.target.value)}
+                    placeholder="예: sylvie"
+                    className="w-full h-[22px] px-1 font-mono text-[10px]"
+                  />
+                  <datalist id="char-viewer-img-tags">
+                    {candidateImageTags.map((t) => <option key={t} value={t} />)}
+                  </datalist>
+                </label>
+              </div>
+
+              {!selectedChar.image_tag && candidateImageTags.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  <span className="text-[9.5px] ui-muted">추천 연결:</span>
+                  {candidateImageTags.slice(0, 4).map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => {
+                        setEditImageTag(tag);
+                        void updateCharacterDef(selectedChar, {
+                          display_name: editDisplayName,
+                          color: editColor || null,
+                          image_tag: tag,
+                        });
+                      }}
+                      className="win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9.5px] font-mono text-[var(--ui-accent)]"
+                    >
+                      image=&quot;{tag}&quot; 지정
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  void updateCharacterDef(selectedChar, {
+                    display_name: editDisplayName,
+                    color: editColor || null,
+                    image_tag: editImageTag.trim() || null,
+                  })
+                }
+                className="win98-btn-compact win98-btn-primary w-full !min-h-[22px]"
+              >
+                <SilkIcon name="accept" size={11} /> 정의 스크립트에 적용
+              </button>
+            </div>
+
+            {/* Custom Classification Tags */}
+            <div className="win98-raised p-1.5 space-y-1.5">
+              <div className="font-bold text-[10px] flex items-center gap-1 text-[var(--ui-accent)]">
+                <SilkIcon name="sell" size={12} /> 커스텀 분류 태그
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {(charTagsMap[selectedChar.var_name] ?? []).map((tg) => (
+                  <span key={tg} className="inline-flex items-center gap-0.5 px-1.5 py-0.5 ui-badge text-[9.5px]">
+                    #{tg}
+                    <button
+                      type="button"
+                      aria-label={`${tg} 태그 삭제`}
+                      onClick={() =>
+                        updateCharCustomTags(
+                          selectedChar.var_name,
+                          (charTagsMap[selectedChar.var_name] ?? []).filter((x) => x !== tg),
+                        )
+                      }
+                      className="win98-plain-btn text-[10px] leading-none opacity-75 hover:opacity-100"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {(charTagsMap[selectedChar.var_name] ?? []).length === 0 && (
+                  <span className="text-[9.5px] ui-muted">지정된 태그 없음</span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {PRESET_CHAR_TAGS.filter((p) => !(charTagsMap[selectedChar.var_name] ?? []).includes(p)).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => handleAddCustomTag(selectedChar.var_name, p)}
+                    className="win98-btn-compact !min-h-[18px] !py-0 !px-1 text-[9px]"
+                  >
+                    + {p}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1">
+                <input
+                  type="text"
+                  value={newCustomTag}
+                  onChange={(e) => setNewCustomTag(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isImeComposing(e)) return;
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddCustomTag(selectedChar.var_name, newCustomTag);
+                    }
+                  }}
+                  placeholder="새 태그 입력 후 Enter"
+                  aria-label="커스텀 캐릭터 태그"
+                  className="flex-1 min-w-0 h-[21px] px-1 text-[10px]"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleAddCustomTag(selectedChar.var_name, newCustomTag)}
+                  className="win98-btn-compact !min-h-[21px] !px-1.5 text-[9.5px]"
+                >
+                  추가
+                </button>
+              </div>
+            </div>
+
+            {/* Sprites Viewer */}
+            <div className="win98-raised p-1.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-bold text-[10px] text-[var(--ui-accent)] flex items-center gap-1">
+                  <SilkIcon name="images" size={12} />
+                  스프라이트
+                  {selectedProfile.effectiveTag && (
+                    <code className="text-[9px] font-mono ui-code-chip px-1">{selectedProfile.effectiveTag}</code>
+                  )}
+                </span>
+                <div className="flex gap-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSpriteViewTab("used")}
+                    className={`win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9px] ${spriteViewTab === "used" ? "is-active" : ""}`}
+                  >
+                    사용됨 ({selectedProfile.usedSprites.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSpriteViewTab("all")}
+                    className={`win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9px] ${spriteViewTab === "all" ? "is-active" : ""}`}
+                  >
+                    보유 ({selectedProfile.availableSprites.length})
+                  </button>
+                </div>
+              </div>
+
+              {!selectedProfile.effectiveTag ? (
+                <div className="p-2 text-[10px] ui-muted win98-inset space-y-1.5">
+                  <p>연결된 이미지 태그가 없습니다. 위 입력란에서 태그를 지정하거나 아래 버튼으로 연결하세요.</p>
+                  <div className="flex flex-wrap gap-1">
+                    {candidateImageTags.map((tag) => (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => {
+                          setEditImageTag(tag);
+                          void updateCharacterDef(selectedChar, {
+                            display_name: editDisplayName,
+                            color: editColor || null,
+                            image_tag: tag,
+                          });
+                        }}
+                        className="win98-btn-compact !min-h-[18px] !px-1.5 text-[9.5px] font-mono"
+                      >
+                        {tag}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : spriteViewTab === "used" ? (
+                <div className="space-y-1 max-h-[240px] overflow-y-auto">
+                  {selectedProfile.usedSprites.length === 0 ? (
+                    <div className="text-[10px] ui-muted p-2 text-center">스크립트에서 사용된 스프라이트가 없습니다.</div>
+                  ) : (
+                    selectedProfile.usedSprites.map((u) => {
+                      const url = assetUrl(u.asset?.abs_path, projectIndex?.game_path);
+                      const first = u.occurrences[0];
+                      return (
+                        <div
+                          key={u.spec}
+                          onContextMenu={(e) => {
+                            if (!u.asset) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openSpriteContextMenu(u.asset, first, e.clientX, e.clientY);
+                          }}
+                          className="flex items-center gap-1.5 p-1 win98-inset"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => u.asset && openImageLightbox(u.asset)}
+                            className="win98-plain-btn w-9 h-9 checkerboard-bg shrink-0 overflow-hidden flex items-center justify-center rounded-sm"
+                          >
+                            {url ? (
+                              <img src={url} alt={u.spec} className="h-full object-contain" />
+                            ) : (
+                              <SilkIcon name="picture" size={12} />
+                            )}
+                          </button>
+                          <div className="min-w-0 flex-1">
+                            <div className="font-mono font-bold text-[9.5px] truncate">{u.spec}</div>
+                            <div className="flex items-center gap-1 text-[9px] ui-muted">
+                              <span className="px-1 ui-badge">{u.count}회</span>
+                              {first && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void openFile(first.file, first.line);
+                                    requestFocus("code");
+                                  }}
+                                  className="win98-plain-btn underline font-mono text-[var(--ui-accent)] truncate"
+                                >
+                                  {first.file}:L{first.line}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1 max-h-[260px] overflow-y-auto">
+                  {selectedProfile.availableSprites.length === 0 ? (
+                    <div className="col-span-2 text-[10px] ui-muted p-2 text-center">일치하는 스프라이트 파일이 없습니다.</div>
+                  ) : (
+                    selectedProfile.availableSprites.map((img) => {
+                      const url = assetUrl(img.abs_path, projectIndex?.game_path);
+                      return (
+                        <div
+                          key={img.rel_path}
+                          draggable
+                          onDragStart={(e) => setDragPayload(e, { kind: "image", spec: img.spec, relPath: img.rel_path, isBg: false })}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            openSpriteContextMenu(img, img.firstOccurrence, e.clientX, e.clientY);
+                          }}
+                          className="win98-inset p-1 space-y-0.5 cursor-grab"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openImageLightbox(img)}
+                            className="win98-plain-btn w-full h-16 checkerboard-bg flex items-center justify-center overflow-hidden rounded-sm"
+                          >
+                            {url ? (
+                              <img src={url} alt={img.spec} draggable={false} className="h-full object-contain" />
+                            ) : (
+                              <SilkIcon name="picture" size={12} />
+                            )}
+                          </button>
+                          <div className="font-mono text-[9px] truncate font-bold" title={img.spec}>
+                            {img.attrs.join(" ") || img.spec}
+                          </div>
+                          <div className="flex items-center justify-between text-[8.5px]">
+                            <span className={img.usageCount > 0 ? "text-[var(--ui-success)] font-bold" : "ui-muted"}>
+                              {img.usageCount > 0 ? `사용 ${img.usageCount}회` : "미사용"}
+                            </span>
+                            {img.firstOccurrence && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void openFile(img.firstOccurrence!.file, img.firstOccurrence!.line);
+                                  requestFocus("code");
+                                }}
+                                className="win98-plain-btn font-mono underline text-[var(--ui-accent)]"
+                              >
+                                L{img.firstOccurrence.line}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Dialogue Stats */}
+            <div className="win98-raised p-1.5 space-y-1">
+              <div className="font-bold text-[10px] text-[var(--ui-accent)]">
+                대사 통계 ({selectedProfile.dialogueCount}줄)
+              </div>
+              {selectedProfile.dialogueSamples.length === 0 ? (
+                <div className="text-[9.5px] ui-muted">대사 기록 없음</div>
+              ) : (
+                <div className="space-y-0.5 max-h-[120px] overflow-y-auto">
+                  {selectedProfile.dialogueSamples.slice(0, 6).map((s, i) => (
+                    <button
+                      key={`${s.file}-${s.line}-${i}`}
+                      type="button"
+                      onClick={() => {
+                        void openFile(s.file, s.line);
+                        requestFocus("code");
+                      }}
+                      className="win98-plain-btn w-full text-left px-1 py-0.5 rounded-sm ui-row-hover flex items-center gap-1 text-[9.5px]"
+                    >
+                      <span className="font-mono text-[var(--ui-accent)] shrink-0">L{s.line}</span>
+                      <span className="truncate">{s.text}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

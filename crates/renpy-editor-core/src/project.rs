@@ -268,3 +268,59 @@ pub fn resolve_image_asset<'a>(index: &'a ProjectIndex, spec: &str) -> Option<&'
         .find(|img| !img.is_gui && img.tag == tag)
         .or_else(|| index.images.iter().find(|img| img.tag == tag))
 }
+
+/// Validates and normalizes a relative path inside `game/` (rejecting traversal and invalid Windows chars).
+pub fn sanitize_rel_path(raw: &str) -> Result<String, String> {
+    let normalized = raw.trim().replace('\\', "/");
+    let trimmed = normalized.trim_start_matches('/').trim_start_matches("./");
+    if trimmed.is_empty() {
+        return Err("파일 경로가 비어 있습니다.".to_string());
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in trimmed.split('/') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err("상위 디렉터리(..) 이동 경로는 허용되지 않습니다.".to_string());
+        }
+        if seg.chars().any(|c| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*')
+        }) {
+            return Err(format!("경로에 사용할 수 없는 문자가 포함되어 있습니다: {seg}"));
+        }
+        let cleaned = seg.trim_end_matches([' ', '.']);
+        if cleaned.is_empty() {
+            return Err(format!("올바르지 않은 경로 세그먼트입니다: {seg}"));
+        }
+        parts.push(cleaned);
+    }
+    if parts.is_empty() {
+        return Err("올바른 파일 경로를 입력하세요.".to_string());
+    }
+    Ok(parts.join("/"))
+}
+
+/// Returns a collision-free destination path inside `dir`, appending `_1`, `_2`, ... before extension if needed.
+pub fn unique_dest_path(dir: &Path, file_name: &str) -> PathBuf {
+    let initial = dir.join(file_name);
+    if !initial.exists() {
+        return initial;
+    }
+    let p = Path::new(file_name);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(file_name);
+    let ext = p.extension().and_then(|s| s.to_str());
+    let mut idx = 1usize;
+    loop {
+        let candidate_name = match ext {
+            Some(e) if !e.is_empty() => format!("{stem}_{idx}.{e}"),
+            _ => format!("{stem}_{idx}"),
+        };
+        let candidate = dir.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+        idx += 1;
+    }
+}
+

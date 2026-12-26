@@ -179,7 +179,7 @@ export function SettingsModal() {
                     <span>기본 테마: Blades CSS (라이트 / 다크)</span>
                   </div>
                   <div className="text-[10.5px] ui-muted">
-                    처음 실행 시 OS 다크모드 설정에 맞춰 Blades CSS가 자동 선택됩니다.
+                    처음 실행 시 OS 다크모드 설정에 맞춰 Blades CSS가 자동 선택되며, 기본 Blades 테마는 Google Material Symbols 아이콘을, 레트로 테마는 클래식 Silk 아이콘을 사용합니다.
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">

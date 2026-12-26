@@ -8,8 +8,8 @@ pub use graph::build_flow_graph;
 pub use model::*;
 pub use parser::{apply_edit_patch, delete_lines, format_block, insert_lines_after, move_block, parse_script, patch_block};
 pub use project::{
-    derive_image_spec, read_text_lossy, resolve_game_dir, resolve_image_asset, scan_project,
-    strip_windows_verbatim_prefix,
+    derive_image_spec, read_text_lossy, resolve_game_dir, resolve_image_asset, sanitize_rel_path,
+    scan_project, strip_windows_verbatim_prefix, unique_dest_path,
 };
 pub use scene_state::evaluate_scene_state;
 
@@ -176,4 +176,32 @@ label start:
             Path::new("/home/user/game")
         );
     }
+
+    #[test]
+    fn test_sanitize_rel_path_and_unique_dest() {
+        assert_eq!(sanitize_rel_path("chapter2.rpy").unwrap(), "chapter2.rpy");
+        assert_eq!(
+            sanitize_rel_path(r"./tl\korean\chapter2.rpy").unwrap(),
+            "tl/korean/chapter2.rpy"
+        );
+        assert!(sanitize_rel_path("").is_err());
+        assert!(sanitize_rel_path("../evil.rpy").is_err());
+        assert!(sanitize_rel_path("tl/../../evil.rpy").is_err());
+        assert!(sanitize_rel_path("bad:name.rpy").is_err());
+        assert!(sanitize_rel_path("bad*name?.rpy").is_err());
+
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("renpy_editor_uniq_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let p0 = unique_dest_path(&dir, "hero.png");
+        assert_eq!(p0.file_name().unwrap(), "hero.png");
+        fs::write(&p0, b"a").unwrap();
+        let p1 = unique_dest_path(&dir, "hero.png");
+        assert_eq!(p1.file_name().unwrap(), "hero_1.png");
+        fs::write(&p1, b"b").unwrap();
+        let p2 = unique_dest_path(&dir, "hero.png");
+        assert_eq!(p2.file_name().unwrap(), "hero_2.png");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
+

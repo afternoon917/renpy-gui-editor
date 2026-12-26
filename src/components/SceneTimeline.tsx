@@ -152,17 +152,54 @@ export function SceneTimeline() {
     }
   };
 
-  const openTimelineMenu = (x: number, y: number, triggerEl?: HTMLElement | null) => {
+  const openTimelineMenu = (x: number, y: number, triggerEl?: HTMLElement | null, flag?: TimelineFlag) => {
     openContextMenu({
       x,
       y,
-      label: "타임라인 메뉴",
+      label: flag ? `플래그 L${flag.line} 메뉴` : "타임라인 메뉴",
       triggerEl,
       items: [
+        ...(flag
+          ? [
+              {
+                id: "tl-flag-go",
+                label: `이 플래그로 이동 (L${flag.line} · ${flag.title})`,
+                icon: flag.icon,
+                onSelect: () => setCursorLine(flag.line),
+              },
+              {
+                id: "tl-flag-edit",
+                label: "인스펙터에서 편집",
+                icon: "wrench" as const,
+                onSelect: () => {
+                  setCursorLine(flag.line);
+                  useLayoutStore.getState().ensurePaneVisible("inspector");
+                  window.setTimeout(() => useUiOverlayStore.getState().requestFocus("inspector"), 20);
+                },
+              },
+              { type: "separator" as const },
+            ]
+          : []),
         { id: "tl-prev", label: "이전 이벤트로 이동", shortcut: "←", icon: "resultset_previous", onSelect: () => jumpPrevFlag(false) },
         { id: "tl-next", label: "다음 이벤트로 이동", shortcut: "→", icon: "resultset_next", onSelect: () => jumpNextFlag(false) },
+        {
+          id: "tl-line-prev",
+          label: "이전 줄 (-1줄)",
+          shortcut: "Shift+←",
+          icon: "arrow_left",
+          onSelect: () => setCursorLine(Math.max(data.rangeStartLine, useEditorStore.getState().cursorLine - 1)),
+        },
+        {
+          id: "tl-line-next",
+          label: "다음 줄 (+1줄)",
+          shortcut: "Shift+→",
+          icon: "arrow_right",
+          onSelect: () => setCursorLine(Math.min(data.rangeEndLine, useEditorStore.getState().cursorLine + 1)),
+        },
         { id: "tl-vprev", label: "이전 시각 전환 이동", shortcut: "↑", icon: "flag_green", onSelect: () => jumpPrevFlag(true) },
         { id: "tl-vnext", label: "다음 시각 전환 이동", shortcut: "↓", icon: "flag_blue", onSelect: () => jumpNextFlag(true) },
+        { id: "tl-home", label: "범위 처음으로 이동", shortcut: "Home", onSelect: () => setCursorLine(data.rangeStartLine) },
+        { id: "tl-end", label: "범위 끝으로 이동", shortcut: "End", onSelect: () => setCursorLine(data.rangeEndLine) },
         {
           id: "tl-play",
           label: autoPlaying ? "자동 미리보기 정지" : "자동 미리보기 재생",
@@ -184,7 +221,13 @@ export function SceneTimeline() {
   };
 
   return (
-    <div className="w-full h-full min-h-0 bg-[var(--ui-surface)] px-2 py-1 select-none flex flex-col justify-center gap-1 overflow-hidden">
+    <div
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openTimelineMenu(e.clientX, e.clientY, trackRef.current);
+      }}
+      className="w-full h-full min-h-0 bg-[var(--ui-surface)] px-2 py-1 select-none flex flex-col justify-center gap-1 overflow-hidden"
+    >
       {/* Compact control strip */}
       <div className="flex items-center justify-between gap-2 text-[11px] min-w-0 shrink-0">
         <div className="flex items-center gap-1.5 shrink-0">
@@ -286,6 +329,7 @@ export function SceneTimeline() {
         }}
         onContextMenu={(e) => {
           e.preventDefault();
+          e.stopPropagation();
           openTimelineMenu(e.clientX, e.clientY, e.currentTarget);
         }}
         className="relative h-[34px] shrink-0 win98-inset overflow-visible cursor-ew-resize mx-0.5 ui-focus-inset"
@@ -332,6 +376,11 @@ export function SceneTimeline() {
               type="button"
               tabIndex={-1}
               onClick={() => setCursorLine(flag.line)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openTimelineMenu(e.clientX, e.clientY, e.currentTarget, flag);
+              }}
               onMouseEnter={() => setHovered(flag)}
               onMouseLeave={() => setHovered((cur) => (cur?.id === flag.id ? null : cur))}
               style={{ left: `${flag.pct}%`, backgroundColor: active ? "#ff3b30" : flag.color }}
@@ -350,6 +399,11 @@ export function SceneTimeline() {
               type="button"
               tabIndex={-1}
               onClick={() => setCursorLine(flag.line)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openTimelineMenu(e.clientX, e.clientY, e.currentTarget, flag);
+              }}
               onMouseEnter={() => setHovered(flag)}
               onMouseLeave={() => setHovered((cur) => (cur?.id === flag.id ? null : cur))}
               style={{ left: `${flag.pct}%` }}

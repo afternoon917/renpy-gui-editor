@@ -22,6 +22,7 @@
     "@codemirror/view": "^6.36.5",
     "@dagrejs/dagre": "^1.1.4",
     "@lezer/highlight": "^1.2.1",
+    "@material-symbols/svg-400": "^0.51.0",
     "@spiritov/ds.css": "^2.7.4",
     "@sveti/blades": "^3.1.6",
     "@tauri-apps/api": "^2.4.0",

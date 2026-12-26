@@ -618,10 +618,11 @@ export function LearningHub() {
                     <table className="w-full border-collapse">
                       <tbody>
                         {[
+                          ["우클릭 (모든 창 / 빈 곳)", "전용 컨텍스트 메뉴 (웹 기본 우클릭 비활성화)"],
                           ["Ctrl + 마우스 휠 / +/-/0", "전체 UI 배율 조절 (75%–150%, 초기화)"],
                           ["창 헤더 드래그", "상/하/좌/우 분할 · 중앙 탭 합치기 · Shift+중앙 맞바꾸기"],
                           ["Ctrl + Shift + M / Esc", "현재 선택 창 최대화 / 원래 크기 복원"],
-                          ["Ctrl + K / Shift+P", "명령 팔레트 (프리셋·배율·테마·실행)"],
+                          ["Ctrl + K / Shift+P", "명령 팔레트 (파일 생성·에셋 추가·프리셋·배율·테마)"],
                           ["Ctrl + P / G", "빠른 파일·라벨 이동 / 줄 번호 이동"],
                           ["F6 / Shift + F6", "에디터 창 영역 순환 이동"],
                           ["←/→ · Shift+←/→ (타임라인)", "이벤트(플래그) 이동 / 1줄 미세 이동"],
@@ -678,9 +679,10 @@ export function LearningHub() {
                   </legend>
                   <ul className="text-[11px] ui-muted space-y-1 list-disc pl-4 leading-relaxed">
                     <li><b>@sveti/blades</b> (MIT) — 기본 라이트/다크 테마</li>
+                    <li><b>Google Material Symbols</b> (Apache-2.0) — 기본 Blades 테마 아이콘</li>
                     <li><b>7.css</b> (MIT) · <b>98.css</b> (MIT) — Windows 7 / 98 테마</li>
                     <li><b>PSone.css</b> (MIT) · <b>papercss</b> (ISC) · <b>@spiritov/ds.css</b> (ISC)</li>
-                    <li>아이콘: <b>FAMFAMFAM Silk Icons</b> (CC BY 2.5, Mark James)</li>
+                    <li>아이콘 (레트로 테마): <b>FAMFAMFAM Silk Icons</b> (CC BY 2.5, Mark James)</li>
                     <li>기본 샘플: Ren&apos;Py 공식 예제 <b>The Question</b> (Ren&apos;Py 8.6.2)</li>
                   </ul>
                 </fieldset>

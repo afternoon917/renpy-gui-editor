@@ -64,6 +64,10 @@ export interface CommandDeps {
   customPresets: CustomLayoutPreset[];
   activePane: DockPaneId;
   saveActiveFile: () => void;
+  newScriptFile: () => void;
+  newTranslationFile: () => void;
+  importImages: () => void;
+  importAudio: () => void;
   openFolder: () => void;
   openSample: () => void;
   undo: () => void;
@@ -91,6 +95,10 @@ export interface CommandDeps {
 
 export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
   const cmds: EditorCommand[] = [
+    { id: "file.newScript", category: "파일", label: "새 스크립트 파일 생성 (.rpy)...", icon: "note_add", keywords: "new script create rpy", run: deps.newScriptFile },
+    { id: "file.newTranslation", category: "파일", label: "새 번역 파일 생성 (tl/)...", icon: "translate", keywords: "new translation tl korean", run: deps.newTranslationFile },
+    { id: "asset.importImages", category: "에셋", label: "이미지 파일 추가 (images/)...", icon: "add_photo", keywords: "import image upload png jpg", run: deps.importImages },
+    { id: "asset.importAudio", category: "에셋", label: "오디오 파일 추가 (audio/)...", icon: "audio_add", keywords: "import audio music sfx ogg opus", run: deps.importAudio },
     { id: "file.save", category: "파일", label: "현재 스크립트 저장", shortcut: "Ctrl+S", icon: "disk", keywords: "save", run: deps.saveActiveFile },
     { id: "file.open", category: "파일", label: "프로젝트 폴더 열기...", shortcut: "Ctrl+O", icon: "folder_explore", keywords: "open project folder", run: deps.openFolder },
     { id: "file.sample", category: "파일", label: "공식 예제(The Question) 열기", icon: "book_open", keywords: "sample example question", run: deps.openSample },

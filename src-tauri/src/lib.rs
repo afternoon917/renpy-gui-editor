@@ -6,8 +6,8 @@ use std::sync::Mutex;
 
 use renpy_editor_core::{
     apply_edit_patch, build_flow_graph, evaluate_scene_state, parse_script, read_text_lossy,
-    resolve_game_dir, scan_project, strip_windows_verbatim_prefix, BlockEditPatch, FlowGraph,
-    ProjectIndex, SceneState, ScriptBlock,
+    resolve_game_dir, sanitize_rel_path, scan_project, strip_windows_verbatim_prefix,
+    unique_dest_path, BlockEditPatch, FlowGraph, ProjectIndex, SceneState, ScriptBlock,
 };
 use runner::{EditorSettings, RenpyRunner};
 use serde::Serialize;
@@ -109,6 +109,99 @@ fn save_script_file(
         content,
         blocks,
     })
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ImportedAssetsResult {
+    added: Vec<String>,
+    index: ProjectIndex,
+}
+
+#[tauri::command]
+fn create_script_file(
+    app: AppHandle,
+    project_root: String,
+    rel_path: String,
+    content: String,
+) -> Result<ScriptFilePayload, String> {
+    let (root, game_dir) = resolve_game_dir(Path::new(&project_root))?;
+    let mut sanitized = sanitize_rel_path(&rel_path)?;
+    if !sanitized.to_lowercase().ends_with(".rpy") {
+        sanitized.push_str(".rpy");
+    }
+    let full = game_dir.join(&sanitized);
+    if full.exists() {
+        return Err(format!("이미 존재하는 파일입니다: {sanitized}"));
+    }
+    if let Some(parent) = full.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("디렉터리를 생성할 수 없습니다: {e}"))?;
+    }
+    fs::write(&full, &content).map_err(|e| format!("파일 생성 실패: {e}"))?;
+    allow_project_assets(&app, &root.to_string_lossy());
+    let blocks = parse_script(&content);
+    Ok(ScriptFilePayload {
+        rel_path: sanitized,
+        content,
+        blocks,
+    })
+}
+
+#[tauri::command]
+fn import_asset_files(
+    app: AppHandle,
+    project_root: String,
+    source_paths: Vec<String>,
+    target_subdir: String,
+) -> Result<ImportedAssetsResult, String> {
+    let (root, game_dir) = resolve_game_dir(Path::new(&project_root))?;
+    let clean_sub = if target_subdir.trim().is_empty() {
+        String::new()
+    } else {
+        sanitize_rel_path(&target_subdir)?
+    };
+    let dest_dir = if clean_sub.is_empty() {
+        game_dir.clone()
+    } else {
+        game_dir.join(&clean_sub)
+    };
+    fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("대상 폴더를 생성할 수 없습니다: {e}"))?;
+
+    let allowed_exts = [
+        "png", "jpg", "jpeg", "webp", "avif", "svg", "ogg", "opus", "mp3", "wav", "flac",
+    ];
+    let mut added = Vec::new();
+    for raw_src in source_paths {
+        let src = Path::new(&raw_src);
+        if !src.is_file() {
+            return Err(format!("파일을 찾을 수 없습니다: {raw_src}"));
+        }
+        let ext = src
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_lowercase())
+            .unwrap_or_default();
+        if !allowed_exts.contains(&ext.as_str()) {
+            return Err(format!("지원하지 않는 에셋 형식입니다: {raw_src}"));
+        }
+        let file_name = src
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or_else(|| format!("파일 이름을 읽을 수 없습니다: {raw_src}"))?;
+        let dest = unique_dest_path(&dest_dir, file_name);
+        fs::copy(src, &dest).map_err(|e| format!("파일 복사 실패 ({file_name}): {e}"))?;
+        let rel = dest
+            .strip_prefix(&game_dir)
+            .unwrap_or(&dest)
+            .to_string_lossy()
+            .replace('\\', "/");
+        added.push(rel);
+    }
+
+    let index = scan_project(&root)?;
+    allow_project_assets(&app, &index.root_path);
+    Ok(ImportedAssetsResult { added, index })
 }
 
 #[tauri::command]
@@ -225,6 +318,8 @@ pub fn run() {
             open_sample_project,
             read_script_file,
             save_script_file,
+            create_script_file,
+            import_asset_files,
             parse_script_content,
             apply_block_edit,
             compute_scene_state,

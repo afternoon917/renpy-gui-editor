@@ -117,8 +117,98 @@ export function ScenePreview() {
     }
   };
 
+  const openStageContextMenu = (x: number, y: number) => {
+    const idx = selectedBlockIndex ?? 0;
+    openContextMenu({
+      x,
+      y,
+      label: "장면 프리뷰 메뉴",
+      items: [
+        {
+          id: "pv-prev",
+          label: "이전 장면 블록",
+          shortcut: "←",
+          icon: "resultset_previous",
+          disabled: blocks.length === 0 || idx <= 0,
+          onSelect: () => selectBlock(Math.max(0, idx - 1)),
+        },
+        {
+          id: "pv-next",
+          label: "다음 장면 블록",
+          shortcut: "→",
+          icon: "resultset_next",
+          disabled: blocks.length === 0 || idx >= blocks.length - 1,
+          onSelect: () => selectBlock(Math.min(blocks.length - 1, idx + 1)),
+        },
+        {
+          id: "pv-play",
+          label: autoPlaying ? "자동 미리보기 정지" : "자동 미리보기 재생",
+          shortcut: "Space",
+          icon: autoPlaying ? "control_pause_blue" : "control_play_blue",
+          onSelect: () => setAutoPlaying(!autoPlaying),
+        },
+        { type: "separator" },
+        ...(sceneState
+          ? [
+              {
+                id: "pv-edit",
+                label: "인스펙터에서 편집",
+                shortcut: "Enter",
+                icon: "wrench" as const,
+                onSelect: () => editCurrentLineInInspector(sceneState.cursor_line),
+              },
+            ]
+          : []),
+        ...(sceneState?.background_line
+          ? [
+              {
+                id: "bg-jump",
+                label: `배경 코드로 이동 (L${sceneState.background_line})`,
+                shortcut: "B",
+                icon: "bullet_go" as const,
+                onSelect: () => {
+                  setCursorLine(sceneState.background_line!);
+                  requestFocus("code");
+                },
+              },
+            ]
+          : []),
+        ...(sceneState?.background_rel_path || sceneState?.characters.some((c) => c.image_rel_path)
+          ? [
+              {
+                id: "bg-lightbox",
+                label: "이미지 확대 보기 (Lightbox)",
+                shortcut: "Z",
+                icon: "magnifier_zoom_in" as const,
+                onSelect: () => {
+                  const speaking = sceneState?.characters.find((c) => c.speaking && c.image_rel_path);
+                  const anyChar = sceneState?.characters.find((c) => c.image_rel_path);
+                  openSpriteInLightbox(
+                    speaking?.image_rel_path ?? anyChar?.image_rel_path ?? sceneState?.background_rel_path ?? null,
+                  );
+                },
+              },
+            ]
+          : []),
+        { type: "separator" },
+        {
+          id: "pv-code",
+          label: "코드 에디터로 포커스",
+          icon: "page_code",
+          onSelect: () => requestFocus("code"),
+        },
+      ],
+    });
+  };
+
   return (
-    <div className="w-full h-full min-h-0 bg-[var(--ui-surface)] p-1 flex items-center justify-center overflow-hidden">
+    <div
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openStageContextMenu(e.clientX, e.clientY);
+      }}
+      className="w-full h-full min-h-0 bg-[var(--ui-surface)] p-1 flex items-center justify-center overflow-hidden"
+    >
       <div
         ref={stageRef}
         tabIndex={0}
@@ -126,47 +216,11 @@ export function ScenePreview() {
         role="region"
         aria-label="16:9 장면 프리뷰 무대"
         onKeyDown={onStageKeyDown}
-        title="←/→: 장면 넘기기 · Enter: 대사 편집 · Z: 이미지 확대 · B: 배경 코드 · Space: 재생"
+        title="←/→: 장면 넘기기 · Enter: 대사 편집 · Z: 이미지 확대 · B: 배경 코드 · Space: 재생 · 우클릭: 메뉴"
         className="win98-inset p-[2px] max-w-full max-h-full aspect-video h-full flex items-stretch ui-focus-inset"
       >
         <div
           className="relative w-full h-full overflow-hidden bg-[#14141c] select-none"
-          onContextMenu={(e) => {
-            if (!sceneState?.background_line && !sceneState?.background_rel_path) return;
-            e.preventDefault();
-            openContextMenu({
-              x: e.clientX,
-              y: e.clientY,
-              label: "배경 메뉴",
-              items: [
-                ...(sceneState.background_line
-                  ? [
-                      {
-                        id: "bg-jump",
-                        label: `배경 코드로 이동 (L${sceneState.background_line})`,
-                        shortcut: "B",
-                        icon: "bullet_go" as const,
-                        onSelect: () => {
-                          setCursorLine(sceneState.background_line!);
-                          requestFocus("code");
-                        },
-                      },
-                    ]
-                  : []),
-                ...(sceneState.background_rel_path
-                  ? [
-                      {
-                        id: "bg-lightbox",
-                        label: "배경 이미지 확대 보기",
-                        shortcut: "Z",
-                        icon: "magnifier_zoom_in" as const,
-                        onSelect: () => openSpriteInLightbox(sceneState.background_rel_path),
-                      },
-                    ]
-                  : []),
-              ],
-            });
-          }}
         >
           {bgUrl ? (
             <img

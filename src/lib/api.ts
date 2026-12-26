@@ -16,6 +16,7 @@ import type {
   ProjectIndex,
   SceneState,
   ScriptFilePayload,
+  ScriptSummary,
 } from "./types";
 
 export const isTauri = (): boolean =>
@@ -37,6 +38,9 @@ const DEFAULT_SETTINGS: EditorSettings = {
 
 export function assetUrl(absOrRelPath: string | null | undefined, _gamePath?: string): string | null {
   if (!absOrRelPath) return null;
+  if (absOrRelPath.startsWith("blob:") || absOrRelPath.startsWith("data:")) {
+    return absOrRelPath;
+  }
   if (isTauri()) {
     return convertFileSrc(absOrRelPath);
   }
@@ -45,22 +49,58 @@ export function assetUrl(absOrRelPath: string | null | undefined, _gamePath?: st
   return encodeURI(`/sample-project/game/${absOrRelPath.replace(/^\/+/, "")}`);
 }
 
+function buildBrowserScriptSummaries(): ScriptSummary[] {
+  const scripts: ScriptSummary[] = [];
+  for (const [rel, text] of browserFiles.entries()) {
+    const blocks = parseScript(text);
+    const labels = blocks
+      .filter((b) => b.kind.type === "label")
+      .map((b) => ({ name: b.kind.type === "label" ? b.kind.name : "", line: b.start_line }));
+    scripts.push({ rel_path: rel, labels });
+  }
+  scripts.sort((a, b) => {
+    const aTl = a.rel_path.startsWith("tl/") ? 1 : 0;
+    const bTl = b.rel_path.startsWith("tl/") ? 1 : 0;
+    if (aTl !== bTl) return aTl - bTl;
+    return a.rel_path.localeCompare(b.rel_path);
+  });
+  return scripts;
+}
+
+function refreshBrowserIndex(): ProjectIndex | null {
+  if (!browserIndex) return null;
+  const nonTl = Object.fromEntries(Array.from(browserFiles.entries()).filter(([k]) => !k.startsWith("tl/")));
+  browserIndex = {
+    ...browserIndex,
+    scripts: buildBrowserScriptSummaries(),
+    characters: extractCharactersFromFiles(nonTl),
+  };
+  return browserIndex;
+}
+
+function uniqueBrowserRelPath(existing: Set<string>, subdir: string, fileName: string): string {
+  const cleanSub = subdir.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const cleanName = fileName.replace(/[\\/]/g, "_").trim() || "asset";
+  const join = (n: string) => (cleanSub ? `${cleanSub}/${n}` : n);
+  if (!existing.has(join(cleanName))) return join(cleanName);
+  const dot = cleanName.lastIndexOf(".");
+  const stem = dot > 0 ? cleanName.slice(0, dot) : cleanName;
+  const ext = dot > 0 ? cleanName.slice(dot) : "";
+  let i = 1;
+  while (existing.has(join(`${stem}_${i}${ext}`))) i += 1;
+  return join(`${stem}_${i}${ext}`);
+}
+
 async function loadBrowserSampleProject(): Promise<ProjectIndex> {
   const manifestRes = await fetch("/sample-project/manifest.json");
   if (!manifestRes.ok) throw new Error("샘플 프로젝트 manifest.json을 불러올 수 없습니다.");
   const manifest: { name: string; scripts: string[]; images: string[]; audio: string[] } = await manifestRes.json();
 
   browserFiles.clear();
-  const scripts = [];
   for (const rel of manifest.scripts) {
     const res = await fetch(`/sample-project/game/${rel}`);
     const text = res.ok ? await res.text() : "";
     browserFiles.set(rel, text);
-    const blocks = parseScript(text);
-    const labels = blocks
-      .filter((b) => b.kind.type === "label")
-      .map((b) => ({ name: b.kind.type === "label" ? b.kind.name : "", line: b.start_line }));
-    scripts.push({ rel_path: rel, labels });
   }
 
   const images = manifest.images.map((rel) => {
@@ -89,7 +129,7 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
     root_path: "/sample-project",
     game_path: "/sample-project/game",
     name: manifest.name || "The Question (Ren'Py 공식 예제)",
-    scripts,
+    scripts: buildBrowserScriptSummaries(),
     images,
     audio,
     characters,
@@ -103,8 +143,27 @@ export async function pickProjectFolder(): Promise<string | null> {
   return typeof selected === "string" ? selected : null;
 }
 
+export async function pickAssetFiles(kind: "image" | "audio"): Promise<string[]> {
+  if (!isTauri()) return [];
+  const selected = await openDialog({
+    directory: false,
+    multiple: true,
+    title: kind === "image" ? "추가할 이미지 파일 선택" : "추가할 오디오 파일 선택",
+    filters:
+      kind === "image"
+        ? [{ name: "이미지 파일", extensions: ["png", "jpg", "jpeg", "webp", "avif", "svg"] }]
+        : [{ name: "오디오 파일", extensions: ["ogg", "opus", "mp3", "wav", "flac"] }],
+  });
+  if (!selected) return [];
+  return Array.isArray(selected) ? selected : [selected];
+}
+
 export async function openProject(path: string): Promise<ProjectIndex> {
   if (isTauri()) return invoke<ProjectIndex>("open_project", { path });
+  // Preserve in-memory created scripts and uploaded blob assets during refreshProjectIndex()
+  if (browserIndex && path === browserIndex.root_path) {
+    return refreshBrowserIndex() ?? browserIndex;
+  }
   return loadBrowserSampleProject();
 }
 
@@ -122,13 +181,81 @@ export async function readScriptFile(projectRoot: string, relPath: string): Prom
 export async function saveScriptFile(projectRoot: string, relPath: string, content: string): Promise<ScriptFilePayload> {
   if (isTauri()) return invoke<ScriptFilePayload>("save_script_file", { projectRoot, relPath, content });
   browserFiles.set(relPath, content);
-  if (browserIndex) {
-    browserIndex = {
-      ...browserIndex,
-      characters: extractCharactersFromFiles(Object.fromEntries(browserFiles)),
-    };
-  }
+  refreshBrowserIndex();
   return { rel_path: relPath, content, blocks: parseScript(content) };
+}
+
+export async function createScriptFile(projectRoot: string, relPath: string, content: string): Promise<ScriptFilePayload> {
+  if (isTauri()) return invoke<ScriptFilePayload>("create_script_file", { projectRoot, relPath, content });
+  const cleanRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const normalized = cleanRel.toLowerCase().endsWith(".rpy") ? cleanRel : `${cleanRel}.rpy`;
+  if (browserFiles.has(normalized)) {
+    throw new Error(`이미 존재하는 파일입니다: ${normalized}`);
+  }
+  browserFiles.set(normalized, content);
+  refreshBrowserIndex();
+  return { rel_path: normalized, content, blocks: parseScript(content) };
+}
+
+export async function importAssetFiles(
+  projectRoot: string,
+  sourcePaths: string[],
+  targetSubdir: string,
+): Promise<{ added: string[]; index: ProjectIndex }> {
+  return invoke<{ added: string[]; index: ProjectIndex }>("import_asset_files", {
+    projectRoot,
+    sourcePaths,
+    targetSubdir,
+  });
+}
+
+export async function importBrowserFiles(
+  files: File[],
+  kind: "image" | "audio",
+  targetSubdir: string,
+): Promise<{ added: string[]; index: ProjectIndex }> {
+  if (!browserIndex) await loadBrowserSampleProject();
+  const idx = browserIndex!;
+  const added: string[] = [];
+
+  if (kind === "image") {
+    const existing = new Set(idx.images.map((i) => i.rel_path));
+    const nextImages = [...idx.images];
+    for (const file of files) {
+      const rel = uniqueBrowserRelPath(existing, targetSubdir || "images", file.name);
+      existing.add(rel);
+      const url = URL.createObjectURL(file);
+      const { spec, tag, attrs } = deriveImageSpec(rel);
+      nextImages.push({
+        rel_path: rel,
+        abs_path: url,
+        spec,
+        tag,
+        attrs,
+        explicit_def: false,
+        is_gui: rel.startsWith("gui/"),
+      });
+      added.push(rel);
+    }
+    nextImages.sort((a, b) => Number(a.is_gui) - Number(b.is_gui) || a.spec.localeCompare(b.spec));
+    browserIndex = { ...idx, images: nextImages };
+  } else {
+    const existing = new Set(idx.audio.map((a) => a.rel_path));
+    const nextAudio = [...idx.audio];
+    for (const file of files) {
+      const rel = uniqueBrowserRelPath(existing, targetSubdir || "audio", file.name);
+      existing.add(rel);
+      const url = URL.createObjectURL(file);
+      const base = rel.split("/").pop() ?? rel;
+      const stem = base.replace(/\.[^.]+$/, "");
+      nextAudio.push({ rel_path: rel, abs_path: url, name: stem });
+      added.push(rel);
+    }
+    nextAudio.sort((a, b) => a.rel_path.localeCompare(b.rel_path));
+    browserIndex = { ...idx, audio: nextAudio };
+  }
+
+  return { added, index: browserIndex! };
 }
 
 export async function parseScriptContent(content: string) {
@@ -150,7 +277,9 @@ export async function computeSceneState(projectRoot: string, content: string, cu
   // Refresh characters live from current browser buffer
   const liveIndex: ProjectIndex = {
     ...idx,
-    characters: extractCharactersFromFiles(Object.fromEntries(browserFiles)),
+    characters: extractCharactersFromFiles(
+      Object.fromEntries(Array.from(browserFiles.entries()).filter(([k]) => !k.startsWith("tl/"))),
+    ),
   };
   return evaluateSceneState(liveIndex, content, cursorLine);
 }

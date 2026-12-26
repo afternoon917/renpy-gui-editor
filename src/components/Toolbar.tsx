@@ -27,6 +27,7 @@ export function Toolbar() {
     openProjectPath,
     openSample,
     saveActiveFile,
+    triggerSidebarAction,
     undo,
     redo,
     toggleRustAccel,
@@ -47,6 +48,7 @@ export function Toolbar() {
   } = useLayoutStore();
   const activePane = useUiOverlayStore((s) => s.activePane);
   const openPalette = useUiOverlayStore((s) => s.openPalette);
+  const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
 
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const themeMeta = getThemeMeta(uiTheme);
@@ -104,6 +106,21 @@ export function Toolbar() {
   };
 
   const fileMenuItems = [
+    {
+      id: "new-script",
+      label: "새 스크립트 파일...",
+      icon: "note_add" as const,
+      disabled: !projectIndex,
+      onSelect: () => triggerSidebarAction("new-script"),
+    },
+    {
+      id: "new-translation",
+      label: "새 번역 파일 (tl/)...",
+      icon: "translate" as const,
+      disabled: !projectIndex,
+      onSelect: () => triggerSidebarAction("new-translation"),
+    },
+    { type: "separator" as const },
     {
       id: "open-project",
       label: "프로젝트 폴더 열기...",
@@ -238,6 +255,24 @@ export function Toolbar() {
       className="shrink-0 win98-panel select-none border-b border-[var(--ui-border)]"
       data-pane-region="toolbar"
       aria-label="주 도구 모음"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openContextMenu({
+          x: e.clientX,
+          y: e.clientY,
+          label: "도구 모음 메뉴",
+          items: [
+            { id: "tb-cmd", label: "명령 팔레트 열기", shortcut: "Ctrl+K", icon: "find", onSelect: () => openPalette("commands") },
+            { type: "separator" },
+            { id: "tb-sidebar", label: "탐색기 창 표시", shortcut: "Ctrl+B", checked: sidebarOpen, onSelect: () => togglePane("sidebar") },
+            { id: "tb-preview", label: "장면 프리뷰 표시", shortcut: "Ctrl+Alt+P", checked: previewOpen, onSelect: () => togglePane("preview") },
+            { id: "tb-inspector", label: "속성 인스펙터 표시", shortcut: "Ctrl+Alt+B", checked: inspectorOpen, onSelect: () => togglePane("inspector") },
+            { type: "separator" },
+            { id: "tb-layout", label: "화면 · 레이아웃 설정...", icon: "layout", onSelect: () => openSettings("layout") },
+            { id: "tb-theme", label: "라이트 / 다크 전환", icon: "contrast", onSelect: toggleLightDark },
+          ],
+        });
+      }}
     >
       <div
         ref={toolbarRef}

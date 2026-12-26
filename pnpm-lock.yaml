@@ -38,6 +38,9 @@ importers:
       '@lezer/highlight':
         specifier: ^1.2.1
         version: 1.2.5
+      '@material-symbols/svg-400':
+        specifier: ^0.51.0
+        version: 0.51.0
       '@spiritov/ds.css':
         specifier: ^2.7.4
         version: 2.7.4
@@ -412,6 +415,9 @@ packages:
 
   '@marijn/find-cluster-break@1.0.4':
     resolution: {integrity: sha512-Wy0V7+SGUjnF9/TkiM1hKVDPj7jKXduPNboMVtHTA8dySMURWqfg/JZ9E2Sq8JgSJmkl7k7Qe9FLeMSrSraWmQ==}
+
+  '@material-symbols/svg-400@0.51.0':
+    resolution: {integrity: sha512-PYDkdBO+hmIkI+2+AKXdQChuF7r+s6YvjfOJG9HaNE8K6e2t6lYb5xjTt+iu8LwJQsc0oOBwKj0n97wgge/Uxg==}
 
   '@nodelib/fs.scandir@2.1.5':
     resolution: {integrity: sha512-vq24Bq3ym5HEQm2NKCr3yXDwjc7vTsEThRDnkp2DK9p1uqLR+DHurm/NOTo0KG7HYHU7eppKZj3MyqYuMBf62g==}
@@ -1673,6 +1679,8 @@ snapshots:
       '@lezer/common': 1.5.7
 
   '@marijn/find-cluster-break@1.0.4': {}
+
+  '@material-symbols/svg-400@0.51.0': {}
 
   '@nodelib/fs.scandir@2.1.5':
     dependencies:

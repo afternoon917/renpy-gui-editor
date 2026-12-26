@@ -3,8 +3,10 @@ import * as api from "../lib/api";
 import { applyUiTheme } from "../lib/themeEngine";
 import { getThemeMeta, loadSavedThemeId, type UiThemeId } from "../lib/themes";
 import type { TimelineFilter, TimelineScope } from "../lib/timeline";
+import { extractCharactersFromFiles } from "../lib/renpyParser";
 import type {
   BlockEditPatch,
+  CharacterDef,
   EditorSettings,
   FlowGraph,
   ImageAsset,
@@ -20,6 +22,7 @@ export type WorkspaceTab = "editor" | "graph" | "learn";
 export type EditorMode = "split" | "blocks" | "code";
 export type SidebarTab = "files" | "images" | "audio" | "characters";
 export type SettingsTab = "theme" | "layout" | "engine";
+export type SidebarActionKind = "new-script" | "new-translation" | "import-image" | "import-audio";
 
 const CHECKLIST_KEY = "renpy-studio-learn-checklist-v1";
 
@@ -53,6 +56,8 @@ interface EditorState {
   activeWorkspace: WorkspaceTab;
   editorMode: EditorMode;
   sidebarTab: SidebarTab;
+  sidebarActionRequest: { kind: SidebarActionKind; token: number } | null;
+  selectedCharacterVar: string | null;
   consoleOpen: boolean;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
@@ -73,6 +78,12 @@ interface EditorState {
   openProjectPath: (path: string) => Promise<void>;
   openSample: () => Promise<void>;
   openFile: (relPath: string, jumpLine?: number) => Promise<void>;
+  createNewScript: (relPath: string, initialContent: string) => Promise<boolean>;
+  importProjectAssets: (kind: "image" | "audio", targetSubdir: string, browserFiles?: File[]) => Promise<number>;
+  updateCharacterDef: (
+    orig: CharacterDef,
+    next: { display_name: string; color: string | null; image_tag: string | null },
+  ) => Promise<boolean>;
   setContentFromEditor: (next: string) => void;
   applyEdit: (patch: BlockEditPatch, focusLine?: number) => Promise<void>;
   saveActiveFile: () => Promise<void>;
@@ -89,6 +100,8 @@ interface EditorState {
   setWorkspace: (tab: WorkspaceTab) => void;
   setEditorMode: (mode: EditorMode) => void;
   setSidebarTab: (tab: SidebarTab) => void;
+  triggerSidebarAction: (kind: SidebarActionKind) => void;
+  setSelectedCharacterVar: (varName: string | null) => void;
   setConsoleOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
   setSettingsTab: (tab: SettingsTab) => void;
@@ -136,6 +149,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   activeWorkspace: "editor",
   editorMode: "split",
   sidebarTab: "files",
+  sidebarActionRequest: null,
+  selectedCharacterVar: null,
   consoleOpen: false,
   settingsOpen: false,
   settingsTab: "theme",
@@ -258,6 +273,102 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       autoPlaying: false,
     }));
     await get().refreshScene();
+  },
+
+  createNewScript: async (relPath: string, initialContent: string) => {
+    const idx = get().projectIndex;
+    if (!idx) return false;
+    try {
+      const created = await api.createScriptFile(idx.root_path, relPath, initialContent);
+      set((s) => ({
+        allScriptContents: { ...s.allScriptContents, [created.rel_path]: created.content },
+        statusMessage: `새 파일 생성됨: ${created.rel_path}`,
+      }));
+      await get().refreshProjectIndex();
+      await get().openFile(created.rel_path, 1);
+      await get().refreshGraph();
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `파일 생성 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return false;
+    }
+  },
+
+  importProjectAssets: async (kind: "image" | "audio", targetSubdir: string, browserFiles?: File[]) => {
+    const idx = get().projectIndex;
+    if (!idx) return 0;
+    try {
+      if (api.isTauri()) {
+        const picked = await api.pickAssetFiles(kind);
+        if (picked.length === 0) return 0;
+        const res = await api.importAssetFiles(idx.root_path, picked, targetSubdir);
+        set({
+          projectIndex: res.index,
+          statusMessage: `${kind === "image" ? "이미지" : "오디오"} ${res.added.length}개 추가됨 (${targetSubdir || "game/"})`,
+        });
+        await get().refreshScene();
+        return res.added.length;
+      }
+      if (!browserFiles || browserFiles.length === 0) return 0;
+      const res = await api.importBrowserFiles(browserFiles, kind, targetSubdir);
+      set({
+        projectIndex: res.index,
+        statusMessage: `${kind === "image" ? "이미지" : "오디오"} ${res.added.length}개 추가됨 (브라우저 미리보기 세션)`,
+      });
+      await get().refreshScene();
+      return res.added.length;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `에셋 추가 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return 0;
+    }
+  },
+
+  updateCharacterDef: async (orig: CharacterDef, next) => {
+    const { projectIndex, activeFile } = get();
+    if (!projectIndex) return false;
+    const patch: BlockEditPatch = {
+      op: "replace_kind",
+      start_line: orig.line,
+      end_line: orig.line,
+      indent: 0,
+      kind: {
+        type: "define_character",
+        var_name: orig.var_name,
+        display_name: next.display_name.trim() || orig.display_name,
+        color: next.color?.trim() || null,
+        image_tag: next.image_tag?.trim() || null,
+      },
+    };
+    try {
+      if (orig.file === activeFile) {
+        await get().applyEdit(patch, get().cursorLine);
+      } else {
+        const filePayload = await api.readScriptFile(projectIndex.root_path, orig.file);
+        const updated = await api.applyBlockEdit(orig.file, filePayload.content, patch);
+        await api.saveScriptFile(projectIndex.root_path, orig.file, updated.content);
+        set((s) => ({
+          allScriptContents: { ...s.allScriptContents, [orig.file]: updated.content },
+        }));
+      }
+      const latestContents = get().allScriptContents;
+      const nonTl = Object.fromEntries(Object.entries(latestContents).filter(([k]) => !k.startsWith("tl/")));
+      const updatedChars = extractCharactersFromFiles(nonTl);
+      set((s) => ({
+        projectIndex: s.projectIndex ? { ...s.projectIndex, characters: updatedChars } : null,
+        statusMessage: `캐릭터 정의 업데이트됨: ${orig.var_name} (${orig.file}:L${orig.line})`,
+      }));
+      await get().refreshScene();
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `캐릭터 정의 수정 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return false;
+    }
   },
 
   setContentFromEditor: (next: string) => {
@@ -423,6 +534,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
   setEditorMode: (mode) => set({ editorMode: mode }),
   setSidebarTab: (tab) => set({ sidebarTab: tab }),
+  triggerSidebarAction: (kind) => {
+    const tab: SidebarTab =
+      kind === "import-image" ? "images" : kind === "import-audio" ? "audio" : "files";
+    set((s) => ({
+      activeWorkspace: "editor",
+      sidebarTab: tab,
+      sidebarActionRequest: { kind, token: (s.sidebarActionRequest?.token ?? 0) + 1 },
+    }));
+  },
+  setSelectedCharacterVar: (varName) => set({ selectedCharacterVar: varName }),
   setConsoleOpen: (open) => {
     set({ consoleOpen: open });
     const ls = useLayoutStore.getState();

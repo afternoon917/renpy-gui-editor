@@ -379,7 +379,77 @@ export function ScenarioBlockList() {
   ];
 
   return (
-    <div className="flex flex-col w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] p-0.5 gap-0.5 overflow-hidden">
+    <div
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openContextMenu({
+          x: e.clientX,
+          y: e.clientY,
+          label: "시나리오 블록 메뉴",
+          items: [
+            {
+              id: "blks-add-dlg",
+              label: "대사 블록 추가",
+              shortcut: "Ins",
+              icon: "comment",
+              onSelect: () => void quickInsert({ type: "dialogue", speaker: firstSpeaker, attrs: [], text: "새 대사", transition: null }),
+            },
+            {
+              id: "blks-add-bg",
+              label: "배경 전환 추가 (scene)",
+              icon: "image",
+              onSelect: () => void quickInsert({ type: "scene", image_spec: firstBg, transition: "fade" }),
+            },
+            {
+              id: "blks-add-char",
+              label: "캐릭터 등장 추가 (show)",
+              icon: "user",
+              onSelect: () => void quickInsert({ type: "show", image_spec: firstChar, position: "center", transition: "dissolve" }),
+            },
+            {
+              id: "blks-add-menu",
+              label: "선택지 분기 추가 (menu)",
+              icon: "flag_orange",
+              onSelect: () =>
+                void quickInsert({
+                  type: "menu",
+                  caption: null,
+                  caption_speaker: null,
+                  choices: [
+                    { text: "선택지 A", condition: null, start_line: 0, end_line: 0, jump_target: null, call_target: null },
+                    { text: "선택지 B", condition: null, start_line: 0, end_line: 0, jump_target: null, call_target: null },
+                  ],
+                }),
+            },
+            { type: "separator" },
+            {
+              id: "blks-undo",
+              label: "실행 취소",
+              shortcut: "Ctrl+Z",
+              icon: "arrow_undo",
+              disabled: useEditorStore.getState().undoStack.length === 0,
+              onSelect: () => useEditorStore.getState().undo(),
+            },
+            {
+              id: "blks-redo",
+              label: "다시 실행",
+              shortcut: "Ctrl+Y",
+              icon: "arrow_redo",
+              disabled: useEditorStore.getState().redoStack.length === 0,
+              onSelect: () => useEditorStore.getState().redo(),
+            },
+            { type: "separator" },
+            {
+              id: "blks-code",
+              label: "코드 에디터로 포커스",
+              icon: "page_code",
+              onSelect: () => requestFocus("code"),
+            },
+          ],
+        });
+      }}
+      className="flex flex-col w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] p-0.5 gap-0.5 overflow-hidden"
+    >
       {/* Decluttered 1-row quick insert bar */}
       <div className="px-1 py-1 flex items-center gap-1 shrink-0 border-b border-[var(--ui-border)] overflow-x-auto">
         <button
@@ -472,6 +542,7 @@ export function ScenarioBlockList() {
               onDoubleClick={() => focusInspectorFor(idx)}
               onContextMenu={(e) => {
                 e.preventDefault();
+                e.stopPropagation();
                 openBlockContextMenu(idx, e.clientX, e.clientY, e.currentTarget);
               }}
               style={{ marginLeft: `${Math.min(block.indent * 3, 20)}px` }}

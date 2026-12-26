@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { isImeComposing } from "../lib/a11y";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { isImeComposing, isTextInputElement } from "../lib/a11y";
+import { listCandidateImageTags } from "../lib/characterProfile";
 import type { BlockKind, MenuChoice } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -9,9 +10,18 @@ const TRANSITIONS = ["", "dissolve", "fade", "vpunch", "hpunch", "Pixellate(1.0,
 const POSITIONS = ["", "left", "center", "right", "truecenter"];
 
 export function InspectorPanel() {
-  const { blocks, selectedBlockIndex, projectIndex, applyEdit, selectBlock } = useEditorStore();
+  const {
+    blocks,
+    selectedBlockIndex,
+    projectIndex,
+    applyEdit,
+    selectBlock,
+    setSidebarTab,
+    setSelectedCharacterVar,
+  } = useEditorStore();
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
+  const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const announce = useUiOverlayStore((s) => s.announce);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -25,12 +35,20 @@ export function InspectorPanel() {
   const [specDraft, setSpecDraft] = useState("");
   const [posDraft, setPosDraft] = useState("");
   const [targetDraft, setTargetDraft] = useState("");
+  const [charNameDraft, setCharNameDraft] = useState("");
+  const [charColorDraft, setCharColorDraft] = useState("#ffffff");
+  const [charImgTagDraft, setCharImgTagDraft] = useState("");
   const [audioAction, setAudioAction] = useState("play");
   const [audioChannel, setAudioChannel] = useState("music");
   const [audioFile, setAudioFile] = useState("");
   const [audioFadein, setAudioFadein] = useState("");
   const [menuChoices, setMenuChoices] = useState<MenuChoice[]>([]);
   const [rawOpen, setRawOpen] = useState(false);
+
+  const candidateImageTags = useMemo(
+    () => listCandidateImageTags(projectIndex?.images ?? []),
+    [projectIndex?.images],
+  );
 
   const resetDrafts = () => {
     if (!block) return;
@@ -41,6 +59,10 @@ export function InspectorPanel() {
       setAttrsDraft(k.attrs.join(" "));
       setTextDraft(k.text);
       setTransDraft(k.transition ?? "");
+    } else if (k.type === "define_character") {
+      setCharNameDraft(k.display_name);
+      setCharColorDraft(k.color ?? "#ffffff");
+      setCharImgTagDraft(k.image_tag ?? "");
     } else if (k.type === "scene") {
       setSpecDraft(k.image_spec);
       setTransDraft(k.transition ?? "");
@@ -70,7 +92,7 @@ export function InspectorPanel() {
   useEffect(() => {
     resetDrafts();
     if (!block) return;
-    const rawPrimary = ["raw_code", "define_character", "define_image", "return"].includes(block.kind.type);
+    const rawPrimary = ["raw_code", "define_image", "return"].includes(block.kind.type);
     setRawOpen(rawPrimary);
   }, [block?.start_line, block?.end_line, block?.raw_text]);
 
@@ -82,7 +104,21 @@ export function InspectorPanel() {
 
   if (!block) {
     return (
-      <div className="w-full h-full bg-[var(--ui-surface)] p-2 flex flex-col items-center justify-center text-center text-[11px] ui-muted">
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          openContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            label: "속성 인스펙터 메뉴",
+            items: [
+              { id: "insp-code", label: "코드 에디터로 이동", icon: "page_code", onSelect: () => requestFocus("code") },
+              { id: "insp-blocks", label: "시나리오 블록으로 이동", icon: "application_view_list", onSelect: () => requestFocus("blocks") },
+            ],
+          });
+        }}
+        className="w-full h-full bg-[var(--ui-surface)] p-2 flex flex-col items-center justify-center text-center text-[11px] ui-muted"
+      >
         <SilkIcon name="wrench" size={16} className="mb-1.5" />
         <p>블록 또는 코드 줄을 선택하면</p>
         <p>속성을 편집할 수 있습니다.</p>
@@ -117,6 +153,14 @@ export function InspectorPanel() {
         text: textDraft,
         transition: transDraft || null,
       });
+    } else if (k.type === "define_character") {
+      commitKind({
+        type: "define_character",
+        var_name: k.var_name,
+        display_name: charNameDraft.trim() || k.display_name,
+        color: charColorDraft.trim() || null,
+        image_tag: charImgTagDraft.trim() || null,
+      });
     } else if (k.type === "scene") {
       commitKind({ type: "scene", image_spec: specDraft, transition: transDraft || null });
     } else if (k.type === "show") {
@@ -148,6 +192,17 @@ export function InspectorPanel() {
     }
   };
 
+  const stepBlock = (delta: -1 | 1) => {
+    const idx = selectedBlockIndex ?? 0;
+    const next = Math.max(0, Math.min(blocks.length - 1, idx + delta));
+    if (next !== idx) {
+      selectBlock(next);
+      window.setTimeout(() => {
+        panelRef.current?.querySelector<HTMLElement>('[data-inspector-primary="1"]')?.focus();
+      }, 20);
+    }
+  };
+
   const onPanelKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return;
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -158,14 +213,7 @@ export function InspectorPanel() {
     }
     if (e.altKey && (e.key === "PageUp" || e.key === "PageDown")) {
       e.preventDefault();
-      const idx = selectedBlockIndex ?? 0;
-      const next = e.key === "PageUp" ? Math.max(0, idx - 1) : Math.min(blocks.length - 1, idx + 1);
-      if (next !== idx) {
-        selectBlock(next);
-        window.setTimeout(() => {
-          panelRef.current?.querySelector<HTMLElement>('[data-inspector-primary="1"]')?.focus();
-        }, 20);
-      }
+      stepBlock(e.key === "PageUp" ? -1 : 1);
       return;
     }
     if (e.key === "Escape") {
@@ -174,6 +222,66 @@ export function InspectorPanel() {
       announce("변경 사항을 되돌렸습니다");
       requestFocus("blocks");
     }
+  };
+
+  const onPanelContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isTextInputElement(e.target)) return; // Let global text-edit menu handle inputs/textareas
+    e.preventDefault();
+    const curIdx = selectedBlockIndex ?? 0;
+    openContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      label: "속성 인스펙터 메뉴",
+      items: [
+        {
+          id: "insp-apply",
+          label: "변경사항 적용",
+          shortcut: "Ctrl+Enter",
+          icon: "accept",
+          onSelect: commitStructured,
+        },
+        {
+          id: "insp-reset",
+          label: "변경사항 되돌리기",
+          shortcut: "Esc",
+          icon: "arrow_undo",
+          onSelect: () => {
+            resetDrafts();
+            announce("변경 사항을 되돌렸습니다");
+          },
+        },
+        { type: "separator" },
+        {
+          id: "insp-prev",
+          label: "이전 블록 편집",
+          shortcut: "Alt+PgUp",
+          icon: "arrow_up",
+          disabled: curIdx <= 0,
+          onSelect: () => stepBlock(-1),
+        },
+        {
+          id: "insp-next",
+          label: "다음 블록 편집",
+          shortcut: "Alt+PgDn",
+          icon: "arrow_down",
+          disabled: curIdx >= blocks.length - 1,
+          onSelect: () => stepBlock(1),
+        },
+        { type: "separator" },
+        {
+          id: "insp-raw",
+          label: rawOpen ? "원본 줄 직접 패치 접기" : "원본 줄 직접 패치 펼치기",
+          icon: "page_code",
+          onSelect: () => setRawOpen((v) => !v),
+        },
+        {
+          id: "insp-code",
+          label: "코드 에디터로 이동",
+          icon: "bullet_go",
+          onSelect: () => requestFocus("code"),
+        },
+      ],
+    });
   };
 
   const allLabels = (projectIndex?.scripts ?? [])
@@ -187,6 +295,7 @@ export function InspectorPanel() {
     <div
       ref={panelRef}
       onKeyDown={onPanelKeyDown}
+      onContextMenu={onPanelContextMenu}
       className="w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] flex flex-col p-1 overflow-hidden"
     >
       <div className="flex-1 overflow-y-auto p-1 space-y-2 text-[11px]">
@@ -229,6 +338,69 @@ export function InspectorPanel() {
             </label>
             <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={commitStructured} title="적용 (Ctrl+Enter)">
               <SilkIcon name="accept" size={12} /> 대사 적용 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
+            </button>
+          </fieldset>
+        )}
+
+        {k.type === "define_character" && (
+          <fieldset className="p-2 space-y-2">
+            <legend>캐릭터 정의 ({k.var_name})</legend>
+            <label className="block space-y-0.5">
+              <span>표시 이름</span>
+              <input
+                data-inspector-primary="1"
+                data-pane-focus
+                type="text"
+                value={charNameDraft}
+                onChange={(e) => setCharNameDraft(e.target.value)}
+                className="w-full h-[22px] px-1"
+              />
+            </label>
+            <div className="flex items-end gap-1.5">
+              <label className="space-y-0.5 shrink-0">
+                <span className="block">화자 색상</span>
+                <input
+                  type="color"
+                  value={/^#[0-9a-fA-F]{6}$/.test(charColorDraft) ? charColorDraft : "#ffffff"}
+                  onChange={(e) => setCharColorDraft(e.target.value)}
+                  className="w-8 h-[22px]"
+                  aria-label="화자 색상 선택"
+                />
+              </label>
+              <input
+                type="text"
+                value={charColorDraft}
+                onChange={(e) => setCharColorDraft(e.target.value)}
+                placeholder="#c8ffc8"
+                className="flex-1 min-w-0 h-[22px] px-1 font-mono"
+              />
+            </div>
+            <label className="block space-y-0.5">
+              <span>이미지 태그 (image=)</span>
+              <input
+                type="text"
+                list="insp-char-img-tags"
+                value={charImgTagDraft}
+                onChange={(e) => setCharImgTagDraft(e.target.value)}
+                placeholder="예: sylvie"
+                className="w-full h-[22px] px-1 font-mono"
+              />
+              <datalist id="insp-char-img-tags">
+                {candidateImageTags.map((tag) => (<option key={tag} value={tag} />))}
+              </datalist>
+            </label>
+            <button type="button" className="win98-btn-compact win98-btn-primary w-full" onClick={commitStructured} title="적용 (Ctrl+Enter)">
+              <SilkIcon name="accept" size={12} /> 캐릭터 정의 적용 <kbd className="text-[9px] font-mono opacity-80 ml-1">Ctrl+↵</kbd>
+            </button>
+            <button
+              type="button"
+              className="win98-btn-compact w-full"
+              onClick={() => {
+                setSidebarTab("characters");
+                setSelectedCharacterVar(k.var_name);
+              }}
+            >
+              <SilkIcon name="person_search" size={12} /> 탐색기 캐릭터 뷰어에서 스프라이트 보기
             </button>
           </fieldset>
         )}
@@ -445,8 +617,8 @@ export function InspectorPanel() {
             <div id="inspector-raw-patch" className="p-2 pt-1 space-y-1.5 border-t border-[var(--ui-border)]">
               <textarea
                 id="inspector-raw-textarea"
-                data-inspector-primary={["raw_code", "define_character", "define_image", "return"].includes(k.type) ? "1" : undefined}
-                data-pane-focus={["raw_code", "define_character", "define_image", "return"].includes(k.type) ? "" : undefined}
+                data-inspector-primary={["raw_code", "define_image", "return"].includes(k.type) ? "1" : undefined}
+                data-pane-focus={["raw_code", "define_image", "return"].includes(k.type) ? "" : undefined}
                 rows={k.type === "raw_code" || k.type === "menu" ? 5 : 2}
                 value={rawDraft}
                 onChange={(e) => setRawDraft(e.target.value)}

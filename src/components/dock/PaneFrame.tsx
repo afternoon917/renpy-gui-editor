@@ -6,6 +6,7 @@ import {
   listVisiblePanes,
   PANE_META,
 } from "../../lib/dockLayout";
+import { useEditorStore } from "../../store/editorStore";
 import { useLayoutStore } from "../../store/layoutStore";
 import { useUiOverlayStore } from "../../store/uiOverlayStore";
 import { SilkIcon } from "../SilkIcon";
@@ -68,7 +69,9 @@ export function PaneFrame({
   const setActivePane = useUiOverlayStore((s) => s.setActivePane);
   const draggingDockPane = useUiOverlayStore((s) => s.draggingDockPane);
   const setDraggingDockPane = useUiOverlayStore((s) => s.setDraggingDockPane);
+  const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const announce = useUiOverlayStore((s) => s.announce);
+  const openSettings = useEditorStore((s) => s.openSettings);
 
   const [dropZone, setDropZone] = useState<DockDropZone | null>(null);
 
@@ -172,6 +175,12 @@ export function PaneFrame({
       : []),
     { type: "separator" as const },
     {
+      id: "layout-settings",
+      label: "화면 · 레이아웃 설정...",
+      icon: "layout" as const,
+      onSelect: () => openSettings("layout"),
+    },
+    {
       id: "close-pane",
       label: "이 창 닫기",
       icon: "cross" as const,
@@ -201,7 +210,18 @@ export function PaneFrame({
           draggable={!isMaximized}
           onDragStart={onHeaderDragStart}
           onDragEnd={onHeaderDragEnd}
-          title={`${meta.title} — 드래그하여 분할·탭 결합·맞바꾸기`}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setActivePane(paneId);
+            openContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              label: `${meta.title} 배치 메뉴`,
+              items: moveMenuItems,
+            });
+          }}
+          title={`${meta.title} — 드래그하여 분할·탭 결합·맞바꾸기 · 우클릭: 배치 메뉴`}
           className={`ui-pane-header shrink-0 h-[24px] px-1.5 flex items-center justify-between gap-1.5 select-none ${
             !isMaximized ? "cursor-grab active:cursor-grabbing" : ""
           }`}

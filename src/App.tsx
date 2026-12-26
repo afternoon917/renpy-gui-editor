@@ -66,6 +66,125 @@ export function App() {
     return () => window.removeEventListener("wheel", onWheel);
   }, [setStatus]);
 
+  // Global desktop context menu guard: disable browser/WebView2 default web menu everywhere
+  // and provide a native-feeling Cut/Copy/Paste/Select All menu on editable text inputs.
+  useEffect(() => {
+    const isEditableTextControl = (
+      target: EventTarget | null,
+    ): target is HTMLInputElement | HTMLTextAreaElement => {
+      if (target instanceof HTMLTextAreaElement) return !target.disabled && !target.readOnly;
+      if (target instanceof HTMLInputElement) {
+        const type = target.type.toLowerCase();
+        return (
+          !target.disabled &&
+          !target.readOnly &&
+          ["text", "search", "url", "email", "tel", "password", "number"].includes(type)
+        );
+      }
+      return false;
+    };
+
+    const onGlobalContextMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented) return;
+      e.preventDefault();
+      if (!isEditableTextControl(e.target)) return;
+
+      const el = e.target;
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? 0;
+      const hasSel = end > start;
+      const selectedText = hasSel ? el.value.slice(start, end) : "";
+
+      const replaceSelection = (replacement: string) => {
+        el.focus();
+        const s = el.selectionStart ?? start;
+        const en = el.selectionEnd ?? end;
+        try {
+          const setter = Object.getOwnPropertyDescriptor(
+            el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
+            "value",
+          )?.set;
+          const nextVal = el.value.slice(0, s) + replacement + el.value.slice(en);
+          if (setter) setter.call(el, nextVal);
+          else el.value = nextVal;
+          el.setSelectionRange(s + replacement.length, s + replacement.length);
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        } catch {
+          try {
+            document.execCommand("insertText", false, replacement);
+          } catch {
+            // ignore
+          }
+        }
+      };
+
+      useUiOverlayStore.getState().openContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        label: "텍스트 편집 메뉴",
+        triggerEl: el,
+        items: [
+          {
+            id: "txt-cut",
+            label: "잘라내기",
+            shortcut: "Ctrl+X",
+            icon: "content_cut",
+            disabled: !hasSel,
+            onSelect: () => {
+              void navigator.clipboard?.writeText(selectedText).catch(() => {});
+              replaceSelection("");
+            },
+          },
+          {
+            id: "txt-copy",
+            label: "복사",
+            shortcut: "Ctrl+C",
+            icon: "page_copy",
+            disabled: !hasSel,
+            onSelect: () => {
+              void navigator.clipboard?.writeText(selectedText).catch(() => {});
+            },
+          },
+          {
+            id: "txt-paste",
+            label: "붙여넣기",
+            shortcut: "Ctrl+V",
+            icon: "content_paste",
+            onSelect: () => {
+              void navigator.clipboard
+                ?.readText()
+                .then((clip) => {
+                  if (clip) replaceSelection(clip);
+                })
+                .catch(() => {
+                  try {
+                    document.execCommand("paste");
+                  } catch {
+                    // ignore
+                  }
+                });
+            },
+          },
+          { type: "separator" },
+          {
+            id: "txt-select-all",
+            label: "모두 선택",
+            shortcut: "Ctrl+A",
+            icon: "select_all",
+            disabled: el.value.length === 0,
+            onSelect: () => {
+              el.focus();
+              el.select();
+            },
+          },
+        ],
+      });
+    };
+
+    window.addEventListener("contextmenu", onGlobalContextMenu);
+    return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
+  }, []);
+
   // Unified Windows-standard global keyboard accelerator router
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

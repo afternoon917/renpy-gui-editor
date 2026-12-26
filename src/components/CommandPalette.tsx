@@ -110,6 +110,10 @@ export function CommandPalette() {
         customPresets: layout.customPresets,
         activePane,
         saveActiveFile: () => void editor.saveActiveFile(),
+        newScriptFile: () => editor.triggerSidebarAction("new-script"),
+        newTranslationFile: () => editor.triggerSidebarAction("new-translation"),
+        importImages: () => editor.triggerSidebarAction("import-image"),
+        importAudio: () => editor.triggerSidebarAction("import-audio"),
         openFolder: () => {
           void api.pickProjectFolder().then((p) => {
             if (p) void editor.openProjectPath(p);

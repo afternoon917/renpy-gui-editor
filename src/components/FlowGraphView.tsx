@@ -19,6 +19,7 @@ import { isImeComposing, isTextInputElement } from "../lib/a11y";
 import { getThemeMeta } from "../lib/themes";
 import type { FlowNode } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
+import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
 
 type FlowNodeData = FlowNode & Record<string, unknown>;
@@ -63,7 +64,8 @@ function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
 const nodeTypes = { labelNode: LabelNode };
 
 function FlowGraphInner() {
-  const { graph, uiTheme, openFile, refreshGraph } = useEditorStore();
+  const { graph, uiTheme, openFile, refreshGraph, setWorkspace, setStatus } = useEditorStore();
+  const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const { fitView, zoomIn, zoomOut } = useReactFlow();
   const themeMeta = getThemeMeta(uiTheme);
   const isDark = themeMeta.isDark;
@@ -209,6 +211,56 @@ function FlowGraphInner() {
           colorMode={isDark ? "dark" : "light"}
           onNodeClick={(_e, node) => {
             if (!node.data.missing) void openFile(node.data.file, node.data.line);
+          }}
+          onNodeContextMenu={(e, node) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const d = node.data;
+            openContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              label: `${d.label_name} 노드 메뉴`,
+              items: [
+                {
+                  id: "fn-open",
+                  label: `라벨 코드 열기 (${d.file}:L${d.line})`,
+                  icon: "bullet_go",
+                  disabled: d.missing,
+                  onSelect: () => {
+                    if (!d.missing) void openFile(d.file, d.line);
+                  },
+                },
+                {
+                  id: "fn-copy",
+                  label: `jump ${d.label_name} 복사`,
+                  icon: "page_copy",
+                  onSelect: () => {
+                    const txt = `jump ${d.label_name}`;
+                    void navigator.clipboard?.writeText(txt).catch(() => {});
+                    setStatus(`복사됨: ${txt}`);
+                  },
+                },
+                { type: "separator" },
+                { id: "fn-fit", label: "화면 맞춤", shortcut: "F", icon: "zoom", onSelect: () => void fitView({ duration: 200 }) },
+                { id: "fn-refresh", label: "그래프 새로고침", shortcut: "R", icon: "arrow_refresh", onSelect: () => void refreshGraph() },
+              ],
+            });
+          }}
+          onPaneContextMenu={(e) => {
+            e.preventDefault();
+            openContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              label: "플로우차트 메뉴",
+              items: [
+                { id: "fg-fit", label: "화면에 맞추기", shortcut: "F", icon: "zoom", onSelect: () => void fitView({ duration: 200 }) },
+                { id: "fg-zin", label: "확대", shortcut: "+", icon: "zoom_in", onSelect: () => void zoomIn() },
+                { id: "fg-zout", label: "축소", shortcut: "-", icon: "zoom_out", onSelect: () => void zoomOut() },
+                { id: "fg-refresh", label: "새로고침", shortcut: "R", icon: "arrow_refresh", onSelect: () => void refreshGraph() },
+                { type: "separator" },
+                { id: "fg-editor", label: "편집 화면으로 이동", shortcut: "Ctrl+1", icon: "application_split", onSelect: () => setWorkspace("editor") },
+              ],
+            });
           }}
         >
           <Background color={isDark ? "#2d3a52" : "#9aa0a6"} gap={20} />

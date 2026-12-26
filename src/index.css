@@ -880,4 +880,30 @@ button.ui-dock-tab.is-active {
   box-shadow: var(--ui-modal-shadow);
 }
 
+/* Google Material Symbols inline SVG icons (Blades Light/Dark default themes) */
+.ui-ms-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+  line-height: 0;
+  vertical-align: middle;
+}
 
+.ui-ms-icon svg {
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  display: block;
+}
+
+.win98-btn-primary .ui-ms-icon,
+.ui-menu-item.is-active .ui-ms-icon,
+button.ui-menu-item:hover:not([aria-disabled="true"]) .ui-ms-icon,
+.title-bar .ui-ms-icon,
+.is-active-pane > .ui-pane-header .ui-ms-icon,
+[aria-selected="true"].bg-\[var\(--ui-selection-bg\)\] .ui-ms-icon,
+.bg-\[var\(--ui-selection-bg\)\] .ui-ms-icon {
+  color: currentColor !important;
+}

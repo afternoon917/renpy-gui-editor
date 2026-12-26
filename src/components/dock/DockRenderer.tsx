@@ -183,41 +183,50 @@ function TabsNodeView({ node }: { node: Extract<DockNode, { type: "tabs" }> }) {
   const setActivePane = useUiOverlayStore((s) => s.setActivePane);
   const activePane = useUiOverlayStore((s) => s.activePane);
   const setDraggingDockPane = useUiOverlayStore((s) => s.setDraggingDockPane);
+  const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
+  const openSettings = useEditorStore((s) => s.openSettings);
 
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const currentTabPane = node.panes.includes(node.activePane) ? node.activePane : node.panes[0];
   const isGroupActive = node.panes.includes(activePane);
   const canClose = listVisiblePanes(dockTree).length > 1;
 
-  const menuItems = [
+  const buildMenuItems = (targetPane: DockPaneId) => [
     {
       id: "detach-right",
       label: "현재 탭 오른쪽으로 분리",
       icon: "application_view_columns" as const,
-      onSelect: () => detachDockTab(currentTabPane, "right"),
+      onSelect: () => detachDockTab(targetPane, "right"),
     },
     {
       id: "detach-bottom",
       label: "현재 탭 아래로 분리",
       icon: "application_split" as const,
-      onSelect: () => detachDockTab(currentTabPane, "bottom"),
+      onSelect: () => detachDockTab(targetPane, "bottom"),
     },
     {
       id: "max-tab",
       label: "현재 창 최대화",
       shortcut: "Ctrl+Shift+M",
       icon: "application_side_expand" as const,
-      onSelect: () => toggleMaximizePane(currentTabPane),
+      onSelect: () => toggleMaximizePane(targetPane),
     },
     { type: "separator" as const },
+    {
+      id: "tab-layout-settings",
+      label: "화면 · 레이아웃 설정...",
+      icon: "layout" as const,
+      onSelect: () => openSettings("layout"),
+    },
     {
       id: "close-tab",
       label: "현재 탭 닫기",
       icon: "cross" as const,
       disabled: !canClose,
-      onSelect: () => closePane(currentTabPane),
+      onSelect: () => closePane(targetPane),
     },
   ];
+  const menuItems = buildMenuItems(currentTabPane);
 
   return (
     <div
@@ -225,7 +234,19 @@ function TabsNodeView({ node }: { node: Extract<DockNode, { type: "tabs" }> }) {
         isGroupActive ? "is-active-pane" : ""
       }`}
     >
-      <div className="ui-pane-header shrink-0 h-[25px] px-1 flex items-center justify-between gap-1 select-none">
+      <div
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openContextMenu({
+            x: e.clientX,
+            y: e.clientY,
+            label: "탭 그룹 배치 메뉴",
+            items: buildMenuItems(currentTabPane),
+          });
+        }}
+        className="ui-pane-header shrink-0 h-[25px] px-1 flex items-center justify-between gap-1 select-none"
+      >
         <div role="tablist" aria-label="도킹 탭 그룹" className="flex items-center gap-0.5 min-w-0 flex-1 overflow-x-auto">
           {node.panes.map((p, idx) => {
             const meta = PANE_META[p];
@@ -251,6 +272,19 @@ function TabsNodeView({ node }: { node: Extract<DockNode, { type: "tabs" }> }) {
                   setActiveDockTab(node.id, p);
                   setActivePane(p);
                 }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setActiveDockTab(node.id, p);
+                  setActivePane(p);
+                  openContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    label: `${meta.title} 탭 메뉴`,
+                    triggerEl: e.currentTarget,
+                    items: buildMenuItems(p),
+                  });
+                }}
                 onKeyDown={(e) => {
                   if (isImeComposing(e)) return;
                   const next = computeRovingIndex(idx, node.panes.length, e.key, { orientation: "horizontal", wrap: true });
@@ -262,7 +296,7 @@ function TabsNodeView({ node }: { node: Extract<DockNode, { type: "tabs" }> }) {
                     tabRefs.current[np]?.focus();
                   }
                 }}
-                title={`${meta.title} — 드래그하여 분리/이동`}
+                title={`${meta.title} — 드래그하여 분리/이동 · 우클릭: 배치 메뉴`}
                 className={`win98-plain-btn ui-dock-tab ${selected ? "is-active" : ""}`}
               >
                 <SilkIcon name={meta.icon} size={11} />

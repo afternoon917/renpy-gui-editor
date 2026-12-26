@@ -12,8 +12,82 @@ const FILE_LINE_RE = /([\w./\\-]+\.rpy):(\d+)/;
 
 /** Dockable execution & lint console log pane */
 export function ConsolePane() {
-  const { logs, clearLogs, openFile } = useEditorStore();
+  const { logs, clearLogs, openFile, running, runGame, stopGame, lintGame, projectIndex, setStatus } = useEditorStore();
+  const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const [selectedIdx, setSelectedIdx] = useState(0);
+
+  const openConsoleMenu = (x: number, y: number, entryLine?: string, triggerEl?: HTMLElement | null) => {
+    const m = entryLine?.match(FILE_LINE_RE);
+    const allText = logs.map((l) => l.line).join("\n");
+    openContextMenu({
+      x,
+      y,
+      label: "실행 콘솔 메뉴",
+      triggerEl,
+      items: [
+        ...(m
+          ? [
+              {
+                id: "con-jump",
+                label: `오류 위치로 이동 (${m[1]}:L${m[2]})`,
+                shortcut: "Enter",
+                icon: "bullet_go" as const,
+                onSelect: () => void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2])),
+              },
+              { type: "separator" as const },
+            ]
+          : []),
+        ...(entryLine
+          ? [
+              {
+                id: "con-copy-line",
+                label: "선택 로그 줄 복사",
+                icon: "page_copy" as const,
+                onSelect: () => {
+                  void navigator.clipboard?.writeText(entryLine).catch(() => {});
+                  setStatus("로그 줄이 복사되었습니다.");
+                },
+              },
+            ]
+          : []),
+        {
+          id: "con-copy-all",
+          label: "전체 로그 복사",
+          icon: "page_copy",
+          disabled: logs.length === 0,
+          onSelect: () => {
+            void navigator.clipboard?.writeText(allText).catch(() => {});
+            setStatus(`전체 로그 ${logs.length}줄 복사됨`);
+          },
+        },
+        { type: "separator" },
+        {
+          id: "con-run",
+          label: running ? "실행 중지" : "Ren'Py 프로젝트 실행",
+          shortcut: running ? "Shift+F5" : "F5",
+          icon: running ? "control_stop_blue" : "control_play_blue",
+          disabled: !projectIndex,
+          onSelect: () => void (running ? stopGame() : runGame()),
+        },
+        {
+          id: "con-lint",
+          label: "문법 검사 (Lint)",
+          shortcut: "Ctrl+Shift+L",
+          icon: "shield",
+          disabled: !projectIndex || running,
+          onSelect: () => void lintGame(),
+        },
+        {
+          id: "con-clear",
+          label: "콘솔 로그 비우기",
+          shortcut: "Ctrl+L",
+          icon: "delete",
+          disabled: logs.length === 0,
+          onSelect: clearLogs,
+        },
+      ],
+    });
+  };
 
   const onLogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return;
@@ -47,6 +121,10 @@ export function ConsolePane() {
       data-pane-focus
       aria-label="Ren'Py 실행 및 Lint 로그"
       onKeyDown={onLogKeyDown}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openConsoleMenu(e.clientX, e.clientY, logs[selectedIdx]?.line, e.currentTarget);
+      }}
       className="w-full h-full min-h-0 overflow-y-auto px-2 py-1.5 font-mono text-[11px] space-y-0.5 bg-[var(--ui-inset-bg)] text-[var(--ui-text)] ui-focus-inset"
     >
       {logs.length === 0 ? (
@@ -65,6 +143,12 @@ export function ConsolePane() {
             <div
               key={entry.id}
               onClick={() => setSelectedIdx(idx)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setSelectedIdx(idx);
+                openConsoleMenu(e.clientX, e.clientY, entry.line, e.currentTarget);
+              }}
               className={`${color} whitespace-pre-wrap break-all px-1 rounded-sm ${
                 selected ? "bg-[var(--ui-hover-bg)]" : ""
               }`}
@@ -149,6 +233,51 @@ export function StatusBar() {
   return (
     <footer
       aria-label="상태 표시줄"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openContextMenu({
+          x: e.clientX,
+          y: e.clientY,
+          label: "상태 표시줄 메뉴",
+          items: [
+            {
+              id: "sb-console",
+              label: "실행 콘솔 창 토글",
+              shortcut: "Ctrl+J",
+              checked: consoleVisible,
+              onSelect: () => togglePane("console"),
+            },
+            {
+              id: "sb-goto",
+              label: "줄 번호로 이동...",
+              shortcut: "Ctrl+G",
+              icon: "bullet_go",
+              onSelect: () => openPalette("line"),
+            },
+            { type: "separator" },
+            {
+              id: "sb-scale-reset",
+              label: `UI 배율 초기화 (${formatScalePct(uiScale)} → 100%)`,
+              shortcut: "Ctrl+0",
+              icon: "zoom",
+              onSelect: resetUiScale,
+            },
+            {
+              id: "sb-layout",
+              label: "화면 · 레이아웃 설정...",
+              icon: "layout",
+              onSelect: () => openSettings("layout"),
+            },
+            {
+              id: "sb-theme",
+              label: "테마 설정 열기...",
+              shortcut: "Ctrl+,",
+              icon: "color_wheel",
+              onSelect: () => openSettings("theme"),
+            },
+          ],
+        });
+      }}
       className="shrink-0 h-[26px] win98-panel px-1.5 flex items-center justify-between gap-2 text-[10.5px] select-none border-t border-[var(--ui-border)]"
     >
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
@@ -202,6 +331,7 @@ export function StatusBar() {
           onClick={() => openSettings("layout")}
           onContextMenu={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             openScaleMenu(e.clientX, e.clientY, e.currentTarget);
           }}
           title="UI 배율 (클릭: 설정 · 우클릭: 빠른 배율 · Ctrl+휠 / Ctrl+0)"
