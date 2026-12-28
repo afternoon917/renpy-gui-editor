@@ -528,6 +528,10 @@ export function applyEditPatch(source: string, patch: BlockEditPatch): string {
 }
 
 export function resolveImageAsset(images: ImageAsset[], spec: string): ImageAsset | null {
+  if (spec.startsWith("expression ")) {
+    const value = parseQuotedString(spec.slice(11).trim());
+    if (value) return images.find(image => image.rel_path === value.value) ?? null;
+  }
   const norm = normalizeSpec(spec);
   if (!norm) return null;
   const exact =

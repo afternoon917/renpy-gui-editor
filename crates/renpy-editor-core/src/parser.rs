@@ -884,3 +884,20 @@ pub fn apply_edit_patch(source: &str, patch: &BlockEditPatch) -> Result<String, 
         } => move_block(source, *src_start, *src_end, *target_after_line),
     }
 }
+
+#[cfg(test)]
+mod asset_audio_tests {
+    use super::*;
+
+    #[test]
+    fn audio_regions_survive_native_block_editing() {
+        for line in [
+            r#"play music "<to 6 loop 1.25>audio/a b.ogg" loop"#,
+            r#"play sound "<from 0.1 to 2>audio/test.wav" noloop"#,
+        ] {
+            let blocks = parse_script(line);
+            assert!(matches!(blocks[0].kind, BlockKind::Audio { .. }));
+            assert_eq!(format_block(&blocks[0].kind, 0), line);
+        }
+    }
+}
