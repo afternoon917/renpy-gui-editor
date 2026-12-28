@@ -84,6 +84,8 @@ import zoom_in from "famfamfam-silk/dist/png/zoom_in.png";
 import zoom_out from "famfamfam-silk/dist/png/zoom_out.png";
 
 import msAccountTree from "@material-symbols/svg-400/outlined/account_tree.svg?raw";
+import msArrowSelectorTool from "@material-symbols/svg-400/outlined/arrow_selector_tool.svg?raw";
+import msOpenWith from "@material-symbols/svg-400/outlined/open_with.svg?raw";
 import msAdd from "@material-symbols/svg-400/outlined/add.svg?raw";
 import msAddBox from "@material-symbols/svg-400/outlined/add_box.svg?raw";
 import msAddPhotoAlternate from "@material-symbols/svg-400/outlined/add_photo_alternate.svg?raw";
@@ -237,6 +239,7 @@ export const SILK_ICONS = {
   magnifier,
   magnifier_zoom_in,
   magifier_zoom_out,
+  move: wrench,
   music,
   note_add: page_white_code,
   page_code,
@@ -245,6 +248,7 @@ export const SILK_ICONS = {
   person_search: user,
   picture,
   pictures,
+  pointer: eye,
   resultset_next,
   resultset_previous,
   script,
@@ -336,6 +340,7 @@ const MATERIAL_ICONS: Record<SilkIconName, string> = {
   magnifier: msSearch,
   magnifier_zoom_in: msZoomIn,
   magifier_zoom_out: msZoomOut,
+  move: msOpenWith,
   music: msMusicNote,
   note_add: msNoteAdd,
   page_code: msCode,
@@ -344,6 +349,7 @@ const MATERIAL_ICONS: Record<SilkIconName, string> = {
   person_search: msPersonSearch,
   picture: msImage,
   pictures: msPermMedia,
+  pointer: msArrowSelectorTool,
   resultset_next: msSkipNext,
   resultset_previous: msSkipPrevious,
   script: msArticle,
@@ -388,7 +394,7 @@ interface SilkIconProps {
 
 export function SilkIcon({ name, size = 16, className = "", alt = "" }: SilkIconProps) {
   const uiTheme = useEditorStore((s) => s.uiTheme);
-  const useMaterial = uiTheme === "spectrum" || uiTheme === "primer-light" || uiTheme === "primer-dark";
+  const useMaterial = uiTheme.startsWith("spectrum") || uiTheme.startsWith("primer-");
 
   if (useMaterial) {
     const tint = MATERIAL_TINTS[name] ?? "";

@@ -501,7 +501,7 @@ export function CodeEditor() {
     os.openContextMenu({
       x: e.clientX,
       y: e.clientY,
-      label: "코드 에디터 메뉴",
+      label: "코드 편집기 메뉴",
       items: [
         {
           id: "cm-cut",
@@ -582,7 +582,7 @@ export function CodeEditor() {
         },
         {
           id: "cm-comment",
-          label: "줄 주석 토글",
+          label: "줄 주석 추가/해제",
           shortcut: "Ctrl+/",
           icon: "page_code",
           onSelect: () => {
@@ -610,7 +610,7 @@ export function CodeEditor() {
         },
         {
           id: "cm-inspect-line",
-          label: `현재 줄 인스펙터에서 편집 (L${curLineNum})`,
+          label: `현재 줄 속성에서 편집 (L${curLineNum})`,
           icon: "wrench",
           onSelect: () => {
             es.setCursorLine(curLineNum);

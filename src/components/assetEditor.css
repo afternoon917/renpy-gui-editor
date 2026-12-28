@@ -1,29 +1,3 @@
-dialog.asset-modal {
-  width: min(1160px, 96vw);
-  height: min(780px, 94dvh);
-  max-width: 100vw;
-  max-height: 100dvh;
-  margin: auto;
-  padding: 0;
-  color: var(--ui-text);
-  background: var(--ui-surface);
-  font: 13px/1.45 var(--ui-font);
-  border: 1px solid var(--ui-border-strong);
-  border-radius: var(--ui-radius);
-  box-shadow: 0 24px 90px #030a1966;
-}
-dialog.asset-modal[open] {
-  display: flex;
-  flex-direction: column;
-}
-dialog.asset-modal.full {
-  width: 100vw;
-  height: 100dvh;
-  border-radius: 0;
-}
-.asset-modal::backdrop {
-  background: #08101fc2;
-}
 .asset-modal header,
 .asset-modal footer,
 .asset-modal .tools {
@@ -35,10 +9,11 @@ dialog.asset-modal.full {
 .asset-modal header,
 .asset-modal footer {
   padding: 10px 16px;
-  background: var(--ui-surface-alt);
+  background: var(--ui-chrome-bg);
   border-bottom: 1px solid var(--ui-border);
 }
 .asset-modal footer {
+  border-bottom: 0;
   border-top: 1px solid var(--ui-border);
   justify-content: flex-end;
 }
@@ -127,12 +102,13 @@ dialog.asset-modal.full {
   padding: 16px;
 }
 .asset-modal .asset-stage {
-  background: var(--ui-well-bg);
+  background: var(--ui-canvas-bg);
 }
 .asset-modal .asset-stage > * {
   flex-shrink: 0;
 }
 .asset-modal aside {
+  background: var(--ui-canvas-bg);
   border-left: 1px solid var(--ui-border);
 }
 .asset-modal aside > * {
@@ -154,6 +130,7 @@ dialog.asset-modal.full {
   min-height: 150px;
   background: #182331;
   border-radius: 6px;
+  border: 1px solid var(--ui-border-strong);
 }
 .asset-modal .image-viewport canvas {
   flex: none;
@@ -169,18 +146,20 @@ dialog.asset-modal.full {
 }
 .asset-modal output {
   font-family: var(--ui-font-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--ui-accent);
 }
 .asset-modal details,
 .asset-modal .fx {
   padding: 10px;
-  background: var(--ui-surface-alt);
+  background: var(--ui-card-bg);
   border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-sm);
+  border-radius: var(--ui-radius);
+  box-shadow: var(--ui-card-shadow);
 }
 .asset-modal summary {
   cursor: pointer;
-  font-weight: 600;
+  font-weight: 700;
 }
 .asset-modal details[open] > * + *,
 .asset-modal .fx > * + * {

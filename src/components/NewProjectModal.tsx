@@ -13,6 +13,7 @@ import type { NewProjectOptions } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
+import { SectionCard } from "./ui/SectionCard";
 
 const TEMPLATES: {
   id: NewProjectOptions["template"];
@@ -216,24 +217,22 @@ export function NewProjectModal() {
           </div>
         </div>
 
-        <div className="window-body p-3 flex-1 overflow-y-auto min-h-0 text-[11px] space-y-3">
+        <div className="window-body p-3 flex-1 overflow-y-auto min-h-0 text-[11px] space-y-3 bg-[var(--ui-canvas-bg)]">
           {!isDesktop && (
             <div className="win98-inset px-2.5 py-1.5 text-[10.5px] ui-tip">
-              브라우저 미리보기 모드에서는 메모리 내 가상 프로젝트로 생성됩니다. 실제 폴더 생성·폰트 복사는 Windows 데스크톱 앱(.exe) 또는 Android 태블릿 앱에서 동작합니다.
+              브라우저 미리보기 모드에서는 메모리 내 가상 프로젝트로 생성됩니다. 실제 폴더 생성·폰트 복사는 Windows 데스크톱 앱(.exe) 또는 Android 태블릿 앱에서 동작합니다
             </div>
           )}
           {runtimeCaps.is_mobile && (
             <div className="win98-inset px-2.5 py-1.5 text-[10.5px] ui-tip">
-              Android 태블릿에서는 앱 내장 <b>프로젝트 보관함</b>에 자동 저장됩니다. 작업 완료 후 ZIP으로 백업해 Windows PC로 옮길 수 있습니다.
+              Android 태블릿에서는 앱 내장 <b>프로젝트 보관함</b>에 자동 저장됩니다. 작업 완료 후 ZIP으로 백업해 Windows PC로 옮길 수 있습니다
             </div>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)] gap-3">
             {/* Left column: Basic Info + GUI */}
             <div className="space-y-3 min-w-0">
-              <fieldset className="p-2.5 space-y-2 border border-[var(--ui-border)] rounded-sm">
-                <legend className="px-1 font-bold text-[var(--ui-accent)]">기본 정보</legend>
-
+              <SectionCard title="기본 정보" icon="script_code" bodyClassName="space-y-2">
                 <label className="block space-y-0.5">
                   <span className="font-semibold">게임 제목 (config.name)</span>
                   <input
@@ -288,7 +287,7 @@ export function NewProjectModal() {
                     {buildError ? (
                       <span className="text-[9.5px] text-[var(--ui-danger)]">{buildError}</span>
                     ) : (
-                      <span className="text-[9.5px] ui-muted">실행 파일·배포판 이름으로 사용됩니다</span>
+                      <span className="text-[9.5px] ui-muted">실행 파일·배포판 이름으로 사용</span>
                     )}
                   </label>
                 </div>
@@ -346,11 +345,9 @@ export function NewProjectModal() {
                     className="w-full p-1.5 text-[10.5px]"
                   />
                 </label>
-              </fieldset>
+              </SectionCard>
 
-              <fieldset className="p-2.5 space-y-2 border border-[var(--ui-border)] rounded-sm">
-                <legend className="px-1 font-bold text-[var(--ui-accent)]">화면 · GUI · 오디오</legend>
-
+              <SectionCard title="화면 · GUI · 오디오" icon="color_wheel" bodyClassName="space-y-2">
                 <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-1.5 items-end">
                   <label className="block space-y-0.5">
                     <span className="font-semibold">해상도</span>
@@ -399,22 +396,22 @@ export function NewProjectModal() {
                 <div className="flex flex-wrap items-center gap-3">
                   <div className="flex items-center gap-1.5" role="group" aria-label="기본 메뉴 분위기">
                     <span className="font-semibold">분위기:</span>
-                    <button
-                      type="button"
-                      aria-pressed={themeMode === "dark"}
-                      onClick={() => setThemeMode("dark")}
-                      className={`win98-btn-compact !min-h-[22px] ${themeMode === "dark" ? "is-active" : ""}`}
-                    >
-                      다크
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={themeMode === "light"}
-                      onClick={() => setThemeMode("light")}
-                      className={`win98-btn-compact !min-h-[22px] ${themeMode === "light" ? "is-active" : ""}`}
-                    >
-                      라이트
-                    </button>
+                    <div className="ui-segmented">
+                      <button
+                        type="button"
+                        aria-pressed={themeMode === "dark"}
+                        onClick={() => setThemeMode("dark")}
+                      >
+                        다크
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={themeMode === "light"}
+                        onClick={() => setThemeMode("light")}
+                      >
+                        라이트
+                      </button>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -500,16 +497,15 @@ export function NewProjectModal() {
 
                 {language === "korean" && !customFontPath && (
                   <p className="text-[10px] ui-muted leading-snug">
-                    한국어 선택 시 <code>game/tl/None/</code> 기본 UI 번역과 <code>SourceHanSansLite.ttf</code> 자동 로드가 포함되어 메뉴와 대사 한글이 깨지지 않습니다.
+                    한국어 선택 시 <code>game/tl/None/</code> 기본 UI 번역과 <code>SourceHanSansLite.ttf</code> 자동 로드가 포함됩니다
                   </p>
                 )}
-              </fieldset>
+              </SectionCard>
             </div>
 
             {/* Right column: Template selector + Preview file tree */}
             <div className="space-y-3 min-w-0 flex flex-col">
-              <fieldset className="p-2.5 space-y-2 border border-[var(--ui-border)] rounded-sm">
-                <legend className="px-1 font-bold text-[var(--ui-accent)]">시작 템플릿</legend>
+              <SectionCard title="시작 템플릿" icon="layout" bodyClassName="space-y-2">
                 <div role="radiogroup" aria-label="프로젝트 템플릿" className="space-y-1.5">
                   {TEMPLATES.map((tpl) => {
                     const selected = template === tpl.id;
@@ -540,10 +536,9 @@ export function NewProjectModal() {
                     );
                   })}
                 </div>
-              </fieldset>
+              </SectionCard>
 
-              <fieldset className="p-2.5 space-y-1.5 border border-[var(--ui-border)] rounded-sm flex-1 min-h-0">
-                <legend className="px-1 font-bold text-[var(--ui-accent)]">생성될 파일 구조</legend>
+              <SectionCard title="생성될 파일 구조" icon="folder_explore" className="flex-1 min-h-0 flex flex-col" bodyClassName="space-y-1.5 flex-1 min-h-0">
                 <div className="win98-inset p-2 font-mono text-[10px] space-y-0.5 leading-relaxed">
                   <div className="font-bold text-[var(--ui-accent)]">{folderName || "my_project"}/</div>
                   {fileTree.map((p) => (
@@ -553,9 +548,9 @@ export function NewProjectModal() {
                   ))}
                 </div>
                 <p className="text-[9.5px] ui-muted leading-snug">
-                  샘플(<em>The Question</em>) 배경 일러스트는 복사하지 않으며, 지정한 단색 테마 배경으로 깔끔하게 시작합니다.
+                  샘플(<em>The Question</em>) 배경 일러스트는 복사하지 않으며 지정한 단색 테마 배경으로 시작합니다
                 </p>
-              </fieldset>
+              </SectionCard>
             </div>
           </div>
 

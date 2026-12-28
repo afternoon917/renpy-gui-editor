@@ -5,6 +5,7 @@
   "platforms": ["windows", "macOS", "linux"],
   "windows": ["main"],
   "permissions": [
-    "core:webview:allow-set-webview-zoom"
+    "core:webview:allow-set-webview-zoom",
+    "core:window:allow-destroy"
   ]
 }

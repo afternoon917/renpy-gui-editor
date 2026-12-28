@@ -22,8 +22,8 @@ export const BUILTIN_PRESETS: BuiltinLayoutPreset[] = [
     id: "studio",
     name: "기본 스튜디오",
     shortName: "스튜디오",
-    description: "탐색기 · 프리뷰/타임라인 · 블록|코드 · 인스펙터 균형 배치",
-    summary: "탐색기 | 프리뷰·타임라인·블록|코드 | 인스펙터",
+    description: "탐색기 · 미리보기/타임라인 · 블록|코드 · 속성 균형 배치",
+    summary: "탐색기 | 미리보기·타임라인·블록|코드 | 속성",
     build: () => ({
       type: "split",
       id: "studio-root",
@@ -59,8 +59,8 @@ export const BUILTIN_PRESETS: BuiltinLayoutPreset[] = [
     id: "writer",
     name: "시나리오 작가",
     shortName: "작가",
-    description: "코드 창을 숨기고 블록 리스트와 속성 인스펙터를 넓게 배치",
-    summary: "탐색기 | 프리뷰·타임라인·블록 | 넓은 인스펙터",
+    description: "코드 창을 숨기고 블록 목록과 속성을 넓게 배치",
+    summary: "탐색기 | 미리보기·타임라인·블록 | 넓은 속성",
     build: () => ({
       type: "split",
       id: "writer-root",
@@ -87,8 +87,8 @@ export const BUILTIN_PRESETS: BuiltinLayoutPreset[] = [
     id: "coder",
     name: "코드 집중 IDE",
     shortName: "코드 IDE",
-    description: "코드 에디터를 중앙 전면에 두고 프리뷰·타임라인·인스펙터를 우측 스택으로 배치",
-    summary: "탐색기 | 넓은 코드 | 프리뷰·타임라인·인스펙터",
+    description: "코드 편집기를 중앙 전면에 두고 오른쪽에 미리보기·타임라인·속성을 세로로 배치",
+    summary: "탐색기 | 넓은 코드 | 미리보기·타임라인·속성",
     build: () => ({
       type: "split",
       id: "coder-root",
@@ -115,8 +115,8 @@ export const BUILTIN_PRESETS: BuiltinLayoutPreset[] = [
     id: "director",
     name: "연출·스테이지 중심",
     shortName: "연출",
-    description: "16:9 장면 프리뷰와 타임라인을 상단 전폭으로 크게 띄우는 연출 전용 배치",
-    summary: "상단 대형 프리뷰·타임라인 / 하단 탐색기|블록|인스펙터",
+    description: "16:9 장면 미리보기와 타임라인을 상단 전폭으로 크게 띄우는 연출 전용 배치",
+    summary: "상단 대형 미리보기·타임라인 / 하단 탐색기|블록|속성",
     build: () => ({
       type: "split",
       id: "director-root",
@@ -152,7 +152,7 @@ export const BUILTIN_PRESETS: BuiltinLayoutPreset[] = [
     name: "노트북·탭 컴팩트",
     shortName: "컴팩트",
     description: "작은 화면을 위해 블록과 코드를 탭으로 묶어 가로 공간을 확보",
-    summary: "탐색기 | 프리뷰·타임라인·탭[블록, 코드] | 인스펙터",
+    summary: "탐색기 | 미리보기·타임라인·탭[블록, 코드] | 속성",
     build: () => ({
       type: "split",
       id: "compact-root",
@@ -184,8 +184,8 @@ export const BUILTIN_PRESETS: BuiltinLayoutPreset[] = [
     id: "tablet-16x10",
     name: "태블릿 16:10",
     shortName: "태블릿",
-    description: "16:10 안드로이드 태블릿 가로 화면 최적화 — 블록/코드 탭 전환 + 넓은 프리뷰·인스펙터",
-    summary: "탐색기(21%) | 프리뷰·타임라인·탭[블록,코드](53%) | 인스펙터(26%)",
+    description: "16:10 안드로이드 태블릿 가로 화면 최적화 — 블록/코드 탭 전환 + 넓은 미리보기·속성",
+    summary: "탐색기(21%) | 미리보기·타임라인·탭[블록,코드](53%) | 속성(26%)",
     build: () => ({
       type: "split",
       id: "tablet-root",

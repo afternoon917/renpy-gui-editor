@@ -220,7 +220,7 @@ function TabsNodeView({ node }: { node: Extract<DockNode, { type: "tabs" }> }) {
     { type: "separator" as const },
     {
       id: "tab-layout-settings",
-      label: "화면 · 레이아웃 설정...",
+      label: "작업 공간 배치 설정...",
       icon: "layout" as const,
       onSelect: () => openSettings("layout"),
     },

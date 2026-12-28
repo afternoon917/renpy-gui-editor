@@ -45,6 +45,10 @@ pub fn should_skip_zip_entry(entry: &walkdir::DirEntry, root: &Path, include_rpy
     if entry.path() == root {
         return false;
     }
+    if entry.path().starts_with(root.join(".renpy-studio")) &&
+       (entry.path().ends_with(".renpy-studio/recovery") || entry.path().extension().is_some_and(|x|x=="tmp")) {
+        return true;
+    }
     let name = entry.file_name().to_string_lossy();
     let lower = name.to_lowercase();
     if entry.file_type().is_dir() {
@@ -582,3 +586,106 @@ pub fn import_font_bytes_to_project(
         .replace('\\', "/");
     Ok(rel)
 }
+
+const IMAGE_ASSET_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "avif", "svg"];
+const AUDIO_ASSET_EXTS: &[&str] = &["ogg", "opus", "mp3", "wav", "flac"];
+
+fn is_allowed_asset_folder(kind_filter: Option<&str>, clean: &str) -> bool {
+    let lower = clean.to_lowercase();
+    let is_images = lower == "images" || lower.starts_with("images/");
+    let is_gui = lower == "gui" || lower.starts_with("gui/");
+    let is_audio = lower == "audio" || lower.starts_with("audio/");
+    match kind_filter {
+        Some("image") => is_images || is_gui,
+        Some("audio") => clean.is_empty() || is_audio,
+        _ => is_images || is_gui || is_audio,
+    }
+}
+
+pub fn create_asset_folder_in_project(
+    project_root: &Path,
+    rel_folder: &str,
+) -> Result<(String, ProjectIndex), String> {
+    let (root, game_dir) = resolve_game_dir(project_root)?;
+    let clean = sanitize_rel_path(rel_folder)?.trim_end_matches('/').to_string();
+    if !is_allowed_asset_folder(None, &clean) {
+        return Err(format!(
+            "에셋 폴더는 images/, audio/, gui/ 아래에만 만들 수 있습니다: {clean}"
+        ));
+    }
+    let full = game_dir.join(&clean);
+    if full.is_file() {
+        return Err(format!("같은 이름의 파일이 이미 존재합니다: {clean}"));
+    }
+    fs::create_dir_all(&full).map_err(|e| format!("폴더를 생성할 수 없습니다 ({clean}): {e}"))?;
+    let index = scan_project(&root)?;
+    Ok((clean, index))
+}
+
+pub fn move_asset_file_in_project(
+    project_root: &Path,
+    from_rel: &str,
+    target_folder: &str,
+) -> Result<(String, ProjectIndex), String> {
+    let (root, game_dir) = resolve_game_dir(project_root)?;
+    let clean_from = sanitize_rel_path(from_rel)?;
+    let src = game_dir.join(&clean_from);
+    if !src.is_file() {
+        return Err(format!("이동할 에셋 파일을 찾을 수 없습니다: {clean_from}"));
+    }
+    let ext = src
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    let kind = if IMAGE_ASSET_EXTS.contains(&ext.as_str()) {
+        "image"
+    } else if AUDIO_ASSET_EXTS.contains(&ext.as_str()) {
+        "audio"
+    } else {
+        return Err(format!("지원하지 않는 에셋 형식입니다: {clean_from}"));
+    };
+
+    let clean_target = if target_folder.trim().is_empty() {
+        String::new()
+    } else {
+        sanitize_rel_path(target_folder)?
+            .trim_end_matches('/')
+            .to_string()
+    };
+    if !is_allowed_asset_folder(Some(kind), &clean_target) {
+        return Err(if kind == "image" {
+            format!("이미지는 images/ 또는 gui/ 폴더로만 이동할 수 있습니다: {clean_target}")
+        } else {
+            format!("오디오는 game/ 루트 또는 audio/ 폴더로만 이동할 수 있습니다: {clean_target}")
+        });
+    }
+
+    let dest_dir = if clean_target.is_empty() {
+        game_dir.clone()
+    } else {
+        game_dir.join(&clean_target)
+    };
+    if src.parent() == Some(dest_dir.as_path()) {
+        return Ok((clean_from, scan_project(&root)?));
+    }
+    let file_name = src
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("파일 이름을 읽을 수 없습니다: {clean_from}"))?;
+    fs::create_dir_all(&dest_dir)
+        .map_err(|e| format!("대상 폴더를 생성할 수 없습니다: {e}"))?;
+    let dest = unique_dest_path(&dest_dir, file_name);
+    if fs::rename(&src, &dest).is_err() {
+        fs::copy(&src, &dest).map_err(|e| format!("파일 이동(복사) 실패 ({file_name}): {e}"))?;
+        fs::remove_file(&src).map_err(|e| format!("원본 파일 삭제 실패 ({file_name}): {e}"))?;
+    }
+    let new_rel = dest
+        .strip_prefix(&game_dir)
+        .unwrap_or(&dest)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let index = scan_project(&root)?;
+    Ok((new_rel, index))
+}
+

@@ -309,6 +309,7 @@ mod tests {
             scripts: Vec::new(),
             characters: Vec::new(),
             audio: Vec::new(),
+            asset_folders: Vec::new(),
             images: vec![
                 ImageAsset {
                     rel_path: "images/sylvie_edit.png".to_string(),

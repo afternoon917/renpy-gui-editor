@@ -1,12 +1,11 @@
 import spectrumLight from "@spectrum-web-components/styles/theme-light.css?inline";
+import spectrumDark from "@spectrum-web-components/styles/theme-dark.css?inline";
 import spectrumScale from "@spectrum-web-components/styles/scale-medium.css?inline";
 import css98 from "98.css/dist/98.css?inline";
-import css7 from "7.css/dist/7.css?inline";
 import primerBorderCss from "@primer/primitives/dist/css/functional/size/border.css?inline";
 import primerRadiusCss from "@primer/primitives/dist/css/functional/size/radius.css?inline";
 import primerLightCss from "@primer/primitives/dist/css/functional/themes/light.css?inline";
 import primerDarkCss from "@primer/primitives/dist/css/functional/themes/dark.css?inline";
-import dsFontUrl from "@spiritov/ds.css/dist/assets/fonts/nitrods-font.ttf";
 import { THEME_STORAGE_KEY, getThemeMeta, type UiThemeId } from "./themes";
 
 const STYLE_TAG_ID = "renpy-vendor-theme-css";
@@ -15,17 +14,14 @@ function getVendorCss(id: UiThemeId): string {
   switch (id) {
     case "spectrum":
       return `${spectrumLight}\n${spectrumScale}`;
+    case "spectrum-dark":
+      return `${spectrumDark}\n${spectrumScale}`;
     case "win98":
       return css98;
-    case "win7":
-      // 7.css checks for attribute presence, which also matches aria-selected="false".
-      return css7.replaceAll("[aria-selected]", '[aria-selected="true"]');
     case "primer-light":
       return `${primerBorderCss}\n${primerRadiusCss}\n${primerLightCss}`;
     case "primer-dark":
       return `${primerBorderCss}\n${primerRadiusCss}\n${primerDarkCss}`;
-    case "ds":
-      return `@font-face { font-family: "DS System"; src: url("${dsFontUrl}") format("truetype"); font-display: swap; }`;
     case "psone":
     case "paper":
       // Styled cleanly offline in src/styles/themes.css (avoids external Google Fonts / jsDelivr requests)

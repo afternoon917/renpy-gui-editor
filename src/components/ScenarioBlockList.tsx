@@ -209,14 +209,14 @@ export function ScenarioBlockList() {
       items: [
         {
           id: "blk-edit",
-          label: "인스펙터에서 편집",
+          label: "속성에서 편집",
           shortcut: "Enter",
           icon: "wrench",
           onSelect: () => focusInspectorFor(idx),
         },
         {
           id: "blk-code",
-          label: "코드 에디터로 포커스",
+          label: "코드 편집기로 이동",
           icon: "page_code",
           onSelect: () => {
             selectBlock(idx);
@@ -480,7 +480,7 @@ export function ScenarioBlockList() {
             { type: "separator" },
             {
               id: "blks-code",
-              label: "코드 에디터로 포커스",
+              label: "코드 편집기로 이동",
               icon: "page_code",
               onSelect: () => requestFocus("code"),
             },

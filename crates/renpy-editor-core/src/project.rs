@@ -113,16 +113,39 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
     let mut scripts = Vec::new();
     let mut images = Vec::new();
     let mut audio = Vec::new();
+    let mut asset_folders = Vec::new();
     let mut characters = Vec::new();
 
-    let mut walker_entries: Vec<PathBuf> = WalkDir::new(&game_dir)
+    let mut walker_entries: Vec<PathBuf> = Vec::new();
+    for entry in WalkDir::new(&game_dir)
         .into_iter()
         .filter_entry(|e| !is_hidden_or_ignored(e, &game_dir))
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .map(|e| e.into_path())
-        .collect();
+    {
+        if entry.path() == game_dir {
+            continue;
+        }
+        if entry.file_type().is_dir() {
+            let rel_dir = to_rel_slash(&game_dir, entry.path())
+                .trim_end_matches('/')
+                .to_string();
+            let lower_dir = rel_dir.to_lowercase();
+            if lower_dir == "images"
+                || lower_dir.starts_with("images/")
+                || lower_dir == "audio"
+                || lower_dir.starts_with("audio/")
+                || lower_dir == "gui"
+                || lower_dir.starts_with("gui/")
+            {
+                asset_folders.push(rel_dir);
+            }
+        } else if entry.file_type().is_file() {
+            walker_entries.push(entry.into_path());
+        }
+    }
     walker_entries.sort();
+    asset_folders.sort();
+    asset_folders.dedup();
 
     for full in walker_entries {
         let rel = to_rel_slash(&game_dir, &full);
@@ -230,6 +253,7 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
         scripts,
         images,
         audio,
+        asset_folders,
         characters,
     })
 }

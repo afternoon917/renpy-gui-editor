@@ -1,3 +1,4 @@
+import {initBench,leaveDraft,remapMovedAssetDraft,saveDraft,syncGui,useBench} from "./workbench";
 import { create } from "zustand";
 import * as api from "../lib/api";
 import { applyUiTheme } from "../lib/themeEngine";
@@ -128,6 +129,8 @@ interface EditorState {
   createNewScript: (relPath: string, initialContent: string) => Promise<boolean>;
   importAssetCopies: (kind: "image" | "audio", dir: string, files: File[]) => Promise<string[]>;
   importProjectAssets: (kind: "image" | "audio", targetSubdir: string, browserFiles?: File[]) => Promise<number>;
+  createAssetFolder: (relFolder: string) => Promise<string | null>;
+  moveAssetFile: (kind: "image" | "audio", fromRel: string, targetFolder: string) => Promise<string | null>;
   updateCharacterDef: (
     orig: CharacterDef,
     next: { display_name: string; color: string | null; image_tag: string | null },
@@ -135,6 +138,7 @@ interface EditorState {
   setContentFromEditor: (next: string) => void;
   applyEdit: (patch: BlockEditPatch, focusLine?: number) => Promise<boolean>;
   saveWorkspace: () => Promise<void>;
+  exportDesign: () => Promise<void>;
   saveActiveFile: () => Promise<void>;
   undo: () => void;
   redo: () => void;
@@ -309,6 +313,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   openProjectPath: async (path: string) => {
+    if (!await leaveDraft()) return;
     if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 프로젝트를 열까요?")) return;
     try {
       const idx = await api.openProject(path);
@@ -319,7 +324,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         await get().openFile(preferred.rel_path);
       }
       void get().preloadAllScripts(idx);
-      void get().loadProjectGuiDesign();
+      await get().loadProjectGuiDesign();
       await get().refreshGraph();
     } catch (e) {
       get().pushLog("stderr", String(e));
@@ -328,6 +333,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   openSample: async () => {
+    if (!await leaveDraft()) return;
     if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 예제를 열까요?")) return;
     try {
       const idx = await api.openSampleProject();
@@ -358,7 +364,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         await get().refreshScene();
       }
       void get().preloadAllScripts(idx);
-      void get().loadProjectGuiDesign();
+      await get().loadProjectGuiDesign();
       await get().refreshGraph();
     } catch (e) {
       get().pushLog("stderr", String(e));
@@ -397,6 +403,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   createNewProject: async (options: NewProjectOptions, useSdkGenerateGui: boolean) => {
+    if (!await leaveDraft()) return false;
     if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 새 프로젝트를 생성할까요?")) {
       return false;
     }
@@ -425,7 +432,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         await get().openFile(preferred.rel_path, 1, true);
       }
       void get().preloadAllScripts(idx);
-      void get().loadProjectGuiDesign();
+      await get().loadProjectGuiDesign();
       void get().refreshManagedProjects();
       await get().refreshGraph();
       return true;
@@ -447,6 +454,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   importProjectZip: async (file: File) => {
+    if (!await leaveDraft()) return false;
     if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 ZIP 프로젝트를 가져올까요?")) {
       return false;
     }
@@ -473,7 +481,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         await get().openFile(preferred.rel_path, 1, true);
       }
       void get().preloadAllScripts(idx);
-      void get().loadProjectGuiDesign();
+      await get().loadProjectGuiDesign();
       void get().refreshManagedProjects();
       await get().refreshGraph();
       return true;
@@ -565,6 +573,46 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ statusMessage: `에셋 추가 실패: ${msg}` });
       get().pushLog("stderr", msg);
       return 0;
+    }
+  },
+
+  createAssetFolder: async (relFolder: string) => {
+    const idx = get().projectIndex;
+    if (!idx) return null;
+    try {
+      const res = await api.createAssetFolder(idx.root_path, relFolder);
+      set({
+        projectIndex: res.index,
+        statusMessage: `폴더 생성됨: ${res.folder}`,
+      });
+      return res.folder;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `폴더 생성 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return null;
+    }
+  },
+
+  moveAssetFile: async (kind: "image" | "audio", fromRel: string, targetFolder: string) => {
+    const idx = get().projectIndex;
+    if (!idx) return null;
+    try {
+      const res = await api.moveAssetFile(idx.root_path, fromRel, targetFolder);
+      set({
+        projectIndex: res.index,
+        statusMessage: res.from === res.to ? "같은 폴더입니다" : `이동됨: ${res.to}`,
+      });
+      if (res.from !== res.to) {
+        await remapMovedAssetDraft(kind, res.from, res.to);
+        await get().refreshScene();
+      }
+      return res.to;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `파일 이동 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return null;
     }
   },
 
@@ -665,13 +713,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   saveWorkspace: async () => {
+    if(get().activeWorkspace==="gui"){await saveDraft();return}
+    await get().saveActiveFile()
+  },
+  exportDesign: async () => {
     const {activeWorkspace, activeGuiDesign, activeGuiCss} = get();
     if (activeWorkspace === "gui" && activeGuiDesign) {
       const blob = new Blob([exportThemePackJson(activeGuiDesign, activeGuiCss)], {type: "application/json"});
       try {
-        await api.downloadBlobOrSave(blob, activeGuiDesign.presetId + ".renpy-gui.json", "화면 디자인 팩", ["json"]);
+        if (await api.downloadBlobOrSave(blob, activeGuiDesign.presetId + ".renpy-gui.json", "화면 디자인", ["json"])) {
+          set({statusMessage: "디자인을 JSON 파일로 내보냈습니다."});
+        }
       } catch (err) {
-        set({statusMessage: "팩 저장 실패 " + String(err)});
+        set({statusMessage: "디자인 내보내기 실패 " + String(err)});
       }
       return;
     }
@@ -701,9 +755,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   undo: () => {
     if (get().activeWorkspace === "gui") {
+      if(useBench.getState().current?.data.kind!=="gui"){
+        document.querySelector<HTMLButtonElement>('.asset-modal [data-edit="undo"]')?.click();return
+      }
+      if(!useBench.getState().editing)return
       const state = get();
       const entry = state.guiPast.at(-1);
       if (entry) set({...entry, guiPast: state.guiPast.slice(0, -1), guiFuture: [...state.guiFuture, guiSnapshot(state)]});
+      if(entry)syncGui();
       return;
     }
     const { undoStack, content, activeFile } = get();
@@ -724,9 +783,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   redo: () => {
     if (get().activeWorkspace === "gui") {
+      if(useBench.getState().current?.data.kind!=="gui"){
+        document.querySelector<HTMLButtonElement>('.asset-modal [data-edit="redo"]')?.click();return
+      }
+      if(!useBench.getState().editing)return
       const state = get();
       const entry = state.guiFuture.at(-1);
       if (entry) set({...entry, guiFuture: state.guiFuture.slice(0, -1), guiPast: [...state.guiPast, guiSnapshot(state)]});
+      if(entry)syncGui();
       return;
     }
     const { redoStack, content, activeFile } = get();
@@ -840,7 +904,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ uiTheme: theme, statusMessage: `테마 변경됨: ${meta.name}` });
   },
   toggleLightDark: () => {
-    const next: UiThemeId = get().uiTheme === "primer-dark" ? "primer-light" : "primer-dark";
+    const cur = get().uiTheme;
+    const next: UiThemeId =
+      cur === "spectrum"
+        ? "spectrum-dark"
+        : cur === "spectrum-dark"
+          ? "spectrum"
+          : cur === "primer-dark"
+            ? "primer-light"
+            : "primer-dark";
     applyUiTheme(next);
     const meta = getThemeMeta(next);
     set({ uiTheme: next, statusMessage: `테마 변경됨: ${meta.name}` });
@@ -1002,10 +1074,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     try {
       const loaded = await api.readProjectGuiDesign(idx.root_path);
+      if(get().projectIndex?.root_path!==idx.root_path)return
+      let applied:Record<string,string>={}
       let spec: GuiThemeSpec;
       if (loaded.saved_design_json) {
         try {
-          const parsed = JSON.parse(loaded.saved_design_json) as GuiThemeSpec;
+          const {studioApplied,...parsed}=JSON.parse(loaded.saved_design_json);
+          applied=studioApplied??{}
           spec = {
             ...hydrateGuiSpecFromRpy(loaded.gui_rpy_content),
             ...parsed,
@@ -1028,7 +1103,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         guiDesignDirty: false, guiPast: [], guiFuture: [],
         projectFonts: loaded.fonts,
       });
+      await initBench(idx.root_path,spec,applied);
     } catch {
+      if(get().projectIndex?.root_path!==idx.root_path)return
       const preset = getGuiPreset("renpy-default");
       set({
         activeGuiDesign: preset,
@@ -1038,6 +1115,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         guiDesignDirty: false, guiPast: [], guiFuture: [],
         projectFonts: [],
       });
+      await initBench(idx.root_path,preset)
     }
   },
 
@@ -1050,6 +1128,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       guiCssDiagnostics: cssOverride ? parseGuiCss(cssOverride, spec).diagnostics : [],
       guiDesignDirty: true,
     });
+    syncGui();
   },
 
   setActiveGuiCss: (css: string) => {
@@ -1063,25 +1142,32 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       guiCssDiagnostics: diagnostics,
       guiDesignDirty: true,
     });
+    syncGui();
   },
 
   toggleGuiPreviewSync: () =>
     set((s) => ({
       guiPreviewSyncEnabled: !s.guiPreviewSyncEnabled,
       statusMessage: !s.guiPreviewSyncEnabled
-        ? "편집 프리뷰에 커스텀 GUI 스타일이 적용됩니다."
-        : "편집 프리뷰가 기본 스타일로 표시됩니다.",
+        ? "편집 미리보기에 커스텀 GUI 스타일이 적용됩니다."
+        : "편집 미리보기가 기본 스타일로 표시됩니다.",
     })),
 
   applyActiveGuiDesign: async (opts) => {
     const { projectIndex, activeGuiDesign } = get();
     if (!projectIndex || !activeGuiDesign) return false;
     try {
+      if(!await saveDraft()){set({statusMessage:useBench.getState().error||"시안 저장에 실패했습니다."});return false}
+      const {revision,applied}=useBench.getState()
+      const studioApplied={...applied}
+      if(opts.patchGuiRpy&&projectIndex.scripts.some(x=>x.rel_path==="gui.rpy"))studioApplied.variables=revision
+      if(opts.writePngAssets)studioApplied.images=revision
+      if(opts.writeStylesRpy)studioApplied.styles=revision
       const defines = compileGuiDefines(activeGuiDesign);
       const stylesRpy = opts.writeStylesRpy ? compileGuiStylesRpy(activeGuiDesign) : null;
       const generated = opts.writePngAssets ? await renderAllGuiSkinPngs(activeGuiDesign) : [];
       const result = await api.applyProjectGuiDesign(projectIndex.root_path, {
-        design_json: JSON.stringify(activeGuiDesign, null, 2),
+        design_json: JSON.stringify({...activeGuiDesign,studioApplied}, null, 2),
         gui_rpy_defines: defines,
         patch_gui_rpy: opts.patchGuiRpy,
         styles_rpy_content: stylesRpy,
@@ -1093,14 +1179,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       await get().refreshProjectIndex();
       set({
         guiHasBackup: true,
-        guiDesignDirty: false, guiPast: [], guiFuture: [],
-        statusMessage: `GUI 디자인 적용 완료 · ${result.updated_files.length}개 파일 갱신 (PNG ${result.png_count}장)${
+        guiDesignDirty: false,
+        statusMessage: result.warnings?.join(" ") || `화면 디자인 적용 완료 · ${result.updated_files.length}개 파일 갱신 (PNG ${result.png_count}장)${
           result.backup_created ? " · 원본 자동 백업됨" : ""
         }`,
       });
+      useBench.setState({applied:studioApplied})
       get().pushLog(
         "system",
-        `[GUI 디자인 적용] ${result.updated_files.length}개 파일 업데이트 (PNG ${result.png_count}장)${
+        `[화면 디자인 적용] ${result.updated_files.length}개 파일 업데이트 (PNG ${result.png_count}장)${
           result.backup_created ? " — .renpy-studio/gui-backup 에 원본 백업 생성" : ""
         }`,
       );
@@ -1120,7 +1207,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       const restored = await api.restoreProjectGuiBackup(idx.root_path);
       await get().reloadConfigFilesIfOpen();
       await get().refreshProjectIndex();
-      await get().loadProjectGuiDesign();
+      useBench.setState({applied:{}});
       set({
         guiHasBackup: false,
         guiDesignDirty: false, guiPast: [], guiFuture: [],

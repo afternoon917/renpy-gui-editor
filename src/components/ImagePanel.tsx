@@ -44,7 +44,7 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
   const { image } = props;
   const w = image.naturalWidth,
     h = image.naturalHeight;
-  const { value: e, change, history, gesture } = useEdits(imageDefaults(w, h), props.onDirty);
+  const { value: e, change, history, gesture } = useEdits(imageDefaults(w, h));
   const [original, setOriginal] = useState(false),
     [zoom, setZoom] = useState(100);
   const [error, setError] = useState("");

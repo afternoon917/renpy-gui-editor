@@ -1,3 +1,4 @@
+import {useBench} from "../store/workbench";
 import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { hasPane, PANE_META } from "../lib/dockLayout";
@@ -120,7 +121,7 @@ export function ConsolePane() {
 
   return (
     <>
-    <div className="flex items-center gap-2 px-2 py-1">
+    <div className="flex items-center gap-2 px-2 py-1 bg-[var(--ui-chrome-bg)] border-b border-[var(--ui-border)] text-[11px]">
       <label className="inline-flex items-center gap-1"><input type="checkbox" checked={follow} onChange={e => setFollow(e.target.checked)} />자동 스크롤</label>
       <button type="button" className="win98-btn-compact" disabled={!logs.length} onClick={() => void navigator.clipboard.writeText(logs.map(l => l.line).join("\n"))
         .then(() => setStatus("로그를 복사했습니다.")).catch(() => setStatus("로그 복사에 실패했습니다."))}>전체 복사</button>
@@ -140,7 +141,7 @@ export function ConsolePane() {
       className="w-full h-full min-h-0 overflow-y-auto px-2 py-1.5 font-mono text-[11px] space-y-0.5 bg-[var(--ui-inset-bg)] text-[var(--ui-text)] ui-focus-inset"
     >
       {logs.length === 0 ? (
-        <div className="ui-muted">실행(F5) 또는 Lint(Ctrl+Shift+L) 로그가 여기에 표시됩니다.</div>
+        <div className="ui-muted">실행(F5) 또는 Lint(Ctrl+Shift+L) 로그가 여기에 표시됩니다</div>
       ) : (
         logs.map((entry, idx) => {
           const m = entry.line.match(FILE_LINE_RE);
@@ -188,6 +189,9 @@ export function ConsolePane() {
 
 /** Pinned global IDE status bar showing live active-pane keyboard hints and UI scale */
 export function StatusBar() {
+  const asset=useEditorStore(s=>s.activeWorkspace==="gui")
+  const work=useBench()
+  const size=useEditorStore(s=>s.activeGuiDesign?.resolution)
   const {
     logs,
     statusMessage, dirty,
@@ -244,7 +248,7 @@ export function StatusBar() {
         },
         {
           id: "scale-settings",
-          label: "화면 · 레이아웃 설정...",
+          label: "작업 공간 배치 설정...",
           onSelect: () => openSettings("layout"),
         },
       ],
@@ -263,7 +267,7 @@ export function StatusBar() {
           items: [
             {
               id: "sb-console",
-              label: "실행 콘솔 창 토글",
+              label: "실행 콘솔 열기/닫기",
               shortcut: "Ctrl+J",
               checked: consoleVisible,
               onSelect: () => togglePane("console"),
@@ -285,13 +289,13 @@ export function StatusBar() {
             },
             {
               id: "sb-layout",
-              label: "화면 · 레이아웃 설정...",
+              label: "작업 공간 배치 설정...",
               icon: "layout",
               onSelect: () => openSettings("layout"),
             },
             {
               id: "sb-theme",
-              label: "테마 설정 열기...",
+              label: "앱 테마 열기...",
               shortcut: "Ctrl+,",
               icon: "color_wheel",
               onSelect: () => openSettings("theme"),
@@ -299,55 +303,77 @@ export function StatusBar() {
           ],
         });
       }}
-      className="shrink-0 h-[26px] win98-panel px-1.5 flex items-center justify-between gap-2 text-[10.5px] select-none border-t border-[var(--ui-border)]"
+      className="shrink-0 h-[28px] bg-[var(--ui-chrome-bg)] text-[var(--ui-text)] px-2 flex items-center justify-between gap-2 text-[10.5px] select-none border-t border-[var(--ui-border)]"
     >
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
         <button
           type="button"
           aria-pressed={consoleVisible}
           onClick={() => togglePane("console")}
-          title="실행 콘솔 창 토글 (Ctrl+J)"
-          className={`win98-btn-compact !min-h-[19px] !py-0 !px-1.5 shrink-0 text-[10px] ${
+          title="실행 콘솔 열기/닫기 (Ctrl+J)"
+          className={`win98-btn-compact !min-h-[20px] !py-0 !px-1.5 shrink-0 text-[10px] ${
             consoleVisible ? "is-active" : ""
           }`}
         >
           <SilkIcon name="application_xp_terminal" size={11} />
           <span>콘솔</span>
-          {logs.length > 0 && <span className="font-mono opacity-80">({logs.length})</span>}
+          {logs.length > 0 && <span className="font-mono tabular-nums opacity-85">({logs.length})</span>}
         </button>
 
-        {errors + warnings > 0 && <button type="button" className="win98-plain-btn shrink-0" onClick={() => useLayoutStore.getState().ensurePaneVisible("console")}
-          title="로그에서 오류·경고 문구가 있는 줄 수">오류 {errors} · 경고 {warnings}</button>}
+        {errors + warnings > 0 && (
+          <button
+            type="button"
+            className="ui-status-pill is-warn !py-0 !min-h-[20px] shrink-0 cursor-pointer tabular-nums"
+            onClick={() => useLayoutStore.getState().ensurePaneVisible("console")}
+            title="로그에서 오류·경고 문구가 있는 줄 수"
+          >
+            오류 {errors} · 경고 {warnings}
+          </button>
+        )}
         {running && (
-          <span className="px-1.5 py-0.5 bg-[var(--ui-success)] text-white text-[9.5px] font-bold rounded-sm shrink-0">
+          <span className="ui-status-pill is-ok !py-0 !min-h-[20px] shrink-0">
             실행 중
           </span>
         )}
 
-        {/* Active-pane live contextual keyboard hint */}
-        <div
-          className={`hidden ${notice ? "" : "md:flex"} items-center gap-1 px-1.5 py-0.5 win98-inset-gray text-[10px] max-w-[480px] min-w-0 truncate`}
-          title={`[${paneMeta.title}] ${paneMeta.hints}`}
-        >
-          <SilkIcon name={paneMeta.icon} size={11} />
-          <span className="font-bold text-[var(--ui-accent)] shrink-0">{paneMeta.shortTitle}</span>
-          <span className="truncate opacity-90">{paneMeta.hints}</span>
-        </div>
+        <span className="ui-divider-v" aria-hidden="true" />
 
-        <div className="px-1.5 py-0.5 flex-1 min-w-0 truncate text-[10px] ui-muted">
-          {notice ?? (dirty ? "저장하지 않은 변경 사항" : "준비됨")}
+        {asset ? (
+          <span className="ui-status-pill is-neutral !py-0 !min-h-[20px] text-[10px] truncate shrink-0">
+            {work.current?.data.kind === "gui" ? (work.editing ? "편집" : "탐색") + " · " + work.selection : "원본 보호"}
+          </span>
+        ) : (
+          <div
+            className={`hidden ${notice ? "" : "md:flex"} items-center gap-1 px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)] text-[10px] max-w-[480px] min-w-0 truncate`}
+            title={`[${paneMeta.title}] ${paneMeta.hints}`}
+          >
+            <SilkIcon name={paneMeta.icon} size={11} />
+            <span className="font-bold text-[var(--ui-accent)] shrink-0">{paneMeta.shortTitle}</span>
+            <span className="truncate opacity-90">{paneMeta.hints}</span>
+          </div>
+        )}
+        <div className="px-1 py-0.5 flex-1 min-w-0 truncate text-[10.5px] ui-muted">
+          {notice ?? (asset ? (work.dirty ? "수정 중" : "준비됨") : dirty ? "저장하지 않은 변경 사항" : "준비됨")}
         </div>
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={() => openPalette("line")}
-          title="줄 번호로 이동 (Ctrl+G)"
-          className="win98-plain-btn px-1.5 py-0.5 font-mono text-[10px] ui-row-hover rounded-sm"
-        >
-          Ln {cursorLine}, Col {cursorCol}
-        </button>
+        {asset ? (
+          work.current?.data.kind === "gui" && size ? (
+            <span className="font-mono tabular-nums text-[10.5px] px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)]">
+              {size.width} × {size.height}
+            </span>
+          ) : null
+        ) : (
+          <button
+            type="button"
+            onClick={() => openPalette("line")}
+            title="줄 번호로 이동 (Ctrl+G)"
+            className="win98-plain-btn px-1.5 py-0.5 font-mono tabular-nums text-[10px] ui-row-hover rounded-sm"
+          >
+            Ln {cursorLine}, Col {cursorCol}
+          </button>
+        )}
 
         <button
           type="button"
@@ -358,10 +384,12 @@ export function StatusBar() {
             openScaleMenu(e.clientX, e.clientY, e.currentTarget);
           }}
           title="UI 배율 (클릭: 설정 · 우클릭: 빠른 배율 · Ctrl+휠 / Ctrl+0)"
-          className="win98-plain-btn px-1.5 py-0.5 font-mono text-[10px] ui-badge text-[var(--ui-accent)] ui-row-hover rounded-sm"
+          className="ui-status-pill is-info !py-0 !min-h-[20px] font-mono tabular-nums text-[10px] cursor-pointer"
         >
           {formatScalePct(uiScale)}
         </button>
+
+        <span className="hidden sm:inline-block ui-divider-v" aria-hidden="true" />
 
         <button
           type="button"
@@ -376,7 +404,7 @@ export function StatusBar() {
         <button
           type="button"
           onClick={() => openSettings("theme")}
-          title="테마 설정 열기 (Ctrl+,)"
+          title="앱 테마 열기 (Ctrl+,)"
           className="win98-plain-btn hidden lg:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
         >
           <SilkIcon name="color_wheel" size={11} />

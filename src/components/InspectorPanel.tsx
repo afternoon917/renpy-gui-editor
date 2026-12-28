@@ -6,6 +6,7 @@ import type { BlockKind, MenuChoice } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
+import { SectionCard } from "./ui/SectionCard";
 
 const TRANSITIONS = ["", "dissolve", "fade", "vpunch", "hpunch", "Pixellate(1.0, 5)"];
 const POSITIONS = ["", "left", "center", "right", "truecenter"];
@@ -118,9 +119,9 @@ export function InspectorPanel() {
           openContextMenu({
             x: e.clientX,
             y: e.clientY,
-            label: "속성 인스펙터 메뉴",
+            label: "속성 메뉴",
             items: [
-              { id: "insp-code", label: "코드 에디터로 이동", icon: "page_code", onSelect: () => requestFocus("code") },
+              { id: "insp-code", label: "코드 편집기로 이동", icon: "page_code", onSelect: () => requestFocus("code") },
               { id: "insp-blocks", label: "시나리오 블록으로 이동", icon: "application_view_list", onSelect: () => requestFocus("blocks") },
             ],
           });
@@ -265,7 +266,7 @@ export function InspectorPanel() {
     openContextMenu({
       x: e.clientX,
       y: e.clientY,
-      label: "속성 인스펙터 메뉴",
+      label: "속성 메뉴",
       items: [
         {
           id: "insp-apply",
@@ -313,7 +314,7 @@ export function InspectorPanel() {
         },
         {
           id: "insp-code",
-          label: "코드 에디터로 이동",
+          label: "코드 편집기로 이동",
           icon: "bullet_go",
           onSelect: () => requestFocus("code"),
         },
@@ -337,15 +338,14 @@ export function InspectorPanel() {
       }}
       onKeyDown={onPanelKeyDown}
       onContextMenu={onPanelContextMenu}
-      className="w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] flex flex-col p-1 overflow-hidden"
+      className="w-full h-full min-h-0 min-w-0 bg-[var(--ui-canvas-bg)] flex flex-col p-1.5 overflow-hidden"
     >
-      <div className="flex-1 overflow-y-auto p-1 space-y-2 text-[11px]">
+      <div className="flex-1 overflow-y-auto p-0.5 space-y-2.5 text-[11px]">
         {k.type === "dialogue" && (
-          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
-            <legend>대사 편집</legend>
+          <SectionCard asFieldset disabled={busy || editing === "raw"} title="대사 편집" icon="comment" bodyClassName="space-y-2">
             <label className="block space-y-0.5">
-              <span>화자 (Speaker)</span>
-              <select value={speakerDraft} onChange={(e) => setSpeakerDraft(e.target.value)} className="w-full h-[22px]">
+              <span>화자</span>
+              <select value={speakerDraft} onChange={(e) => setSpeakerDraft(e.target.value)} className="w-full h-[24px]">
                 <option value="">(나레이션)</option>
                 {(projectIndex?.characters ?? []).map((c) => (
                   <option key={c.var_name} value={c.var_name}>
@@ -356,7 +356,7 @@ export function InspectorPanel() {
             </label>
             <label className="block space-y-0.5">
               <span>표정 속성 (선택)</span>
-              <input value={attrsDraft} onChange={(e) => setAttrsDraft(e.target.value)} placeholder="예: smile, surprised" className="w-full h-[22px] px-1" />
+              <input value={attrsDraft} onChange={(e) => setAttrsDraft(e.target.value)} placeholder="예: smile, surprised" className="w-full h-[24px] px-1.5" />
             </label>
             <label className="block space-y-0.5">
               <span>대사 내용</span>
@@ -366,23 +366,22 @@ export function InspectorPanel() {
                 rows={4}
                 value={textDraft}
                 onChange={(e) => setTextDraft(e.target.value)}
-                className="w-full p-1 leading-relaxed"
+                className="w-full p-1.5 leading-relaxed"
               />
             </label>
             <label className="block space-y-0.5">
               <span>전환 효과 (with)</span>
-              <select value={transDraft} onChange={(e) => setTransDraft(e.target.value)} className="w-full h-[22px]">
+              <select value={transDraft} onChange={(e) => setTransDraft(e.target.value)} className="w-full h-[24px]">
                 {TRANSITIONS.map((t) => (
                   <option key={t} value={t}>{t || "(없음)"}</option>
                 ))}
               </select>
             </label>
-          </fieldset>
+          </SectionCard>
         )}
 
         {k.type === "define_character" && (
-          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
-            <legend>캐릭터 정의 ({k.var_name})</legend>
+          <SectionCard asFieldset disabled={busy || editing === "raw"} title={`캐릭터 정의 (${k.var_name})`} icon="user" bodyClassName="space-y-2">
             <label className="block space-y-0.5">
               <span>표시 이름</span>
               <input
@@ -391,7 +390,7 @@ export function InspectorPanel() {
                 type="text"
                 value={charNameDraft}
                 onChange={(e) => setCharNameDraft(e.target.value)}
-                className="w-full h-[22px] px-1"
+                className="w-full h-[24px] px-1.5"
               />
             </label>
             <div className="flex items-end gap-1.5">
@@ -401,7 +400,7 @@ export function InspectorPanel() {
                   type="color"
                   value={/^#[0-9a-fA-F]{6}$/.test(charColorDraft) ? charColorDraft : "#ffffff"}
                   onChange={(e) => setCharColorDraft(e.target.value)}
-                  className="w-8 h-[22px]"
+                  className="w-8 h-[24px]"
                   aria-label="화자 색상 선택"
                 />
               </label>
@@ -410,7 +409,7 @@ export function InspectorPanel() {
                 value={charColorDraft}
                 onChange={(e) => setCharColorDraft(e.target.value)}
                 placeholder="#c8ffc8"
-                className="flex-1 min-w-0 h-[22px] px-1 font-mono"
+                className="flex-1 min-w-0 h-[24px] px-1.5 font-mono"
               />
             </div>
             <label className="block space-y-0.5">
@@ -421,7 +420,7 @@ export function InspectorPanel() {
                 value={charImgTagDraft}
                 onChange={(e) => setCharImgTagDraft(e.target.value)}
                 placeholder="예: sylvie"
-                className="w-full h-[22px] px-1 font-mono"
+                className="w-full h-[24px] px-1.5 font-mono"
               />
               <datalist id="insp-char-img-tags">
                 {candidateImageTags.map((tag) => (<option key={tag} value={tag} />))}
@@ -437,21 +436,26 @@ export function InspectorPanel() {
             >
               <SilkIcon name="person_search" size={12} /> 탐색기 캐릭터 뷰어에서 스프라이트 보기
             </button>
-          </fieldset>
+          </SectionCard>
         )}
 
         {(k.type === "scene" || k.type === "show" || k.type === "hide") && (
-          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
-            <legend>{k.type === "scene" ? "배경 연출" : k.type === "show" ? "캐릭터 표시" : "캐릭터 퇴장"}</legend>
+          <SectionCard
+            asFieldset
+            disabled={busy || editing === "raw"}
+            title={k.type === "scene" ? "배경 연출" : k.type === "show" ? "캐릭터 표시" : "캐릭터 퇴장"}
+            icon={k.type === "scene" ? "image" : "user"}
+            bodyClassName="space-y-2"
+          >
             <label className="block space-y-0.5">
-              <span>{k.type === "hide" ? "이미지 태그" : "이미지 스펙"}</span>
+              <span>{k.type === "hide" ? "이미지 태그" : "이미지 이름과 속성"}</span>
               <input
                 data-inspector-primary="1"
                 data-pane-focus
                 list="renpy-image-specs"
                 value={specDraft}
                 onChange={(e) => setSpecDraft(e.target.value)}
-                className="w-full h-[22px] px-1 font-mono"
+                className="w-full h-[24px] px-1.5 font-mono"
               />
               <datalist id="renpy-image-specs">
                 {imageSpecs.map((s) => (<option key={s} value={s} />))}
@@ -460,23 +464,22 @@ export function InspectorPanel() {
             {k.type === "show" && (
               <label className="block space-y-0.5">
                 <span>위치 (at)</span>
-                <select value={posDraft} onChange={(e) => setPosDraft(e.target.value)} className="w-full h-[22px]">
+                <select value={posDraft} onChange={(e) => setPosDraft(e.target.value)} className="w-full h-[24px]">
                   {POSITIONS.map((p) => (<option key={p} value={p}>{p || "(기본값)"}</option>))}
                 </select>
               </label>
             )}
             <label className="block space-y-0.5">
               <span>전환 효과 (with)</span>
-              <select value={transDraft} onChange={(e) => setTransDraft(e.target.value)} className="w-full h-[22px]">
+              <select value={transDraft} onChange={(e) => setTransDraft(e.target.value)} className="w-full h-[24px]">
                 {TRANSITIONS.map((t) => (<option key={t} value={t}>{t || "(없음)"}</option>))}
               </select>
             </label>
-          </fieldset>
+          </SectionCard>
         )}
 
         {k.type === "transition" && (
-          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
-            <legend>전환 효과 (with)</legend>
+          <SectionCard asFieldset disabled={busy || editing === "raw"} title="전환 효과 (with)" icon="wand" bodyClassName="space-y-2">
             <label className="block space-y-0.5">
               <span>효과 이름</span>
               <input
@@ -485,22 +488,21 @@ export function InspectorPanel() {
                 list="renpy-trans-list"
                 value={transDraft}
                 onChange={(e) => setTransDraft(e.target.value)}
-                className="w-full h-[22px] px-1 font-mono"
+                className="w-full h-[24px] px-1.5 font-mono"
               />
               <datalist id="renpy-trans-list">
                 {TRANSITIONS.filter(Boolean).map((t) => (<option key={t} value={t} />))}
               </datalist>
             </label>
-          </fieldset>
+          </SectionCard>
         )}
 
         {k.type === "audio" && (
-          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
-            <legend>오디오 설정</legend>
+          <SectionCard asFieldset disabled={busy || editing === "raw"} title="오디오 설정" icon="sound" bodyClassName="space-y-2">
             <div className="grid grid-cols-2 gap-1.5">
               <label className="block space-y-0.5">
                 <span>동작</span>
-                <select value={audioAction} onChange={(e) => setAudioAction(e.target.value)} className="w-full h-[22px]">
+                <select value={audioAction} onChange={(e) => setAudioAction(e.target.value)} className="w-full h-[24px]">
                   <option value="play">play</option>
                   <option value="stop">stop</option>
                   <option value="queue">queue</option>
@@ -508,7 +510,7 @@ export function InspectorPanel() {
               </label>
               <label className="block space-y-0.5">
                 <span>채널</span>
-                <select value={audioChannel} onChange={(e) => setAudioChannel(e.target.value)} className="w-full h-[22px]">
+                <select value={audioChannel} onChange={(e) => setAudioChannel(e.target.value)} className="w-full h-[24px]">
                   <option value="music">music</option>
                   <option value="sound">sound</option>
                   <option value="voice">voice</option>
@@ -525,45 +527,53 @@ export function InspectorPanel() {
                     list="renpy-audio-files"
                     value={audioFile}
                     onChange={(e) => setAudioFile(e.target.value)}
-                    className="w-full h-[22px] px-1 font-mono"
+                    className="w-full h-[24px] px-1.5 font-mono"
                   />
                   <datalist id="renpy-audio-files">
                     {audioFiles.map((f) => (<option key={f} value={f} />))}
                   </datalist>
                 </label>
                 <label className="block space-y-0.5">
-                  <span>fadein (초)</span>
-                  <input value={audioFadein} onChange={(e) => setAudioFadein(e.target.value)} placeholder="예: 1.0" className="w-full h-[22px] px-1" />
+                  <span>페이드 인 (초)</span>
+                  <input value={audioFadein} onChange={(e) => setAudioFadein(e.target.value)} placeholder="예: 1.0" className="w-full h-[24px] px-1.5" />
                 </label>
               </>
             )}
-          </fieldset>
+          </SectionCard>
         )}
 
         {(k.type === "label" || k.type === "jump" || k.type === "call") && (
-          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
-            <legend>{k.type === "label" ? "라벨 정의" : `${k.type} 대상`}</legend>
+          <SectionCard
+            asFieldset
+            disabled={busy || editing === "raw"}
+            title={k.type === "label" ? "라벨 정의" : `${k.type} 대상`}
+            icon={k.type === "label" ? "tag_blue" : "bullet_go"}
+            bodyClassName="space-y-2"
+          >
             <input
               data-inspector-primary="1"
               data-pane-focus
               list={k.type === "label" ? undefined : "renpy-labels"}
               value={targetDraft}
               onChange={(e) => setTargetDraft(e.target.value)}
-              className="w-full h-[22px] px-1 font-mono"
+              className="w-full h-[24px] px-1.5 font-mono"
             />
             <datalist id="renpy-labels">
               {uniqueLabels.map((l) => (<option key={l} value={l} />))}
             </datalist>
-          </fieldset>
+          </SectionCard>
         )}
 
         {k.type === "menu" && (
-          <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
-            <legend>선택지 편집</legend>
-            <div className="flex justify-end">
+          <SectionCard
+            asFieldset
+            disabled={busy || editing === "raw"}
+            title="선택지 편집"
+            icon="chart_organisation"
+            right={
               <button
                 type="button"
-                className="win98-btn-compact !min-h-[19px] text-[10px]"
+                className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
                 onClick={() => {
                   setEditing("form");
                   setMenuChoices((prev) => [
@@ -574,7 +584,9 @@ export function InspectorPanel() {
               >
                 <SilkIcon name="add" size={11} /> 추가
               </button>
-            </div>
+            }
+            bodyClassName="space-y-1.5"
+          >
             <div className="space-y-1.5">
               {menuChoices.map((ch, idx) => (
                 <div key={idx} className="win98-raised p-1.5 space-y-1">
@@ -588,12 +600,12 @@ export function InspectorPanel() {
                         next[idx] = { ...next[idx], text: e.target.value };
                         setMenuChoices(next);
                       }}
-                      className="flex-1 min-w-0 h-[21px] px-1"
+                      className="flex-1 min-w-0 h-[22px] px-1.5"
                     />
                     <button
                       type="button"
                       aria-label="선택지 삭제"
-                      className="win98-btn-compact !min-h-[21px] !px-1"
+                      className="win98-btn-compact !min-h-[22px] !px-1"
                       onClick={() => { setEditing("form"); setMenuChoices((prev) => prev.filter((_, i) => i !== idx)); }}
                     >
                       <SilkIcon name="delete" size={11} />
@@ -608,7 +620,7 @@ export function InspectorPanel() {
                       setMenuChoices(next);
                     }}
                     placeholder="jump 대상 라벨"
-                    className="w-full h-[21px] px-1 font-mono text-[10px]"
+                    className="w-full h-[22px] px-1.5 font-mono text-[10px]"
                   />
                 </div>
               ))}
@@ -616,7 +628,7 @@ export function InspectorPanel() {
                 {uniqueLabels.map((l) => (<option key={l} value={l} />))}
               </datalist>
             </div>
-          </fieldset>
+          </SectionCard>
         )}
 
         <div className="border border-[var(--ui-border)] rounded bg-[var(--ui-surface)] overflow-hidden">

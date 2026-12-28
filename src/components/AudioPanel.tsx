@@ -35,7 +35,7 @@ const ms = (v: number) => Number(v.toFixed(3));
 export function AudioPanel(props: PanelProps & { audio: AudioBuffer }) {
   const { audio: b } = props,
     d = b.duration;
-  const { value: e, change, history, gesture } = useEdits(audioDefaults(d), props.onDirty);
+  const { value: e, change, history, gesture } = useEdits(audioDefaults(d));
   const { from, to, repeat, loop } = playback(e, d);
   const [zoom, setZoom] = useState(1),
     [scroll, setScroll] = useState(0),

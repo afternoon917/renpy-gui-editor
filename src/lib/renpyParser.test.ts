@@ -205,17 +205,16 @@ describe("renpyParser lossless round-trip & analysis", () => {
 import { getThemeMeta, isValidThemeId, loadSavedThemeId, THEME_STORAGE_KEY, UI_THEMES } from "./themes";
 
 describe("UI theme registry", () => {
-  it("registers all 8 themes in gallery order with Primer Light/Dark as default", () => {
+  it("registers all 7 themes in gallery order with Primer Light/Dark as default", () => {
     const ids = UI_THEMES.map((t) => t.id);
     expect(ids).toEqual([
       "primer-light",
       "primer-dark",
       "spectrum",
+      "spectrum-dark",
       "paper",
-      "win7",
       "win98",
       "psone",
-      "ds",
     ]);
     expect(getThemeMeta("primer-light").isDefault).toBe(true);
     expect(getThemeMeta("primer-dark").isDefault).toBe(true);
@@ -223,13 +222,16 @@ describe("UI theme registry", () => {
     expect(getThemeMeta("psone").isDark).toBe(true);
     expect(isValidThemeId("spectrum")).toBe(true);
     expect(getThemeMeta("spectrum").isDark).toBe(false);
-    expect(isValidThemeId("ds")).toBe(true);
+    expect(isValidThemeId("spectrum-dark")).toBe(true);
+    expect(getThemeMeta("spectrum-dark").isDark).toBe(true);
+    expect(isValidThemeId("win7")).toBe(false);
+    expect(isValidThemeId("ds")).toBe(false);
     expect(isValidThemeId("blades-light")).toBe(false);
     expect(isValidThemeId("blades-dark")).toBe(false);
     expect(isValidThemeId("unknown")).toBe(false);
   });
 
-  it("migrates legacy saved blades theme IDs to primer", () => {
+  it("migrates legacy blades IDs and falls back safely for removed win7/ds IDs", () => {
     const store = new Map<string, string>();
     const prev = (globalThis as { localStorage?: Storage }).localStorage;
     Object.defineProperty(globalThis, "localStorage", {
@@ -245,6 +247,10 @@ describe("UI theme registry", () => {
       expect(loadSavedThemeId()).toBe("primer-light");
       store.set(THEME_STORAGE_KEY, "blades-dark");
       expect(loadSavedThemeId()).toBe("primer-dark");
+      store.set(THEME_STORAGE_KEY, "win7");
+      expect(["primer-light", "primer-dark"]).toContain(loadSavedThemeId());
+      store.set(THEME_STORAGE_KEY, "ds");
+      expect(["primer-light", "primer-dark"]).toContain(loadSavedThemeId());
     } finally {
       Object.defineProperty(globalThis, "localStorage", { configurable: true, value: prev });
     }

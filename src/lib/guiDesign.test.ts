@@ -1,3 +1,4 @@
+import { personalDesign } from "./guiLibrary";
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_GUI_PRESETS, LEGACY_GUI_PRESETS, switchGuiPreset,
@@ -163,4 +164,29 @@ it("preserves user resources when switching from a legacy design", () => {
   expect(source.slotOverrides.textbox!.mode).toBe("image");
   expect(next.resolution.width).toEqual(1920);
   expect(getGuiPreset("letter").slotOverrides).toEqual({});
+});
+
+describe("screen design library", () => {
+  it("keeps saved fonts and image data without aliasing a saved preset or project resolution", () => {
+    const spec = getGuiPreset("letter");
+    spec.typography.nameFont = "fonts/name.ttf";
+    spec.slotOverrides.frame = { mode: "image", imageDataUrl: "data:image/png;base64,AQ==", borders: [1, 2, 3, 4] };
+    const current = getGuiPreset("tide");
+    current.resolution = { width: 1920, height: 1080 };
+    const copy = personalDesign({ name: "여름", updated: 0, spec, css: serializeGuiCss(spec) }, current);
+    expect(copy.resolution).toEqual(current.resolution);
+    expect(copy.slotOverrides).toEqual(spec.slotOverrides);
+    expect(copy.typography.nameFont).toBe("fonts/name.ttf");
+    copy.resolution.width = 960;
+    copy.slotOverrides.frame!.borders![0] = 80;
+    expect(current.resolution.width).toBe(1920);
+    expect(spec.slotOverrides.frame!.borders![0]).toBe(1);
+  });
+
+  it("loads previous designs from files without listing them in the built-in gallery", () => {
+    for (const spec of LEGACY_GUI_PRESETS) {
+      expect(BUILTIN_GUI_PRESETS.some(p => p.presetId === spec.presetId)).toBe(false);
+      expect(parseThemePackJson(exportThemePackJson(spec, serializeGuiCss(spec)))?.spec).toEqual(spec);
+    }
+  });
 });

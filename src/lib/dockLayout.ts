@@ -46,8 +46,8 @@ export const PANE_META: Record<DockPaneId, DockPaneMeta> = {
   },
   preview: {
     id: "preview",
-    title: "장면 프리뷰",
-    shortTitle: "프리뷰",
+    title: "장면 미리보기",
+    shortTitle: "미리보기",
     icon: "eye",
     minPct: 12,
     hints: "←/→ 장면 이동 · Enter 대사 편집 · Z 확대 · B 배경 줄 · Space 재생",
@@ -70,7 +70,7 @@ export const PANE_META: Record<DockPaneId, DockPaneMeta> = {
   },
   code: {
     id: "code",
-    title: "코드 에디터",
+    title: "코드 편집기",
     shortTitle: "코드",
     icon: "page_code",
     minPct: 12,
@@ -78,8 +78,8 @@ export const PANE_META: Record<DockPaneId, DockPaneMeta> = {
   },
   inspector: {
     id: "inspector",
-    title: "속성 인스펙터",
-    shortTitle: "인스펙터",
+    title: "속성",
+    shortTitle: "속성",
     icon: "wrench",
     minPct: 12,
     hints: "Ctrl+Enter 적용 · Esc 되돌리기 · Alt+PgUp/PgDn 이전·다음 블록",

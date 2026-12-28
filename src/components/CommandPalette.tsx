@@ -297,7 +297,7 @@ export function CommandPalette() {
 
   const modeHint =
     parsed.mode === "commands"
-      ? "명령 팔레트 (접두사 > 제거 시 파일·라벨 검색)"
+      ? "명령 검색 (접두사 > 제거 시 파일·라벨 검색)"
       : parsed.mode === "line"
         ? "줄 번호 이동 (:줄번호)"
         : "빠른 파일·라벨 이동 (> 명령 · : 줄 이동)";
