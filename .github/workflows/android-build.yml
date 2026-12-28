@@ -147,14 +147,15 @@ jobs:
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
           fi
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses >/dev/null || true
-            if [ ! -d "$ANDROID_HOME/platforms/android-$COMPILE_SDK" ]; then
-              "$SDKMANAGER" "platforms;android-$COMPILE_SDK"
+          if [ ! -d "$ANDROID_HOME/platforms/android-$COMPILE_SDK" ] && [ ! -d "$ANDROID_HOME/platforms/android-${COMPILE_SDK}.0" ]; then
+            if [ -n "$SDKMANAGER" ]; then
+              { yes || true; } | "$SDKMANAGER" --licenses >/dev/null || true
+              "$SDKMANAGER" "platforms;android-${COMPILE_SDK}.0" || "$SDKMANAGER" "platforms;android-$COMPILE_SDK"
             fi
-            if [ ! -d "$ANDROID_HOME/build-tools/${COMPILE_SDK}.0.0" ]; then
-              "$SDKMANAGER" "build-tools;${COMPILE_SDK}.0.0" || true
-            fi
+          fi
+          if [ ! -d "$ANDROID_HOME/build-tools/${COMPILE_SDK}.0.0" ] && [ -n "$SDKMANAGER" ]; then
+            { yes || true; } | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" "build-tools;${COMPILE_SDK}.0.0" || true
           fi
           BT_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -z "$BT_DIR" ] || [ ! -x "$BT_DIR/apksigner" ] || [ ! -x "$BT_DIR/zipalign" ]; then
