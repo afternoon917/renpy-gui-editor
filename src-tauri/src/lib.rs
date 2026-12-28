@@ -8,11 +8,12 @@ use std::sync::Mutex;
 
 use renpy_editor_core::{
     apply_edit_patch, apply_project_gui_design as core_apply_gui_design, build_flow_graph,
-    decode_base64, delete_managed_project as core_delete_managed_project, encode_base64,
-    evaluate_scene_state, export_project_zip_to_bytes, export_project_zip_to_file,
-    import_asset_bytes_to_project, import_font_bytes_to_project,
-    import_project_font as core_import_project_font, import_project_zip_bytes,
-    list_managed_projects as core_list_managed_projects, parse_script,
+    create_asset_folder_in_project, decode_base64,
+    delete_managed_project as core_delete_managed_project, encode_base64, evaluate_scene_state,
+    export_project_zip_to_bytes, export_project_zip_to_file, import_asset_bytes_to_project,
+    import_font_bytes_to_project, import_project_font as core_import_project_font,
+    import_project_zip_bytes, list_managed_projects as core_list_managed_projects,
+    move_asset_file_in_project, parse_script,
     read_project_build_config as core_read_build_config,
     read_project_gui_design as core_read_gui_design, read_text_lossy, resolve_game_dir,
     restore_project_gui_backup as core_restore_gui_backup, sanitize_rel_path,
@@ -60,6 +61,19 @@ struct ZipBase64ExportResult {
     file_count: usize,
     size_bytes: u64,
     base64_zip: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AssetFolderResult {
+    folder: String,
+    index: ProjectIndex,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct MovedAssetResult {
+    from: String,
+    to: String,
+    index: ProjectIndex,
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
@@ -397,6 +411,34 @@ fn import_asset_bytes(
         import_asset_bytes_to_project(Path::new(&project_root), &target_subdir, &files)?;
     allow_project_assets(&app, &index.root_path);
     Ok(ImportedAssetsResult { added, index })
+}
+
+#[tauri::command]
+fn create_asset_folder(
+    app: AppHandle,
+    project_root: String,
+    rel_folder: String,
+) -> Result<AssetFolderResult, String> {
+    let (folder, index) = create_asset_folder_in_project(Path::new(&project_root), &rel_folder)?;
+    allow_project_assets(&app, &index.root_path);
+    Ok(AssetFolderResult { folder, index })
+}
+
+#[tauri::command]
+fn move_asset_file(
+    app: AppHandle,
+    project_root: String,
+    from_rel: String,
+    target_folder: String,
+) -> Result<MovedAssetResult, String> {
+    let (to, index) =
+        move_asset_file_in_project(Path::new(&project_root), &from_rel, &target_folder)?;
+    allow_project_assets(&app, &index.root_path);
+    Ok(MovedAssetResult {
+        from: from_rel,
+        to,
+        index,
+    })
 }
 
 #[tauri::command]
@@ -772,6 +814,8 @@ pub fn run() {
             create_script_file,
             import_asset_files,
             import_asset_bytes,
+            create_asset_folder,
+            move_asset_file,
             import_font_bytes,
             parse_script_content,
             apply_block_edit,

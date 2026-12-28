@@ -133,6 +133,7 @@ export interface ProjectIndex {
   scripts: ScriptSummary[];
   images: ImageAsset[];
   audio: AudioAsset[];
+  asset_folders?: string[];
   characters: CharacterDef[];
 }
 

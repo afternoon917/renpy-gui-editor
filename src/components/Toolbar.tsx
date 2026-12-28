@@ -4,7 +4,6 @@ import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import * as api from "../lib/api";
 import { ALL_DOCK_PANES, hasPane, PANE_META } from "../lib/dockLayout";
 import { BUILTIN_PRESETS, getBuiltinPreset } from "../lib/dockPresets";
-import { getThemeMeta } from "../lib/themes";
 import { useEditorStore, type WorkspaceTab } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -23,7 +22,6 @@ export function Toolbar() {
     running,
     settings,
     runtimeCaps,
-    uiTheme,
     setWorkspace,
     openSettings,
     setNewProjectOpen,
@@ -60,7 +58,6 @@ export function Toolbar() {
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
 
   const toolbarRef = useRef<HTMLDivElement | null>(null);
-  const themeMeta = getThemeMeta(uiTheme);
 
   const sidebarOpen = hasPane(dockTree, "sidebar");
   const previewOpen = hasPane(dockTree, "preview");
@@ -555,16 +552,6 @@ export function Toolbar() {
               />
             </div>
           )}
-
-          <button
-            type="button"
-            className="win98-btn-compact !min-h-[24px] !px-1.5"
-            onClick={toggleLightDark}
-            aria-label="라이트 및 다크 테마 전환"
-            title={`라이트/다크 전환 (현재: ${themeMeta.shortName})`}
-          >
-            <SilkIcon name="contrast" size={13} />
-          </button>
 
           <button
             type="button"

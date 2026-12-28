@@ -1113,7 +1113,6 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
   .studio-toolbar > :last-child { grid-column: 2; grid-row: 1; }
 }
 @container (max-width: 725px) {
-  .studio-toolbar > :last-child > button[title^="라이트"],
   .studio-toolbar [aria-label^="레이아웃 프리셋"] span { display: none; }
 }
 .pane-body { container: pane / inline-size; }

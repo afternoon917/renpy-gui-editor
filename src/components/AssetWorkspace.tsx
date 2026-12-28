@@ -1,5 +1,6 @@
-import { useState, useRef, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useEditorStore } from "../store/editorStore";
+import { useUiOverlayStore } from "../store/uiOverlayStore";
 import {
   useBench,
   openMedia,
@@ -12,8 +13,18 @@ import {
 import { GuiDesignerView } from "./GuiDesignerView";
 import { GuiDialog } from "./GuiDialogs";
 import { AssetEditor } from "./AssetEditor";
+import { AssetBrowserGrid, RENPY_ASSET_MOVE_MIME } from "./AssetBrowserGrid";
 import { MenuButton } from "./ui/MenuButton";
 import { isTauri, assetUrl } from "../lib/api";
+import {
+  buildAssetFolderTree,
+  filterAssetsInFolder,
+  listFolderChoices,
+  normalizeNewFolderPath,
+  previewMoveImpact,
+  type AssetTabKind,
+  type FolderNode,
+} from "../lib/assetFolders";
 import { RENPY_ASSET_MIME } from "./AssetSidebar";
 import { SilkIcon } from "./SilkIcon";
 import "./workspace.css";
@@ -22,7 +33,8 @@ function useLayoutPreference<T>(key: string, initial: T) {
   const id = "studio:assets:" + key;
   const [value, set] = useState<T>(() => {
     try {
-      return JSON.parse(localStorage.getItem(id) ?? "null") ?? initial;
+      const raw = localStorage.getItem(id);
+      return raw === null ? initial : (JSON.parse(raw) as T);
     } catch {
       return initial;
     }
@@ -39,6 +51,7 @@ function useLayoutPreference<T>(key: string, initial: T) {
     },
   ] as const;
 }
+
 function Divider({
   side,
   value,
@@ -49,7 +62,7 @@ function Divider({
   onChange: (w: number) => void;
 }) {
   const start = useRef(0);
-  const clamp = (v: number) => onChange(Math.min(440, Math.max(side === "left" ? 176 : 268, v)));
+  const clamp = (v: number) => onChange(Math.min(440, Math.max(side === "left" ? 212 : 268, v)));
   const sign = side === "left" ? 1 : -1;
   return (
     <div
@@ -72,35 +85,131 @@ function Divider({
     />
   );
 }
+
 export function AssetWorkspace() {
-  const { projectIndex: p, importProjectAssets, runtimeCaps } = useEditorStore();
+  const {
+    projectIndex: p,
+    importProjectAssets,
+    createAssetFolder,
+    moveAssetFile,
+    runtimeCaps,
+    setStatus,
+  } = useEditorStore();
+  const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const w = useBench();
+
   const [left, toggle] = useLayoutPreference(
     "tree",
     !runtimeCaps.is_mobile && !matchMedia("(pointer: coarse)").matches,
   );
   const [right, inspect] = useLayoutPreference("props", true);
-  const [lw, setLeft] = useLayoutPreference("left", 222);
+  const [lw, setLeft] = useLayoutPreference("left", 252);
   const [rw, setRight] = useLayoutPreference("right", 304);
+  const [activeTab, setActiveTab] = useLayoutPreference<AssetTabKind>("tab", "gui");
+  const [imgViewMode, setImgViewMode] = useLayoutPreference<"list" | "grid">("imgView", "list");
+  const [includeSubs, setIncludeSubs] = useLayoutPreference<boolean>("includeSubs", true);
+
+  const [selectedFolders, setSelectedFolders] = useState<Record<"image" | "audio", string | null>>({
+    image: "images",
+    audio: null,
+  });
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({
+    images: true,
+    audio: true,
+    gui: false,
+  });
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [dropFolder, setDropFolder] = useState<string | null>(null);
   const [q, search] = useState("");
   const [link, relink] = useState(false);
+
+  // Dialogs
+  const [folderDialog, setFolderDialog] = useState<{
+    kind: "image" | "audio";
+    parent: string;
+    name: string;
+    error: string;
+  } | null>(null);
+  const [moveDialog, setMoveDialog] = useState<{
+    kind: "image" | "audio";
+    fromRel: string;
+    targetFolder: string;
+    newSub: string;
+    error: string;
+  } | null>(null);
+
   const input = useRef<HTMLInputElement>(null);
   const [tools, host] = useState<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && browserOpen && !folderDialog && !moveDialog && !w.rename && !link) {
+        setBrowserOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [browserOpen, folderDialog, moveDialog, w.rename, link]);
+
   const current = w.current;
   const data = current?.data;
   const gui = data?.kind === "gui";
   const designs = w.docs.filter((d) => d.data.kind === "gui");
   const matches = (s: string) => s.toLowerCase().includes(q.toLowerCase().trim());
+
+  const imageTree = useMemo(
+    () =>
+      buildAssetFolderTree(
+        "image",
+        (p?.images ?? []).map((i) => i.rel_path),
+        p?.asset_folders ?? [],
+      ),
+    [p?.images, p?.asset_folders],
+  );
+  const audioTree = useMemo(
+    () =>
+      buildAssetFolderTree(
+        "audio",
+        (p?.audio ?? []).map((a) => a.rel_path),
+        p?.asset_folders ?? [],
+      ),
+    [p?.audio, p?.asset_folders],
+  );
+
+  const mediaKind: "image" | "audio" = activeTab === "audio" ? "audio" : "image";
+  const activeTree = mediaKind === "image" ? imageTree : audioTree;
+  const activeFolder = selectedFolders[mediaKind];
+
+  const filteredImages = useMemo(
+    () => filterAssetsInFolder(p?.images ?? [], selectedFolders.image, includeSubs, q),
+    [p?.images, selectedFolders.image, includeSubs, q],
+  );
+  const filteredAudio = useMemo(
+    () => filterAssetsInFolder(p?.audio ?? [], selectedFolders.audio, includeSubs, q),
+    [p?.audio, selectedFolders.audio, includeSubs, q],
+  );
+  const activeItems = mediaKind === "image" ? filteredImages : filteredAudio;
+
+  const draftPaths = useMemo(() => {
+    const s = new Set<string>();
+    for (const d of w.docs) {
+      if (d.data.kind === mediaKind) s.add(d.data.path);
+    }
+    return s;
+  }, [w.docs, mediaKind]);
+
   const message = w.error && (
     <div role="alert" className="aw-error">
       {w.error}
       <button onClick={() => useBench.setState({ error: "" })}>닫기</button>
     </div>
   );
+
   if (!p || !current || !data || !w.ready || p.root_path !== w.root)
     return (
       <div className="m-auto">{message || (!p ? "프로젝트를 먼저 여세요." : "작업본을 불러오는 중…")}</div>
     );
+
   const files = (kind: "image" | "audio") => (kind === "image" ? p.images : p.audio);
   const source = gui ? undefined : files(data.kind).find((f) => f.rel_path === data.path);
   const mode = (rename: "new" | "rename" | "duplicate") => {
@@ -108,11 +217,236 @@ export function AssetWorkspace() {
   };
   const mediaSource =
     !gui && source ? { kind: data.kind, abs_path: source.abs_path, rel_path: source.rel_path } : null;
+
+  const folderImportDefault = (kind: "image" | "audio", folderOverride?: string) => {
+    const target = folderOverride ?? selectedFolders[kind];
+    if (target !== null) return target;
+    return kind === "image" ? "images" : "audio";
+  };
+
+  const triggerImport = (kind: "image" | "audio", folderOverride?: string) => {
+    const subdir = folderImportDefault(kind, folderOverride);
+    if (isTauri() && runtimeCaps.can_pick_directory) {
+      void importProjectAssets(kind, subdir);
+      return;
+    }
+    const el = input.current;
+    if (!el) return;
+    el.dataset.kind = kind;
+    el.dataset.subdir = subdir;
+    el.accept = kind + "/*";
+    el.click();
+  };
+
+  const openNewFolderDialog = (kind: "image" | "audio", parentOverride?: string) => {
+    const rawParent = parentOverride ?? selectedFolders[kind] ?? (kind === "image" ? "images" : "audio");
+    const parent = rawParent === "" ? (kind === "image" ? "images" : "audio") : rawParent;
+    setFolderDialog({ kind, parent, name: "", error: "" });
+  };
+
+  const submitNewFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!folderDialog) return;
+    const res = normalizeNewFolderPath(folderDialog.kind, folderDialog.parent, folderDialog.name);
+    if (!res.ok) {
+      setFolderDialog({ ...folderDialog, error: res.error });
+      return;
+    }
+    const created = await createAssetFolder(res.path);
+    if (!created) {
+      setFolderDialog({ ...folderDialog, error: "폴더를 생성하지 못했습니다" });
+      return;
+    }
+    const parts = created.split("/");
+    const nextExp: Record<string, boolean> = {};
+    let cur = "";
+    for (const part of parts) {
+      cur = cur ? `${cur}/${part}` : part;
+      nextExp[cur] = true;
+    }
+    setExpandedDirs((prev) => ({ ...prev, ...nextExp }));
+    setSelectedFolders((prev) => ({ ...prev, [folderDialog.kind]: created }));
+    setActiveTab(folderDialog.kind);
+    setFolderDialog(null);
+  };
+
+  const openMoveDialog = (kind: "image" | "audio", fromRel: string) => {
+    const curDir = fromRel.includes("/") ? fromRel.slice(0, fromRel.lastIndexOf("/")) : "";
+    const choices = listFolderChoices(
+      kind,
+      files(kind).map((f) => f.rel_path),
+      p.asset_folders ?? [],
+    );
+    const fallback = choices.find((c) => c !== curDir) ?? (kind === "image" ? "images" : "audio");
+    setMoveDialog({ kind, fromRel, targetFolder: fallback, newSub: "", error: "" });
+  };
+
+  const submitMove = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!moveDialog) return;
+    let dest = moveDialog.targetFolder;
+    if (moveDialog.newSub.trim()) {
+      const normalized = normalizeNewFolderPath(moveDialog.kind, dest, moveDialog.newSub);
+      if (!normalized.ok) {
+        setMoveDialog({ ...moveDialog, error: normalized.error });
+        return;
+      }
+      dest = normalized.path;
+    }
+    const moved = await moveAssetFile(moveDialog.kind, moveDialog.fromRel, dest);
+    if (!moved) {
+      setMoveDialog({ ...moveDialog, error: "파일을 이동하지 못했습니다" });
+      return;
+    }
+    setMoveDialog(null);
+  };
+
+  const handleDropMove = (kind: "image" | "audio", fromRel: string, targetFolder: string) => {
+    void moveAssetFile(kind, fromRel, targetFolder);
+  };
+
+  const handleOpenMedia = (kind: "image" | "audio", relPath: string) => {
+    setBrowserOpen(false);
+    void openMedia(kind, relPath);
+    if (innerWidth < 901) toggle(false);
+  };
+
+  const handleAssetContextMenu = (
+    e: React.MouseEvent,
+    kind: "image" | "audio",
+    relPath: string,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      label: `${relPath.split("/").pop()} 메뉴`,
+      items: [
+        {
+          id: "aw-open",
+          label: "보정 편집기 열기",
+          icon: kind === "image" ? "picture" : "sound",
+          onSelect: () => handleOpenMedia(kind, relPath),
+        },
+        {
+          id: "aw-move",
+          label: "폴더 이동…",
+          icon: "folder_go",
+          onSelect: () => openMoveDialog(kind, relPath),
+        },
+        {
+          id: "aw-copy",
+          label: "상대 경로 복사",
+          icon: "page_copy",
+          onSelect: () => {
+            void navigator.clipboard?.writeText(relPath).catch(() => {});
+            setStatus(`경로 복사됨: ${relPath}`);
+          },
+        },
+      ],
+    });
+  };
+
+  const makeFolderDropHandlers = (folderPath: string) => ({
+    onDragOver: (e: React.DragEvent<HTMLElement>) => {
+      if (!e.dataTransfer.types.includes(RENPY_ASSET_MOVE_MIME)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      if (dropFolder !== folderPath) setDropFolder(folderPath);
+    },
+    onDragLeave: (e: React.DragEvent<HTMLElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+        setDropFolder((cur) => (cur === folderPath ? null : cur));
+      }
+    },
+    onDrop: (e: React.DragEvent<HTMLElement>) => {
+      const raw = e.dataTransfer.getData(RENPY_ASSET_MOVE_MIME);
+      setDropFolder(null);
+      if (!raw) return;
+      e.preventDefault();
+      try {
+        const parsed = JSON.parse(raw) as { kind: "image" | "audio"; relPath: string };
+        if (parsed.kind === mediaKind && parsed.relPath) {
+          handleDropMove(mediaKind, parsed.relPath, folderPath);
+        }
+      } catch {
+        /* ignore malformed payload */
+      }
+    },
+  });
+
+  const renderFolderNodes = (nodes: FolderNode[]) =>
+    nodes.map((node) => {
+      const isExpanded = expandedDirs[node.path] ?? node.depth === 0;
+      const isSelected = activeFolder === node.path;
+      const hasKids = node.children.length > 0;
+      return (
+        <div key={node.path || "__root__"}>
+          <div
+            className={`aw-folder-row ${isSelected ? "is-selected" : ""} ${dropFolder === node.path ? "is-drop-target" : ""}`}
+            style={{ paddingLeft: `${6 + node.depth * 14}px` }}
+            {...makeFolderDropHandlers(node.path)}
+          >
+            {hasKids ? (
+              <button
+                type="button"
+                className="aw-folder-twist"
+                aria-label={isExpanded ? `${node.name} 접기` : `${node.name} 펼치기`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExpandedDirs((prev) => ({ ...prev, [node.path]: !isExpanded }));
+                }}
+              >
+                {isExpanded ? "▾" : "▸"}
+              </button>
+            ) : (
+              <span className="aw-folder-twist" aria-hidden="true" />
+            )}
+            <button
+              type="button"
+              className="aw-folder-btn"
+              onClick={() => setSelectedFolders((prev) => ({ ...prev, [mediaKind]: node.path }))}
+              title={node.path || "game/"}
+            >
+              <SilkIcon name="folder" size={13} />
+              <span className="truncate flex-1">{node.name}</span>
+              <span className="text-[10px] ui-muted tabular-nums shrink-0">{node.totalCount}</span>
+            </button>
+          </div>
+          {hasKids && isExpanded && renderFolderNodes(node.children)}
+        </div>
+      );
+    });
+
+  const movePreview = moveDialog
+    ? previewMoveImpact(
+        moveDialog.kind,
+        moveDialog.fromRel,
+        moveDialog.newSub.trim()
+          ? normalizeNewFolderPath(moveDialog.kind, moveDialog.targetFolder, moveDialog.newSub).ok
+            ? (normalizeNewFolderPath(moveDialog.kind, moveDialog.targetFolder, moveDialog.newSub) as { ok: true; path: string }).path
+            : moveDialog.targetFolder
+          : moveDialog.targetFolder,
+      )
+    : null;
+
+  const folderPreview = folderDialog
+    ? normalizeNewFolderPath(folderDialog.kind, folderDialog.parent, folderDialog.name)
+    : null;
+
+  const activeFolderLabel =
+    activeFolder === null
+      ? "전체"
+      : activeFolder === ""
+        ? "game/ 루트"
+        : activeFolder;
+
   return (
     <div
       className="aw"
       style={{ "--aw-left": lw + "px", "--aw-right": rw + "px" } as CSSProperties}
-      data-props={right}
+      data-props={right && !browserOpen}
     >
       {w.rename && (
         <GuiDialog
@@ -121,7 +455,7 @@ export function AssetWorkspace() {
           close={() => useBench.setState({ rename: null, error: "" })}
         >
           <form
-            className="p-4"
+            className="p-4 flex items-center gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               void nameDraft(String(new FormData(e.currentTarget).get("name")));
@@ -135,6 +469,7 @@ export function AssetWorkspace() {
               maxLength={80}
               autoFocus
               placeholder="시안 이름"
+              className="flex-1 min-w-0 h-[28px] px-2"
               defaultValue={
                 w.rename === "new" ? "" : current.name + (w.rename === "duplicate" ? " 사본" : "")
               }
@@ -146,6 +481,142 @@ export function AssetWorkspace() {
           {message}
         </GuiDialog>
       )}
+
+      {folderDialog && (
+        <GuiDialog
+          title={folderDialog.kind === "image" ? "새 이미지 폴더" : "새 오디오 폴더"}
+          close={() => setFolderDialog(null)}
+        >
+          <form className="p-4 space-y-3 min-w-[320px] max-w-[92vw]" onSubmit={(e) => void submitNewFolder(e)}>
+            <label className="block space-y-1 text-[11px]">
+              <span className="font-semibold">상위 폴더</span>
+              <select
+                value={folderDialog.parent}
+                onChange={(e) => setFolderDialog({ ...folderDialog, parent: e.target.value, error: "" })}
+                className="w-full h-[28px] px-2 font-mono text-[11px]"
+              >
+                {listFolderChoices(
+                  folderDialog.kind,
+                  files(folderDialog.kind).map((f) => f.rel_path),
+                  p.asset_folders ?? [],
+                )
+                  .filter((c) => c !== "")
+                  .map((dir) => (
+                    <option key={dir} value={dir}>
+                      game/{dir}/
+                    </option>
+                  ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1 text-[11px]">
+              <span className="font-semibold">폴더 이름</span>
+              <input
+                type="text"
+                autoFocus
+                placeholder={folderDialog.kind === "image" ? "예: bg 또는 chars/sylvie" : "예: bgm 또는 sfx"}
+                value={folderDialog.name}
+                onChange={(e) => setFolderDialog({ ...folderDialog, name: e.target.value, error: "" })}
+                className="w-full h-[28px] px-2 font-mono text-[11.5px]"
+              />
+            </label>
+
+            <div className="text-[10.5px] ui-muted bg-[var(--ui-inset-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] px-2.5 py-1.5 font-mono">
+              {folderPreview?.ok
+                ? `생성 경로: game/${folderPreview.path}/`
+                : `상위 경로: game/${folderDialog.parent}/`}
+            </div>
+
+            {folderDialog.error && (
+              <div role="alert" className="text-[11px] text-[var(--ui-danger)] font-medium">
+                {folderDialog.error}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="win98-btn-compact" onClick={() => setFolderDialog(null)}>
+                취소
+              </button>
+              <button type="submit" className="win98-btn-compact win98-btn-primary">
+                만들기
+              </button>
+            </div>
+          </form>
+        </GuiDialog>
+      )}
+
+      {moveDialog && (
+        <GuiDialog title="에셋 폴더 이동" close={() => setMoveDialog(null)}>
+          <form className="p-4 space-y-3 min-w-[340px] max-w-[92vw]" onSubmit={(e) => void submitMove(e)}>
+            <div className="text-[11px] space-y-1">
+              <span className="ui-muted">이동할 파일</span>
+              <div className="font-mono font-semibold bg-[var(--ui-inset-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] px-2.5 py-1.5 break-all">
+                game/{moveDialog.fromRel}
+              </div>
+            </div>
+
+            <label className="block space-y-1 text-[11px]">
+              <span className="font-semibold">대상 폴더</span>
+              <select
+                value={moveDialog.targetFolder}
+                onChange={(e) => setMoveDialog({ ...moveDialog, targetFolder: e.target.value, error: "" })}
+                className="w-full h-[28px] px-2 font-mono text-[11px]"
+              >
+                {listFolderChoices(
+                  moveDialog.kind,
+                  files(moveDialog.kind).map((f) => f.rel_path),
+                  p.asset_folders ?? [],
+                ).map((dir) => (
+                  <option key={dir || "__root__"} value={dir}>
+                    {dir ? `game/${dir}/` : "game/ 루트"}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1 text-[11px]">
+              <span className="font-semibold">새 하위 폴더 이름 (선택)</span>
+              <input
+                type="text"
+                placeholder="비워 두면 선택한 폴더로 바로 이동"
+                value={moveDialog.newSub}
+                onChange={(e) => setMoveDialog({ ...moveDialog, newSub: e.target.value, error: "" })}
+                className="w-full h-[28px] px-2 font-mono text-[11px]"
+              />
+            </label>
+
+            {movePreview && (
+              <div className="text-[10.5px] space-y-1 bg-[var(--ui-inset-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] px-2.5 py-2">
+                <div className="font-mono">
+                  <span className="ui-muted">이동 후: </span>
+                  <span className="font-semibold">game/{movePreview.nextRel}</span>
+                </div>
+                {movePreview.specChanged && (
+                  <div className="text-[var(--ui-status-warn-fg)] bg-[var(--ui-status-warn-bg)] border border-[var(--ui-status-warn-border)] rounded-[var(--ui-radius-sm)] px-2 py-1">
+                    Ren&apos;Py 태그 변경: <code>{movePreview.oldSpec}</code> → <code>{movePreview.newSpec}</code>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {moveDialog.error && (
+              <div role="alert" className="text-[11px] text-[var(--ui-danger)] font-medium">
+                {moveDialog.error}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="win98-btn-compact" onClick={() => setMoveDialog(null)}>
+                취소
+              </button>
+              <button type="submit" className="win98-btn-compact win98-btn-primary">
+                이동
+              </button>
+            </div>
+          </form>
+        </GuiDialog>
+      )}
+
       {link && !gui && (
         <GuiDialog title="원본 다시 연결" close={() => relink(false)}>
           <div className="overflow-auto p-3">
@@ -176,11 +647,26 @@ export function AssetWorkspace() {
           </div>
         </GuiDialog>
       )}
+
       {!w.rename && message}
+
       <div className="aw-bar">
         <button aria-expanded={left} className="win98-btn-compact" onClick={() => toggle(!left)}>
           <SilkIcon name="folder" size={13} />
           목록
+        </button>
+        <button
+          type="button"
+          aria-pressed={browserOpen}
+          className={`win98-btn-compact ${browserOpen ? "is-active" : ""}`}
+          onClick={() => {
+            if (!browserOpen && activeTab === "gui") setActiveTab("image");
+            setBrowserOpen(!browserOpen);
+          }}
+          title="중앙 전체 영역에 폴더·썸네일 그리드 브라우저 펼치기"
+        >
+          <SilkIcon name="images" size={13} />
+          <span>에셋 브라우저</span>
         </button>
         <span className="ui-divider-v" aria-hidden="true" />
         <MenuButton
@@ -210,7 +696,10 @@ export function AssetWorkspace() {
               id: d.id,
               label: d.name,
               checked: d.id === current.id,
-              onSelect: () => void chooseDraft(d),
+              onSelect: () => {
+                setBrowserOpen(false);
+                void chooseDraft(d);
+              },
             })),
           ]}
         />
@@ -232,46 +721,99 @@ export function AssetWorkspace() {
             원본 다시 연결
           </button>
         )}
-        <div ref={host} className="flex ml-auto items-center gap-1.5" />
-        <span className="ui-divider-v" aria-hidden="true" />
-        <button className="win98-btn-compact" aria-expanded={right} onClick={() => inspect(!right)}>
-          <SilkIcon name={right ? "application_side_contract" : "application_side_expand"} size={13} />
-          <span>속성 {right ? "접기" : "열기"}</span>
-        </button>
+        <div ref={host} className="flex ml-auto items-center gap-1.5" style={{ display: browserOpen ? "none" : undefined }} />
+        {!browserOpen && (
+          <>
+            <span className="ui-divider-v" aria-hidden="true" />
+            <button className="win98-btn-compact" aria-expanded={right} onClick={() => inspect(!right)}>
+              <SilkIcon name={right ? "application_side_contract" : "application_side_expand"} size={13} />
+              <span>속성 {right ? "접기" : "열기"}</span>
+            </button>
+          </>
+        )}
       </div>
+
       <div className="flex flex-1 min-h-0 relative">
         {left && (
           <>
             <div className="aw-list">
-              <div className="aw-list-search flex items-center gap-1.5 p-2">
+              {/* Segmented category tabs */}
+              <div className="aw-tabs-wrap">
+                <div role="tablist" aria-label="에셋 분류" className="ui-segmented w-full">
+                  {(
+                    [
+                      ["gui", "GUI", designs.length],
+                      ["image", "이미지", p.images.length],
+                      ["audio", "오디오", p.audio.length],
+                    ] as const
+                  ).map(([id, label, count]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === id}
+                      className="flex-1 !min-h-[24px] !px-1.5 text-[11px]"
+                      onClick={() => {
+                        setActiveTab(id);
+                        if (id === "gui") setBrowserOpen(false);
+                      }}
+                    >
+                      <span>{label}</span>
+                      <span className="opacity-70 tabular-nums text-[10px]">{count}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Search + Quick Import / New Folder / Expand */}
+              <div className="aw-list-search flex items-center gap-1 p-2">
                 <input
                   type="search"
                   aria-label="에셋 검색"
-                  placeholder="에셋 검색…"
+                  placeholder={activeTab === "gui" ? "시안 검색…" : "파일·폴더 검색…"}
                   value={q}
                   onChange={(e) => search(e.target.value)}
                   className="min-w-0 flex-1"
                 />
+                {activeTab !== "gui" && (
+                  <button
+                    type="button"
+                    aria-pressed={browserOpen}
+                    title={browserOpen ? "편집기로 돌아가기" : "중앙 그리드로 넓게 보기"}
+                    aria-label="에셋 브라우저 넓게 보기"
+                    className={`win98-btn-compact !min-h-[26px] !px-1.5 shrink-0 ${browserOpen ? "is-active" : ""}`}
+                    onClick={() => setBrowserOpen(!browserOpen)}
+                  >
+                    <SilkIcon name="application_side_expand" size={12} />
+                  </button>
+                )}
                 <MenuButton
                   label="+"
                   ariaLabel="에셋 추가"
-                  items={[
-                    { id: "design", label: "새 시안…", onSelect: () => mode("new") },
-                    ...(["image", "audio"] as const).map((kind) => ({
-                      id: kind,
-                      label: kind === "image" ? "이미지 가져오기…" : "오디오 가져오기…",
-                      onSelect: () => {
-                        if (isTauri() && runtimeCaps.can_pick_directory) {
-                          void importProjectAssets(kind, kind === "image" ? "images" : "audio");
-                          return;
-                        }
-                        const el = input.current!;
-                        el.dataset.kind = kind;
-                        el.accept = kind + "/*";
-                        el.click();
-                      },
-                    })),
-                  ]}
+                  items={
+                    activeTab === "gui"
+                      ? [
+                          { id: "design", label: "새 시안…", onSelect: () => mode("new") },
+                          { id: "image", label: "이미지 가져오기…", onSelect: () => triggerImport("image", "images") },
+                          { id: "audio", label: "오디오 가져오기…", onSelect: () => triggerImport("audio", "audio") },
+                        ]
+                      : [
+                          {
+                            id: "import-cur",
+                            label: `현재 폴더에 가져오기… (${folderImportDefault(mediaKind) || "game/"})`,
+                            icon: "add",
+                            onSelect: () => triggerImport(mediaKind),
+                          },
+                          {
+                            id: "new-folder",
+                            label: "새 폴더 만들기…",
+                            icon: "folder",
+                            onSelect: () => openNewFolderDialog(mediaKind),
+                          },
+                          { type: "separator" },
+                          { id: "design", label: "새 GUI 시안…", onSelect: () => mode("new") },
+                        ]
+                  }
                 />
                 <input
                   hidden
@@ -280,23 +822,36 @@ export function AssetWorkspace() {
                   multiple
                   onChange={(e) => {
                     const kind = e.target.dataset.kind === "image" ? "image" : "audio";
+                    const subdir = e.target.dataset.subdir ?? (kind === "image" ? "images" : "audio");
                     const items = Array.from(e.target.files ?? []);
-                    if (items.length)
-                      void importProjectAssets(kind, kind === "image" ? "images" : "audio", items);
+                    if (items.length) void importProjectAssets(kind, subdir, items);
                     e.target.value = "";
                   }}
                 />
               </div>
-              <div className="overflow-auto">
-                <details open>
-                  <summary>GUI 시안 · {designs.length}</summary>
+
+              {activeTab === "gui" ? (
+                <div className="flex-1 min-h-0 overflow-auto">
+                  <div className="aw-section-bar">
+                    <span>GUI 시안 · {designs.length}</span>
+                    <button
+                      type="button"
+                      className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
+                      onClick={() => mode("new")}
+                    >
+                      + 새 시안
+                    </button>
+                  </div>
                   {designs
                     .filter((d) => matches(d.name))
                     .map((d) => (
                       <button
                         key={d.id}
+                        type="button"
+                        className="aw-item-row"
                         aria-pressed={current.id === d.id}
                         onClick={() => {
+                          setBrowserOpen(false);
                           void chooseDraft(d);
                           if (innerWidth < 901) toggle(false);
                         }}
@@ -307,73 +862,227 @@ export function AssetWorkspace() {
                             background: d.data.kind === "gui" ? d.data.spec.palette.accent : undefined,
                           }}
                         />
-                        {d.name}
+                        <span className="truncate">{d.name}</span>
                       </button>
                     ))}
-                </details>
-                {(["image", "audio"] as const).map((kind) => (
-                  <details key={kind} open>
-                    <summary>
-                      {kind === "image" ? "이미지" : "오디오"} · {files(kind).length}
-                    </summary>
-                    {w.docs
-                      .filter(
-                        (d) =>
-                          d.data.kind === kind &&
-                          !files(kind).some((f) => d.data.kind !== "gui" && f.rel_path === d.data.path),
-                      )
-                      .map((d) => (
+                </div>
+              ) : (
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                  {/* Folder Tree Section */}
+                  <div className="aw-folder-pane">
+                    <div className="aw-section-bar">
+                      <span>폴더</span>
+                      <button
+                        type="button"
+                        className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
+                        onClick={() => openNewFolderDialog(mediaKind)}
+                        title="새 폴더 만들기"
+                      >
+                        + 폴더
+                      </button>
+                    </div>
+                    <div className="aw-folder-tree">
+                      <div
+                        className={`aw-folder-row ${activeFolder === null ? "is-selected" : ""}`}
+                        style={{ paddingLeft: "6px" }}
+                      >
+                        <span className="aw-folder-twist" aria-hidden="true" />
                         <button
-                          key={d.id}
-                          onClick={() => {
-                            void chooseDraft(d);
-                            if (innerWidth < 901) toggle(false);
-                          }}
+                          type="button"
+                          className="aw-folder-btn"
+                          onClick={() => setSelectedFolders((prev) => ({ ...prev, [mediaKind]: null }))}
                         >
-                          ⚠ {d.name}
+                          <SilkIcon name={mediaKind === "image" ? "images" : "music"} size={13} />
+                          <span className="truncate flex-1">전체</span>
+                          <span className="text-[10px] ui-muted tabular-nums shrink-0">
+                            {files(mediaKind).length}
+                          </span>
                         </button>
-                      ))}
-                    {files(kind)
-                      .filter((f) => matches(f.rel_path))
-                      .map((f) => (
-                        <button
-                          key={f.rel_path}
-                          draggable
-                          onDragStart={(e) => {
-                            const payload =
-                              "spec" in f
-                                ? { kind: "image", spec: f.spec, relPath: f.rel_path, isBg: f.tag === "bg" }
-                                : { kind: "audio", name: f.name, relPath: f.rel_path };
-                            e.dataTransfer.setData(RENPY_ASSET_MIME, JSON.stringify(payload));
-                            e.dataTransfer.effectAllowed = "copy";
-                          }}
-                          aria-pressed={data.kind === kind && data.path === f.rel_path}
-                          title={f.rel_path}
-                          onClick={() => {
-                            void openMedia(kind, f.rel_path);
-                            if (innerWidth < 901) toggle(false);
-                          }}
-                        >
-                          {kind === "image" ? (
-                            <img loading="lazy" src={assetUrl(f.abs_path) ?? undefined} alt="" />
-                          ) : (
-                            <SilkIcon name="sound" size={15} />
-                          )}
-                          <span className="truncate">{f.rel_path.split("/").pop()}</span>
-                          {w.docs.some((d) => d.data.kind === kind && d.data.path === f.rel_path) && (
-                            <small>보정</small>
-                          )}
-                        </button>
-                      ))}
-                  </details>
-                ))}
-              </div>
+                      </div>
+                      {renderFolderNodes(activeTree)}
+                    </div>
+                  </div>
+
+                  {/* Asset Items Section */}
+                  <div className="aw-items-pane">
+                    <div className="aw-section-bar">
+                      <span className="truncate font-mono text-[10.5px]" title={activeFolderLabel}>
+                        {activeFolderLabel} · {activeItems.length}
+                      </span>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {mediaKind === "image" && (
+                          <button
+                            type="button"
+                            className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
+                            onClick={() => setImgViewMode(imgViewMode === "list" ? "grid" : "list")}
+                            title={imgViewMode === "list" ? "2열 썸네일로 보기" : "목록으로 보기"}
+                          >
+                            {imgViewMode === "list" ? "2열" : "목록"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex-1 min-h-0 overflow-auto">
+                      {/* Orphaned media drafts */}
+                      {w.docs
+                        .filter(
+                          (d) =>
+                            d.data.kind === mediaKind &&
+                            !files(mediaKind).some((f) => d.data.kind !== "gui" && f.rel_path === d.data.path),
+                        )
+                        .map((d) => (
+                          <button
+                            key={d.id}
+                            type="button"
+                            className="aw-item-row"
+                            onClick={() => {
+                              setBrowserOpen(false);
+                              void chooseDraft(d);
+                              if (innerWidth < 901) toggle(false);
+                            }}
+                          >
+                            <span>⚠</span>
+                            <span className="truncate">{d.name}</span>
+                          </button>
+                        ))}
+
+                      {activeItems.length === 0 ? (
+                        <div className="p-3 text-center text-[11px] ui-muted space-y-2">
+                          <div>{q.trim() ? "검색 결과가 없습니다" : "폴더가 비어 있습니다"}</div>
+                          <button
+                            type="button"
+                            className="win98-btn-compact !min-h-[22px] !px-2 text-[10.5px]"
+                            onClick={() => triggerImport(mediaKind)}
+                          >
+                            + 이 폴더에 가져오기
+                          </button>
+                        </div>
+                      ) : mediaKind === "image" && imgViewMode === "grid" ? (
+                        <div className="aw-side-grid">
+                          {activeItems.map((f) => {
+                            const base = f.rel_path.split("/").pop() ?? f.rel_path;
+                            const hasDraft = draftPaths.has(f.rel_path);
+                            return (
+                              <button
+                                key={f.rel_path}
+                                type="button"
+                                draggable
+                                onDragStart={(e) => {
+                                  const payload = {
+                                    kind: "image",
+                                    spec: "spec" in f ? f.spec : base,
+                                    relPath: f.rel_path,
+                                    isBg: "tag" in f && f.tag === "bg",
+                                  };
+                                  e.dataTransfer.setData(RENPY_ASSET_MIME, JSON.stringify(payload));
+                                  e.dataTransfer.setData(
+                                    RENPY_ASSET_MOVE_MIME,
+                                    JSON.stringify({ kind: "image", relPath: f.rel_path }),
+                                  );
+                                  e.dataTransfer.effectAllowed = "copyMove";
+                                }}
+                                aria-pressed={data.kind === "image" && data.path === f.rel_path}
+                                title={f.rel_path}
+                                onContextMenu={(e) => handleAssetContextMenu(e, "image", f.rel_path)}
+                                onClick={() => handleOpenMedia("image", f.rel_path)}
+                                className="aw-side-thumb-card"
+                              >
+                                <span className="aw-side-thumb checkerboard-bg">
+                                  <img loading="lazy" src={assetUrl(f.abs_path) ?? undefined} alt="" />
+                                </span>
+                                <span className="block text-[10px] truncate w-full text-center px-1">
+                                  {base}
+                                  {hasDraft ? " · 보정" : ""}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        activeItems.map((f) => {
+                          const base = f.rel_path.split("/").pop() ?? f.rel_path;
+                          const hasDraft = draftPaths.has(f.rel_path);
+                          return (
+                            <div
+                              key={f.rel_path}
+                              className={`aw-item-row-wrap ${data.kind === mediaKind && data.path === f.rel_path ? "is-selected" : ""}`}
+                              draggable
+                              onDragStart={(e) => {
+                                const payload =
+                                  "spec" in f
+                                    ? { kind: "image", spec: f.spec, relPath: f.rel_path, isBg: f.tag === "bg" }
+                                    : { kind: "audio", name: f.name, relPath: f.rel_path };
+                                e.dataTransfer.setData(RENPY_ASSET_MIME, JSON.stringify(payload));
+                                e.dataTransfer.setData(
+                                  RENPY_ASSET_MOVE_MIME,
+                                  JSON.stringify({ kind: mediaKind, relPath: f.rel_path }),
+                                );
+                                e.dataTransfer.effectAllowed = "copyMove";
+                              }}
+                              onContextMenu={(e) => handleAssetContextMenu(e, mediaKind, f.rel_path)}
+                            >
+                              <button
+                                type="button"
+                                className="aw-item-main"
+                                aria-pressed={data.kind === mediaKind && data.path === f.rel_path}
+                                title={f.rel_path}
+                                onClick={() => handleOpenMedia(mediaKind, f.rel_path)}
+                              >
+                                {mediaKind === "image" ? (
+                                  <img loading="lazy" src={assetUrl(f.abs_path) ?? undefined} alt="" />
+                                ) : (
+                                  <SilkIcon name="sound" size={14} />
+                                )}
+                                <span className="truncate flex-1">{base}</span>
+                                {hasDraft && <small className="ui-status-pill is-info !py-0 !px-1 text-[9px]">보정</small>}
+                              </button>
+                              <button
+                                type="button"
+                                className="aw-item-move-btn"
+                                title="폴더 이동…"
+                                aria-label={`${base} 폴더 이동`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openMoveDialog(mediaKind, f.rel_path);
+                                }}
+                              >
+                                <SilkIcon name="folder_go" size={12} />
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
             <Divider side="left" value={lw} onChange={setLeft} />
           </>
         )}
+
         <div className="aw-work">
-          {gui ? (
+          {browserOpen && activeTab !== "gui" ? (
+            <AssetBrowserGrid
+              kind={mediaKind}
+              tree={activeTree}
+              selectedFolder={activeFolder}
+              includeSubfolders={includeSubs}
+              query={q}
+              items={activeItems}
+              draftPaths={draftPaths}
+              activeRelPath={data.kind === mediaKind ? data.path : null}
+              onSelectFolder={(folder) => setSelectedFolders((prev) => ({ ...prev, [mediaKind]: folder }))}
+              onToggleSubfolders={setIncludeSubs}
+              onOpenAsset={handleOpenMedia}
+              onRequestMove={openMoveDialog}
+              onDropMove={handleDropMove}
+              onRequestNewFolder={(parent) => openNewFolderDialog(mediaKind, parent)}
+              onRequestImport={(folder) => triggerImport(mediaKind, folder)}
+              onCloseBrowser={() => setBrowserOpen(false)}
+            />
+          ) : gui ? (
             <GuiDesignerView key={current.id} tools={tools} inspectOpen={right} setInspectOpen={inspect} />
           ) : mediaSource ? (
             <AssetEditor
@@ -383,7 +1092,7 @@ export function AssetWorkspace() {
           ) : (
             <div className="m-auto">원본을 찾지 못했습니다. 위에서 원본을 다시 연결하세요.</div>
           )}
-          {right && <Divider side="right" value={rw} onChange={setRight} />}
+          {right && !browserOpen && <Divider side="right" value={rw} onChange={setRight} />}
         </div>
       </div>
     </div>

@@ -333,3 +333,38 @@ export async function openDesign() {
   }
   editor.getState().setWorkspace("gui");
 }
+
+export async function remapMovedAssetDraft(kind: MediaKind, fromRel: string, toRel: string) {
+  const { root, docs, current } = get();
+  if (!root || fromRel === toRel) return;
+  const nextName = toRel.split("/").pop() ?? toRel;
+  let updatedDocs = docs;
+  let changed = false;
+  for (const d of docs) {
+    if (d.data.kind === kind && d.data.path === fromRel) {
+      const next: Draft = {
+        ...d,
+        name: nextName,
+        data: { ...d.data, path: toRel },
+      };
+      try {
+        await writeDraft(root, groupOf(next), next.id, next);
+      } catch (e) {
+        fail(e);
+      }
+      updatedDocs = updatedDocs.map((x) => (x.id === d.id ? next : x));
+      changed = true;
+    }
+  }
+  const patch: Partial<Workbench> = {};
+  if (changed) patch.docs = updatedDocs;
+  if (current && current.data.kind === kind && current.data.path === fromRel) {
+    patch.current = {
+      ...current,
+      name: nextName,
+      data: { ...current.data, path: toRel },
+    };
+  }
+  if (Object.keys(patch).length > 0) set(patch);
+}
+

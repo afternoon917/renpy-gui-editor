@@ -1,4 +1,4 @@
-import {initBench,leaveDraft,saveDraft,syncGui,useBench} from "./workbench";
+import {initBench,leaveDraft,remapMovedAssetDraft,saveDraft,syncGui,useBench} from "./workbench";
 import { create } from "zustand";
 import * as api from "../lib/api";
 import { applyUiTheme } from "../lib/themeEngine";
@@ -129,6 +129,8 @@ interface EditorState {
   createNewScript: (relPath: string, initialContent: string) => Promise<boolean>;
   importAssetCopies: (kind: "image" | "audio", dir: string, files: File[]) => Promise<string[]>;
   importProjectAssets: (kind: "image" | "audio", targetSubdir: string, browserFiles?: File[]) => Promise<number>;
+  createAssetFolder: (relFolder: string) => Promise<string | null>;
+  moveAssetFile: (kind: "image" | "audio", fromRel: string, targetFolder: string) => Promise<string | null>;
   updateCharacterDef: (
     orig: CharacterDef,
     next: { display_name: string; color: string | null; image_tag: string | null },
@@ -571,6 +573,46 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ statusMessage: `에셋 추가 실패: ${msg}` });
       get().pushLog("stderr", msg);
       return 0;
+    }
+  },
+
+  createAssetFolder: async (relFolder: string) => {
+    const idx = get().projectIndex;
+    if (!idx) return null;
+    try {
+      const res = await api.createAssetFolder(idx.root_path, relFolder);
+      set({
+        projectIndex: res.index,
+        statusMessage: `폴더 생성됨: ${res.folder}`,
+      });
+      return res.folder;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `폴더 생성 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return null;
+    }
+  },
+
+  moveAssetFile: async (kind: "image" | "audio", fromRel: string, targetFolder: string) => {
+    const idx = get().projectIndex;
+    if (!idx) return null;
+    try {
+      const res = await api.moveAssetFile(idx.root_path, fromRel, targetFolder);
+      set({
+        projectIndex: res.index,
+        statusMessage: res.from === res.to ? "같은 폴더입니다" : `이동됨: ${res.to}`,
+      });
+      if (res.from !== res.to) {
+        await remapMovedAssetDraft(kind, res.from, res.to);
+        await get().refreshScene();
+      }
+      return res.to;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `파일 이동 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return null;
     }
   },
 

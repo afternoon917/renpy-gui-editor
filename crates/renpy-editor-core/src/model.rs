@@ -140,6 +140,8 @@ pub struct ProjectIndex {
     pub scripts: Vec<ScriptSummary>,
     pub images: Vec<ImageAsset>,
     pub audio: Vec<AudioAsset>,
+    #[serde(default)]
+    pub asset_folders: Vec<String>,
     pub characters: Vec<CharacterDef>,
 }
 

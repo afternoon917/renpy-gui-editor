@@ -566,7 +566,67 @@ label start:
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_asset_folders_scan_create_and_move() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("renpy_studio_folders_{nanos}"));
+        fs::create_dir_all(dir.join("game/images/empty_sub")).unwrap();
+        fs::create_dir_all(dir.join("game/audio")).unwrap();
+        fs::create_dir_all(dir.join("game/tl/korean")).unwrap();
+        fs::create_dir_all(dir.join("game/.hidden")).unwrap();
+        fs::write(dir.join("game/script.rpy"), "label start:\n    return\n").unwrap();
+        fs::write(dir.join("game/images/hero.png"), b"PNG1").unwrap();
+        fs::write(dir.join("game/illurock.opus"), b"OPUS").unwrap();
+
+        let idx0 = scan_project(&dir).unwrap();
+        assert!(idx0.asset_folders.contains(&"images".to_string()));
+        assert!(idx0.asset_folders.contains(&"images/empty_sub".to_string()));
+        assert!(idx0.asset_folders.contains(&"audio".to_string()));
+        assert!(!idx0.asset_folders.iter().any(|f| f.starts_with("tl")));
+        assert!(!idx0.asset_folders.iter().any(|f| f.starts_with(".hidden")));
+
+        let (created_img, idx1) =
+            create_asset_folder_in_project(&dir, "images/characters/sylvie").unwrap();
+        assert_eq!(created_img, "images/characters/sylvie");
+        assert!(idx1.asset_folders.contains(&"images/characters".to_string()));
+        assert!(idx1.asset_folders.contains(&"images/characters/sylvie".to_string()));
+
+        let (created_aud, idx2) = create_asset_folder_in_project(&dir, "audio/bgm").unwrap();
+        assert_eq!(created_aud, "audio/bgm");
+        assert!(idx2.asset_folders.contains(&"audio/bgm".to_string()));
+
+        assert!(create_asset_folder_in_project(&dir, "../evil").is_err());
+        assert!(create_asset_folder_in_project(&dir, "tl/korean/sub").is_err());
+        assert!(create_asset_folder_in_project(&dir, "scripts").is_err());
+
+        // Move image into subfolder
+        let (moved_img, idx3) =
+            move_asset_file_in_project(&dir, "images/hero.png", "images/characters").unwrap();
+        assert_eq!(moved_img, "images/characters/hero.png");
+        assert!(!dir.join("game/images/hero.png").exists());
+        assert!(dir.join("game/images/characters/hero.png").is_file());
+        assert!(idx3.images.iter().any(|i| i.rel_path == "images/characters/hero.png"));
+
+        // Handle name collision safely without overwriting
+        fs::write(dir.join("game/images/hero.png"), b"PNG2").unwrap();
+        let (moved_dup, _) =
+            move_asset_file_in_project(&dir, "images/hero.png", "images/characters").unwrap();
+        assert_eq!(moved_dup, "images/characters/hero_1.png");
+        assert_eq!(fs::read(dir.join("game/images/characters/hero.png")).unwrap(), b"PNG1");
+        assert_eq!(fs::read(dir.join("game/images/characters/hero_1.png")).unwrap(), b"PNG2");
+
+        // Move root audio into audio/bgm
+        let (moved_aud, idx4) =
+            move_asset_file_in_project(&dir, "illurock.opus", "audio/bgm").unwrap();
+        assert_eq!(moved_aud, "audio/bgm/illurock.opus");
+        assert!(idx4.audio.iter().any(|a| a.rel_path == "audio/bgm/illurock.opus"));
+
+        // Reject cross-type and script moves
+        assert!(move_asset_file_in_project(&dir, "images/characters/hero.png", "audio/bgm").is_err());
+        assert!(move_asset_file_in_project(&dir, "audio/bgm/illurock.opus", "images/characters").is_err());
+        assert!(move_asset_file_in_project(&dir, "script.rpy", "images").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
-
-
-

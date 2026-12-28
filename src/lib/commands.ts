@@ -144,7 +144,7 @@ export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
     { id: "settings.theme", category: "설정", label: "앱 테마 열기...", shortcut: "Ctrl+,", icon: "color_wheel", keywords: "theme skin color settings", run: () => deps.openSettings("theme") },
     { id: "settings.layout", category: "설정", label: "작업 공간 배치 / UI 배율 설정...", icon: "layout", keywords: "layout scale preset dock settings", run: () => deps.openSettings("layout") },
     { id: "settings.engine", category: "설정", label: "엔진 연결 설정 열기...", icon: "cog", keywords: "engine sdk path settings", run: () => deps.openSettings("engine") },
-    { id: "theme.toggle", category: "앱 테마", label: "Primer 라이트 / 다크 빠르게 전환", icon: "contrast", keywords: "dark light mode toggle primer github", run: deps.toggleLightDark },
+    { id: "theme.toggle", category: "앱 테마", label: "라이트 / 다크 테마 전환", icon: "contrast", keywords: "dark light mode toggle primer spectrum theme", run: deps.toggleLightDark },
   ];
 
   for (const p of BUILTIN_PRESETS) {

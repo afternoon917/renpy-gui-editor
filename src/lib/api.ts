@@ -225,6 +225,7 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
     scripts: buildBrowserScriptSummaries(),
     images,
     audio,
+    asset_folders: deriveBrowserAssetFolders(images, audio),
     characters,
   };
   return browserIndex;
@@ -302,6 +303,130 @@ export async function importAssetFiles(
   });
 }
 
+function deriveBrowserAssetFolders(
+  images: ProjectIndex["images"],
+  audio: ProjectIndex["audio"],
+  existing: string[] = [],
+): string[] {
+  const dirs = new Set<string>(["images", "audio", ...existing]);
+  const addAnc = (rel: string) => {
+    const clean = rel.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    const parts = clean.split("/").slice(0, -1).filter(Boolean);
+    let cur = "";
+    for (const part of parts) {
+      cur = cur ? `${cur}/${part}` : part;
+      const lower = cur.toLowerCase();
+      if (lower === "images" || lower.startsWith("images/") || lower === "audio" || lower.startsWith("audio/") || lower === "gui" || lower.startsWith("gui/")) {
+        dirs.add(cur);
+      }
+    }
+  };
+  for (const img of images) addAnc(img.rel_path);
+  for (const aud of audio) addAnc(aud.rel_path);
+  return Array.from(dirs).sort();
+}
+
+export async function createAssetFolder(
+  projectRoot: string,
+  relFolder: string,
+): Promise<{ folder: string; index: ProjectIndex }> {
+  if (isTauri()) {
+    return invoke<{ folder: string; index: ProjectIndex }>("create_asset_folder", {
+      projectRoot,
+      relFolder,
+    });
+  }
+  if (!browserIndex) await loadBrowserSampleProject();
+  const idx = browserIndex!;
+  const clean = relFolder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const lower = clean.toLowerCase();
+  if (
+    !clean ||
+    clean.split("/").some((s) => !s || s === "." || s === "..") ||
+    !(lower === "images" || lower.startsWith("images/") || lower === "audio" || lower.startsWith("audio/") || lower === "gui" || lower.startsWith("gui/"))
+  ) {
+    throw new Error(`에셋 폴더는 images/, audio/, gui/ 아래에만 만들 수 있습니다: ${clean}`);
+  }
+  const folders = new Set(deriveBrowserAssetFolders(idx.images, idx.audio, idx.asset_folders));
+  const parts = clean.split("/").filter(Boolean);
+  let cur = "";
+  for (const part of parts) {
+    cur = cur ? `${cur}/${part}` : part;
+    folders.add(cur);
+  }
+  browserIndex = { ...idx, asset_folders: Array.from(folders).sort() };
+  return { folder: clean, index: browserIndex };
+}
+
+export async function moveAssetFile(
+  projectRoot: string,
+  fromRel: string,
+  targetFolder: string,
+): Promise<{ from: string; to: string; index: ProjectIndex }> {
+  if (isTauri()) {
+    return invoke<{ from: string; to: string; index: ProjectIndex }>("move_asset_file", {
+      projectRoot,
+      fromRel,
+      targetFolder,
+    });
+  }
+  if (!browserIndex) await loadBrowserSampleProject();
+  const idx = browserIndex!;
+  const cleanFrom = fromRel.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+  const cleanTarget = targetFolder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const fileName = cleanFrom.split("/").pop() ?? cleanFrom;
+  const imgItem = idx.images.find((i) => i.rel_path === cleanFrom);
+  const audItem = idx.audio.find((a) => a.rel_path === cleanFrom);
+  if (!imgItem && !audItem) {
+    throw new Error(`이동할 에셋 파일을 찾을 수 없습니다: ${cleanFrom}`);
+  }
+  const curDir = cleanFrom.includes("/") ? cleanFrom.slice(0, cleanFrom.lastIndexOf("/")) : "";
+  if (curDir === cleanTarget) {
+    return { from: cleanFrom, to: cleanFrom, index: idx };
+  }
+  if (imgItem) {
+    const lowerT = cleanTarget.toLowerCase();
+    if (!(lowerT === "images" || lowerT.startsWith("images/") || lowerT === "gui" || lowerT.startsWith("gui/"))) {
+      throw new Error(`이미지는 images/ 또는 gui/ 폴더로만 이동할 수 있습니다: ${cleanTarget}`);
+    }
+    const existing = new Set(idx.images.map((i) => i.rel_path));
+    existing.delete(cleanFrom);
+    const nextRel = uniqueBrowserRelPath(existing, cleanTarget, fileName);
+    const { spec, tag, attrs } = deriveImageSpec(nextRel);
+    const nextImages = idx.images
+      .map((i) =>
+        i.rel_path === cleanFrom
+          ? { ...i, rel_path: nextRel, spec, tag, attrs, is_gui: nextRel.toLowerCase().startsWith("gui/") }
+          : i,
+      )
+      .sort((a, b) => Number(a.is_gui) - Number(b.is_gui) || a.spec.localeCompare(b.spec));
+    const asset_folders = deriveBrowserAssetFolders(nextImages, idx.audio, [
+      ...(idx.asset_folders ?? []),
+      cleanTarget,
+    ]);
+    browserIndex = { ...idx, images: nextImages, asset_folders };
+    return { from: cleanFrom, to: nextRel, index: browserIndex };
+  }
+  const lowerT = cleanTarget.toLowerCase();
+  if (!(cleanTarget === "" || lowerT === "audio" || lowerT.startsWith("audio/"))) {
+    throw new Error(`오디오는 game/ 루트 또는 audio/ 폴더로만 이동할 수 있습니다: ${cleanTarget}`);
+  }
+  const existing = new Set(idx.audio.map((a) => a.rel_path));
+  existing.delete(cleanFrom);
+  const nextRel = uniqueBrowserRelPath(existing, cleanTarget, fileName);
+  const stem = (nextRel.split("/").pop() ?? nextRel).replace(/\.[^.]+$/, "");
+  const nextAudio = idx.audio
+    .map((a) => (a.rel_path === cleanFrom ? { ...a, rel_path: nextRel, name: stem } : a))
+    .sort((a, b) => a.rel_path.localeCompare(b.rel_path));
+  const asset_folders = deriveBrowserAssetFolders(
+    idx.images,
+    nextAudio,
+    cleanTarget ? [...(idx.asset_folders ?? []), cleanTarget] : idx.asset_folders,
+  );
+  browserIndex = { ...idx, audio: nextAudio, asset_folders };
+  return { from: cleanFrom, to: nextRel, index: browserIndex };
+}
+
 export async function importBrowserFiles(
   files: File[],
   kind: "image" | "audio",
@@ -331,7 +456,7 @@ export async function importBrowserFiles(
       added.push(rel);
     }
     nextImages.sort((a, b) => Number(a.is_gui) - Number(b.is_gui) || a.spec.localeCompare(b.spec));
-    browserIndex = { ...idx, images: nextImages };
+    browserIndex = { ...idx, images: nextImages, asset_folders: deriveBrowserAssetFolders(nextImages, idx.audio, [...(idx.asset_folders ?? []), targetSubdir || 'images']) };
   } else {
     const existing = new Set(idx.audio.map((a) => a.rel_path));
     const nextAudio = [...idx.audio];
@@ -345,7 +470,7 @@ export async function importBrowserFiles(
       added.push(rel);
     }
     nextAudio.sort((a, b) => a.rel_path.localeCompare(b.rel_path));
-    browserIndex = { ...idx, audio: nextAudio };
+    browserIndex = { ...idx, audio: nextAudio, asset_folders: deriveBrowserAssetFolders(idx.images, nextAudio, [...(idx.asset_folders ?? []), targetSubdir || 'audio']) };
   }
 
   return { added, index: browserIndex! };
@@ -491,6 +616,7 @@ export async function createNewProject(
     scripts: buildBrowserScriptSummaries(),
     images: [],
     audio: [],
+    asset_folders: ["images", "audio"],
     characters: extractCharactersFromFiles(files),
   };
   return browserIndex;
