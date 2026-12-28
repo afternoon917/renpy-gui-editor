@@ -108,6 +108,7 @@ interface LayoutState {
   uiScale: number;
 
   applyPreset: (presetId: string) => void;
+  applyDefaultPresetIfUnset: (presetId: string) => void;
   saveCustomPreset: (name: string) => CustomLayoutPreset | null;
   deleteCustomPreset: (id: string) => void;
 
@@ -167,6 +168,15 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         void applyUiScale(scale);
         set({ dockTree: tree, activePresetId: custom.id, uiScale: scale, maximizedPane: null });
       }
+    },
+
+    applyDefaultPresetIfUnset: (presetId) => {
+      try {
+        if (localStorage.getItem(LAYOUT_STORAGE_KEY) !== null) return;
+      } catch {
+        return;
+      }
+      get().applyPreset(presetId);
     },
 
     saveCustomPreset: (rawName) => {

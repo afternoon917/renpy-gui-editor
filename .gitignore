@@ -10,3 +10,4 @@ public/sample-project/
 *.rpymc
 sample-project/game/cache/
 sample-project/game/saves/
+src-tauri/gen/android/

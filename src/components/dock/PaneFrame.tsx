@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import {
   ALL_DOCK_PANES,
   type DockDropZone,
@@ -74,6 +74,16 @@ export function PaneFrame({
   const openSettings = useEditorStore((s) => s.openSettings);
 
   const [dropZone, setDropZone] = useState<DockDropZone | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  };
 
   const isActive = activePane === paneId;
   const isMaximized = maximizedPane === paneId;
@@ -98,6 +108,7 @@ export function PaneFrame({
   };
 
   const onHeaderDragStart = (e: React.DragEvent<HTMLDivElement>) => {
+    clearLongPress();
     e.dataTransfer.setData(RENPY_DOCK_PANE_MIME, paneId);
     e.dataTransfer.effectAllowed = "move";
     setDraggingDockPane(paneId);
@@ -105,8 +116,37 @@ export function PaneFrame({
   };
 
   const onHeaderDragEnd = () => {
+    clearLongPress();
     setDraggingDockPane(null);
     setDropZone(null);
+  };
+
+  const onHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== "touch") return;
+    if ((e.target as HTMLElement).closest("button")) return;
+    clearLongPress();
+    const x = e.clientX;
+    const y = e.clientY;
+    longPressOriginRef.current = { x, y };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressOriginRef.current = null;
+      setActivePane(paneId);
+      openContextMenu({
+        x,
+        y,
+        label: `${meta.title} 배치 메뉴`,
+        items: moveMenuItems,
+      });
+    }, 500);
+  };
+
+  const onHeaderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const origin = longPressOriginRef.current;
+    if (!origin) return;
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 8) {
+      clearLongPress();
+    }
   };
 
   const onBodyDragOver = (e: React.DragEvent<HTMLElement>) => {
@@ -213,6 +253,10 @@ export function PaneFrame({
           }}
           onDragStart={onHeaderDragStart}
           onDragEnd={onHeaderDragEnd}
+          onPointerDown={onHeaderPointerDown}
+          onPointerMove={onHeaderPointerMove}
+          onPointerUp={clearLongPress}
+          onPointerCancel={clearLongPress}
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
@@ -224,7 +268,7 @@ export function PaneFrame({
               items: moveMenuItems,
             });
           }}
-          title={`${meta.title} — 드래그하여 분할·탭 결합·맞바꾸기 · 우클릭: 배치 메뉴`}
+          title={`${meta.title} — 드래그하여 분할·탭 결합·맞바꾸기 · 우클릭/길게 누르기: 배치 메뉴`}
           className={`ui-pane-header shrink-0 h-[28px] px-1.5 flex items-center justify-between gap-1.5 select-none ${
             !isMaximized ? "cursor-grab active:cursor-grabbing" : ""
           }`}

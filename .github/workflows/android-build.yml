@@ -1,0 +1,240 @@
+name: Android Tablet Build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-arm64-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Set up Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Set up Rust stable toolchain (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          shared-key: "android-arm64"
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('src-tauri/Cargo.toml', 'package.json') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Install frontend dependencies
+        run: pnpm install --no-frozen-lockfile --dangerously-allow-all-builds
+
+      - name: Run Rust core unit tests
+        run: cargo test -p renpy-editor-core
+
+      - name: Type-check, test, and build frontend
+        run: |
+          pnpm exec tsc --noEmit
+          pnpm test
+          pnpm build
+
+      - name: Configure Android SDK and NDK
+        shell: bash
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          NDK_DIR=""
+          if [ -d "$SDK_DIR/ndk" ]; then
+            NDK_DIR="$(find "$SDK_DIR/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$NDK_DIR" ] && [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            "$SDKMANAGER" "ndk;27.2.12479018"
+            NDK_DIR="$SDK_DIR/ndk/27.2.12479018"
+          fi
+          if [ -z "$NDK_DIR" ]; then
+            echo "::error::Android NDK not found under $SDK_DIR"
+            exit 1
+          fi
+          echo "NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using ANDROID_HOME=$SDK_DIR"
+          echo "Using NDK_HOME=$NDK_DIR"
+          ls -la "$SDK_DIR/build-tools" || true
+          ls -la "$SDK_DIR/platforms" || true
+
+      - name: Initialize Tauri Android project
+        run: |
+          pnpm exec tauri android init --ci --skip-targets-install
+          pnpm exec tauri icon src-tauri/icons/icon.png
+
+      - name: Patch AndroidManifest.xml for soft keyboard resizing
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, re
+          manifest = pathlib.Path("src-tauri/gen/android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text(encoding="utf-8")
+          if "windowSoftInputMode" in text:
+              text = re.sub(
+                  r'android:windowSoftInputMode="[^"]*"',
+                  'android:windowSoftInputMode="adjustResize"',
+                  text,
+              )
+          else:
+              updated, count = re.subn(
+                  r'(<activity\b[^>]*MainActivity"[^>]*)>',
+                  r'\1 android:windowSoftInputMode="adjustResize">',
+                  text,
+                  count=1,
+                  flags=re.DOTALL,
+              )
+              if count == 0:
+                  updated, count = re.subn(
+                      r'(<activity\b[^>]*?)(\s*>)',
+                      r'\1 android:windowSoftInputMode="adjustResize"\2',
+                      text,
+                      count=1,
+                      flags=re.DOTALL,
+                  )
+              text = updated
+          manifest.write_text(text, encoding="utf-8")
+          print("Patched AndroidManifest.xml:")
+          print(text)
+          PY
+
+      - name: Ensure matching Android platform and build-tools
+        shell: bash
+        run: |
+          GRADLE_FILE="src-tauri/gen/android/app/build.gradle.kts"
+          [ -f "$GRADLE_FILE" ] || GRADLE_FILE="src-tauri/gen/android/app/build.gradle"
+          COMPILE_SDK="$(grep -oE 'compileSdk\s*=?\s*[0-9]+' "$GRADLE_FILE" | head -n 1 | grep -oE '[0-9]+' || true)"
+          COMPILE_SDK="${COMPILE_SDK:-36}"
+          echo "Detected compileSdk=$COMPILE_SDK"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null || true
+            if [ ! -d "$ANDROID_HOME/platforms/android-$COMPILE_SDK" ]; then
+              "$SDKMANAGER" "platforms;android-$COMPILE_SDK"
+            fi
+            if [ ! -d "$ANDROID_HOME/build-tools/${COMPILE_SDK}.0.0" ]; then
+              "$SDKMANAGER" "build-tools;${COMPILE_SDK}.0.0" || true
+            fi
+          fi
+          BT_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$BT_DIR" ] || [ ! -x "$BT_DIR/apksigner" ] || [ ! -x "$BT_DIR/zipalign" ]; then
+            echo "::error::apksigner/zipalign not found in $BT_DIR"
+            exit 1
+          fi
+          echo "$BT_DIR" >> "$GITHUB_PATH"
+          echo "Added build-tools to PATH: $BT_DIR"
+
+      - name: Build Android ARM64 APK
+        run: pnpm exec tauri android build --apk --target aarch64 --ci
+
+      - name: Align, sign, and stage APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "=== Discovered APKs ==="
+          find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" -ls
+          RAW_APK="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | grep -i release | grep -iE 'aarch64|arm64' | head -n 1 || true)"
+          if [ -z "$RAW_APK" ]; then
+            RAW_APK="$(find src-tauri/gen/android/app/build/outputs/apk -type f -name "*.apk" | grep -i release | head -n 1 || true)"
+          fi
+          if [ -z "$RAW_APK" ]; then
+            echo "::error::No release APK found!"
+            exit 1
+          fi
+          echo "Selected RAW_APK=$RAW_APK"
+
+          mkdir -p dist/android-pkg
+          ALIGNED="/tmp/renpy-studio-aligned.apk"
+          OUT_APK="dist/android-pkg/RenPy-Studio-android-arm64.apk"
+
+          if [[ "$RAW_APK" == *"-unsigned.apk" ]]; then
+            zipalign -f -p 4 "$RAW_APK" "$ALIGNED"
+          else
+            cp "$RAW_APK" "$ALIGNED"
+          fi
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "Signing APK with repository ANDROID_KEYSTORE_BASE64 secret..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > /tmp/release.jks
+            apksigner sign \
+              --ks /tmp/release.jks \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+              --key-pass "pass:$ANDROID_KEY_PASSWORD" \
+              --out "$OUT_APK" \
+              "$ALIGNED"
+            rm -f /tmp/release.jks
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret configured; generating sideload signing keystore..."
+            keytool -genkeypair -v \
+              -keystore /tmp/sideload.jks \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 3650 \
+              -alias renpy_studio \
+              -storepass android \
+              -keypass android \
+              -dname "CN=RenPy Studio,OU=Tablet,O=afternoon917,C=KR"
+            apksigner sign \
+              --ks /tmp/sideload.jks \
+              --ks-key-alias renpy_studio \
+              --ks-pass pass:android \
+              --key-pass pass:android \
+              --out "$OUT_APK" \
+              "$ALIGNED"
+            rm -f /tmp/sideload.jks
+          fi
+
+          apksigner verify --verbose "$OUT_APK"
+          ls -lh "$OUT_APK"
+
+      - name: Upload Android ARM64 APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: renpy-gui-editor-android-arm64
+          path: dist/android-pkg/RenPy-Studio-android-arm64.apk

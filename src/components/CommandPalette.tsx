@@ -111,14 +111,19 @@ export function CommandPalette() {
         activePane,
         saveActiveFile: () => void editor.saveActiveFile(),
         newProject: () => editor.setNewProjectOpen(true),
+        openProjectHub: () => editor.setProjectHubOpen(true),
         openProjectSettings: () => editor.openExportModal("metadata"),
-        openExportGame: () => editor.openExportModal("sdk"),
+        openExportGame: () => editor.openExportModal(),
         openExportZip: () => editor.openExportModal("zip"),
         newScriptFile: () => editor.triggerSidebarAction("new-script"),
         newTranslationFile: () => editor.triggerSidebarAction("new-translation"),
         importImages: () => editor.triggerSidebarAction("import-image"),
         importAudio: () => editor.triggerSidebarAction("import-audio"),
         openFolder: () => {
+          if (!editor.runtimeCaps.can_pick_directory) {
+            editor.setProjectHubOpen(true);
+            return;
+          }
           void api.pickProjectFolder().then((p) => {
             if (p) void editor.openProjectPath(p);
           });

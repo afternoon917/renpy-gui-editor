@@ -1,35 +1,39 @@
 mod runner;
 
-use std::fs::{self, File};
-use std::io;
+use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::process::Command;
 use std::sync::Mutex;
 
 use renpy_editor_core::{
     apply_edit_patch, apply_project_gui_design as core_apply_gui_design, build_flow_graph,
-    decode_base64, evaluate_scene_state, import_project_font as core_import_project_font,
-    parse_script, read_project_build_config as core_read_build_config,
+    decode_base64, delete_managed_project as core_delete_managed_project, encode_base64,
+    evaluate_scene_state, export_project_zip_to_bytes, export_project_zip_to_file,
+    import_asset_bytes_to_project, import_font_bytes_to_project,
+    import_project_font as core_import_project_font, import_project_zip_bytes,
+    list_managed_projects as core_list_managed_projects, parse_script,
+    read_project_build_config as core_read_build_config,
     read_project_gui_design as core_read_gui_design, read_text_lossy, resolve_game_dir,
     restore_project_gui_backup as core_restore_gui_backup, sanitize_rel_path,
     scaffold_new_project, scan_project, strip_windows_verbatim_prefix, unique_dest_path,
     update_project_build_config as core_update_build_config, ApplyGuiDesignRequest,
-    ApplyGuiDesignResult, BlockEditPatch, FlowGraph, GuiDesignLoadResult, NewProjectOptions,
-    ProjectBuildConfig, ProjectIndex, SceneState, ScriptBlock,
+    ApplyGuiDesignResult, BlockEditPatch, FlowGraph, GuiDesignLoadResult, ImportedAssetByte,
+    ManagedProjectInfo, NewProjectOptions, ProjectBuildConfig, ProjectIndex, SceneState,
+    ScriptBlock,
 };
 use runner::{
-    clean_path_str, inspect_sdk_capabilities, list_dir_artifacts, run_sdk_generate_gui,
-    EditorSettings, ExportArtifactEntry, ExportGameRequest, RenpyRunner, SdkExportCapabilities,
-    ZipExportResult,
+    clean_path_str, list_dir_artifacts, EditorSettings, ExportArtifactEntry, ExportGameRequest,
+    RenpyRunner, SdkExportCapabilities, ZipExportResult,
 };
+#[cfg(not(target_os = "android"))]
+use runner::{inspect_sdk_capabilities, run_sdk_generate_gui};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
-use walkdir::WalkDir;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
 
 struct AppState {
     settings: Mutex<EditorSettings>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     runner: RenpyRunner,
 }
 
@@ -38,6 +42,24 @@ struct ScriptFilePayload {
     rel_path: String,
     content: String,
     blocks: Vec<ScriptBlock>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct RuntimeCapabilities {
+    platform: String,
+    is_mobile: bool,
+    can_run_renpy: bool,
+    can_pick_directory: bool,
+    can_open_explorer: bool,
+    projects_dir: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ZipBase64ExportResult {
+    file_name: String,
+    file_count: usize,
+    size_bytes: u64,
+    base64_zip: String,
 }
 
 fn settings_path(app: &AppHandle) -> Option<PathBuf> {
@@ -63,11 +85,149 @@ fn allow_project_assets(app: &AppHandle, root: &str) {
         .allow_directory(Path::new(root), true);
 }
 
+fn managed_projects_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("앱 데이터 경로를 확인할 수 없습니다: {e}"))?;
+    let dir = base.join("projects");
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("프로젝트 보관함 폴더를 생성할 수 없습니다: {e}"))?;
+    let cleaned = strip_windows_verbatim_prefix(&dir.canonicalize().unwrap_or(dir));
+    allow_project_assets(app, &cleaned.to_string_lossy());
+    Ok(cleaned)
+}
+
+#[tauri::command]
+fn get_runtime_capabilities(app: AppHandle) -> RuntimeCapabilities {
+    let is_mobile = cfg!(target_os = "android") || cfg!(target_os = "ios");
+    let platform = if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(target_os = "ios") {
+        "ios"
+    } else if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+    .to_string();
+    let projects_dir = managed_projects_dir(&app)
+        .ok()
+        .map(|p| p.to_string_lossy().to_string());
+
+    RuntimeCapabilities {
+        platform,
+        is_mobile,
+        can_run_renpy: !is_mobile,
+        can_pick_directory: !is_mobile,
+        can_open_explorer: !is_mobile,
+        projects_dir,
+    }
+}
+
+#[tauri::command]
+fn list_managed_projects(app: AppHandle) -> Result<Vec<ManagedProjectInfo>, String> {
+    let dir = managed_projects_dir(&app)?;
+    core_list_managed_projects(&dir)
+}
+
+#[tauri::command]
+fn import_project_zip(
+    app: AppHandle,
+    archive_name: String,
+    base64_zip: String,
+) -> Result<ProjectIndex, String> {
+    let dir = managed_projects_dir(&app)?;
+    let bytes = decode_base64(&base64_zip)?;
+    let index = import_project_zip_bytes(&dir, &archive_name, &bytes)?;
+    allow_project_assets(&app, &index.root_path);
+    Ok(index)
+}
+
+#[tauri::command]
+fn export_project_zip_base64(
+    project_root: String,
+    include_rpyc: bool,
+) -> Result<ZipBase64ExportResult, String> {
+    let (file_name, file_count, zip_bytes) =
+        export_project_zip_to_bytes(Path::new(&project_root), include_rpyc)?;
+    let size_bytes = zip_bytes.len() as u64;
+    let base64_zip = encode_base64(&zip_bytes);
+    Ok(ZipBase64ExportResult {
+        file_name,
+        file_count,
+        size_bytes,
+        base64_zip,
+    })
+}
+
+#[tauri::command]
+fn delete_managed_project(app: AppHandle, project_root: String) -> Result<(), String> {
+    let dir = managed_projects_dir(&app)?;
+    core_delete_managed_project(&dir, Path::new(&project_root))
+}
+
 #[tauri::command]
 fn open_project(app: AppHandle, path: String) -> Result<ProjectIndex, String> {
     let index = scan_project(Path::new(&path))?;
     allow_project_assets(&app, &index.root_path);
     Ok(index)
+}
+
+fn extract_sample_from_embedded_assets(app: &AppHandle) -> Option<PathBuf> {
+    let data_dir = app.path().app_data_dir().ok()?;
+    let target_dir = data_dir.join("sample-project");
+    let marker = target_dir.join(".sample-v1");
+    if marker.is_file() && target_dir.join("game").join("script.rpy").is_file() {
+        return Some(strip_windows_verbatim_prefix(
+            &target_dir.canonicalize().unwrap_or(target_dir),
+        ));
+    }
+
+    let resolver = app.asset_resolver();
+    let keys: Vec<String> = resolver
+        .iter()
+        .map(|(k, _)| k.to_string())
+        .filter(|k| {
+            let norm = k.trim_start_matches('/');
+            norm.starts_with("sample-project/") && norm != "sample-project/manifest.json"
+        })
+        .collect();
+    if keys.is_empty() {
+        return None;
+    }
+
+    let mut extracted = 0usize;
+    for key in keys {
+        let norm = key.trim_start_matches('/');
+        let Some(rel_raw) = norm.strip_prefix("sample-project/") else {
+            continue;
+        };
+        let Ok(clean_rel) = sanitize_rel_path(rel_raw) else {
+            continue;
+        };
+        // Fetch through AssetResolver::get so Brotli-compressed embedded assets are decompressed.
+        let Some(asset) = resolver.get(key.clone()) else {
+            continue;
+        };
+        let out_path = target_dir.join(&clean_rel);
+        if let Some(parent) = out_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if fs::write(&out_path, &asset.bytes).is_ok() {
+            extracted += 1;
+        }
+    }
+
+    if extracted == 0 || !target_dir.join("game").is_dir() {
+        return None;
+    }
+    let _ = fs::write(&marker, "v1\n");
+    Some(strip_windows_verbatim_prefix(
+        &target_dir.canonicalize().unwrap_or(target_dir),
+    ))
 }
 
 fn find_bundled_sample_dir(app: &AppHandle) -> Option<PathBuf> {
@@ -82,10 +242,12 @@ fn find_bundled_sample_dir(app: &AppHandle) -> Option<PathBuf> {
     }
     for cand in candidates {
         if cand.join("game").is_dir() {
-            return Some(strip_windows_verbatim_prefix(&cand.canonicalize().unwrap_or(cand)));
+            return Some(strip_windows_verbatim_prefix(
+                &cand.canonicalize().unwrap_or(cand),
+            ));
         }
     }
-    None
+    extract_sample_from_embedded_assets(app)
 }
 
 #[tauri::command]
@@ -225,6 +387,29 @@ fn import_asset_files(
 }
 
 #[tauri::command]
+fn import_asset_bytes(
+    app: AppHandle,
+    project_root: String,
+    target_subdir: String,
+    files: Vec<ImportedAssetByte>,
+) -> Result<ImportedAssetsResult, String> {
+    let (added, index) =
+        import_asset_bytes_to_project(Path::new(&project_root), &target_subdir, &files)?;
+    allow_project_assets(&app, &index.root_path);
+    Ok(ImportedAssetsResult { added, index })
+}
+
+#[tauri::command]
+fn import_font_bytes(
+    project_root: String,
+    file_name: String,
+    base64_data: String,
+) -> Result<String, String> {
+    let bytes = decode_base64(&base64_data)?;
+    import_font_bytes_to_project(Path::new(&project_root), &file_name, &bytes)
+}
+
+#[tauri::command]
 fn parse_script_content(content: String) -> Vec<ScriptBlock> {
     parse_script(&content)
 }
@@ -284,52 +469,87 @@ fn save_settings(
 
 #[tauri::command]
 fn run_renpy_project(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    project_root: String,
-    rust_accel_override: Option<bool>,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] app: AppHandle,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] state: State<'_, AppState>,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] project_root: String,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] rust_accel_override: Option<bool>,
 ) -> Result<(), String> {
-    let mut settings = state
-        .settings
-        .lock()
-        .map_err(|_| "설정 락 획득 실패")?
-        .clone();
-    if let Some(v) = rust_accel_override {
-        settings.rust_accel_enabled = v;
+    #[cfg(target_os = "android")]
+    {
+        return Err(
+            "Android 태블릿 버전에서는 Ren'Py 게임 직접 실행을 지원하지 않습니다. ZIP 백업 후 Windows PC에서 실행해 주세요."
+                .to_string(),
+        );
     }
-    state.runner.launch(app, &settings, &project_root, None)
+    #[cfg(not(target_os = "android"))]
+    {
+        let mut settings = state
+            .settings
+            .lock()
+            .map_err(|_| "설정 락 획득 실패")?
+            .clone();
+        if let Some(v) = rust_accel_override {
+            settings.rust_accel_enabled = v;
+        }
+        state.runner.launch(app, &settings, &project_root, None)
+    }
 }
 
 #[tauri::command]
 fn lint_renpy_project(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    project_root: String,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] app: AppHandle,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] state: State<'_, AppState>,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] project_root: String,
 ) -> Result<(), String> {
-    let settings = state
-        .settings
-        .lock()
-        .map_err(|_| "설정 락 획득 실패")?
-        .clone();
-    state
-        .runner
-        .launch(app, &settings, &project_root, Some("lint"))
+    #[cfg(target_os = "android")]
+    {
+        return Err(
+            "Android 태블릿 버전에서는 Ren'Py Lint CLI를 지원하지 않습니다. ZIP 백업 후 Windows PC에서 검사해 주세요."
+                .to_string(),
+        );
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let settings = state
+            .settings
+            .lock()
+            .map_err(|_| "설정 락 획득 실패")?
+            .clone();
+        state
+            .runner
+            .launch(app, &settings, &project_root, Some("lint"))
+    }
 }
 
 #[tauri::command]
-fn stop_renpy_project(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    state.runner.stop(&app)
+fn stop_renpy_project(
+    #[cfg_attr(target_os = "android", allow(unused_variables))] app: AppHandle,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] state: State<'_, AppState>,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        Ok(())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        state.runner.stop(&app)
+    }
 }
 
 #[tauri::command]
 fn create_new_project(
     app: AppHandle,
-    state: State<'_, AppState>,
-    options: NewProjectOptions,
-    use_sdk_generate_gui: bool,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] state: State<'_, AppState>,
+    mut options: NewProjectOptions,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] use_sdk_generate_gui: bool,
 ) -> Result<ProjectIndex, String> {
+    if cfg!(target_os = "android") || options.parent_dir.trim().is_empty() {
+        let dir = managed_projects_dir(&app)?;
+        options.parent_dir = dir.to_string_lossy().to_string();
+    }
     let sample_dir = find_bundled_sample_dir(&app);
     let index = scaffold_new_project(&options, sample_dir.as_deref())?;
+    #[cfg(not(target_os = "android"))]
     if use_sdk_generate_gui {
         let settings = state
             .settings
@@ -357,53 +577,56 @@ fn save_project_build_config(
 
 #[tauri::command]
 fn inspect_export_sdk(
-    state: State<'_, AppState>,
-    sdk_path_override: Option<String>,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] state: State<'_, AppState>,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] sdk_path_override: Option<String>,
 ) -> Result<SdkExportCapabilities, String> {
-    let settings = state
-        .settings
-        .lock()
-        .map_err(|_| "설정 락 획득 실패")?
-        .clone();
-    Ok(inspect_sdk_capabilities(
-        &settings,
-        sdk_path_override.as_deref(),
-    ))
+    #[cfg(target_os = "android")]
+    {
+        return Ok(SdkExportCapabilities {
+            sdk_root: None,
+            cli_executable: None,
+            can_distribute_desktop: false,
+            has_web_support: false,
+            has_android_support: false,
+            summary: "Android 태블릿 버전에서는 Ren'Py SDK 배포판 빌드를 실행할 수 없습니다. '소스 ZIP 내보내기'로 백업 후 Windows PC에서 빌드해 주세요.".to_string(),
+        });
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let settings = state
+            .settings
+            .lock()
+            .map_err(|_| "설정 락 획득 실패")?
+            .clone();
+        Ok(inspect_sdk_capabilities(
+            &settings,
+            sdk_path_override.as_deref(),
+        ))
+    }
 }
 
 #[tauri::command]
 fn export_renpy_game(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    request: ExportGameRequest,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] app: AppHandle,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] state: State<'_, AppState>,
+    #[cfg_attr(target_os = "android", allow(unused_variables))] request: ExportGameRequest,
 ) -> Result<(), String> {
-    let settings = state
-        .settings
-        .lock()
-        .map_err(|_| "설정 락 획득 실패")?
-        .clone();
-    state.runner.launch_export_pipeline(app, &settings, request)
-}
-
-fn should_skip_zip_entry(entry: &walkdir::DirEntry, root: &Path, include_rpyc: bool) -> bool {
-    if entry.path() == root {
-        return false;
-    }
-    let name = entry.file_name().to_string_lossy();
-    let lower = name.to_lowercase();
-    if entry.file_type().is_dir() {
-        return matches!(
-            lower.as_str(),
-            ".git" | "cache" | "saves" | "tmp" | "__pycache__" | "gui-backup"
+    #[cfg(target_os = "android")]
+    {
+        return Err(
+            "Android 태블릿 버전에서는 SDK 배포판 빌드를 지원하지 않습니다. 소스 ZIP으로 내보낸 뒤 Windows PC에서 빌드해 주세요."
+                .to_string(),
         );
     }
-    if lower.ends_with(".bak") || lower.ends_with('~') {
-        return true;
+    #[cfg(not(target_os = "android"))]
+    {
+        let settings = state
+            .settings
+            .lock()
+            .map_err(|_| "설정 락 획득 실패")?
+            .clone();
+        state.runner.launch_export_pipeline(app, &settings, request)
     }
-    if !include_rpyc && (lower.ends_with(".rpyc") || lower.ends_with(".rpyb")) {
-        return true;
-    }
-    false
 }
 
 #[tauri::command]
@@ -412,67 +635,9 @@ fn export_project_zip(
     dest_zip_path: String,
     include_rpyc: bool,
 ) -> Result<ZipExportResult, String> {
-    let (root, _) = resolve_game_dir(Path::new(&project_root))?;
-    let root_canon = strip_windows_verbatim_prefix(&root.canonicalize().unwrap_or_else(|_| root.clone()));
     let dest = clean_path_str(&dest_zip_path);
-    if let Some(parent) = dest.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("저장 폴더를 생성할 수 없습니다: {e}"))?;
-        }
-    }
-    let dest_canon = {
-        let parent_canon = dest
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .and_then(|p| p.canonicalize().ok())
-            .map(|p| strip_windows_verbatim_prefix(&p));
-        match (parent_canon, dest.file_name()) {
-            (Some(p), Some(n)) => p.join(n),
-            _ => dest.clone(),
-        }
-    };
-
-    let zip_file = File::create(&dest).map_err(|e| format!("ZIP 파일을 만들 수 없습니다: {e}"))?;
-    let mut writer = ZipWriter::new(zip_file);
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-    let prefix = root_canon
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("renpy_project");
-
-    let mut file_count = 0usize;
-    for entry in WalkDir::new(&root_canon)
-        .into_iter()
-        .filter_entry(|e| !should_skip_zip_entry(e, &root_canon, include_rpyc))
-        .filter_map(|e| e.ok())
-    {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let path = entry.path();
-        let path_canon = strip_windows_verbatim_prefix(&path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
-        if path_canon == dest_canon {
-            continue;
-        }
-        let rel = path
-            .strip_prefix(&root_canon)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let zip_name = format!("{prefix}/{rel}");
-        writer
-            .start_file(&zip_name, options)
-            .map_err(|e| format!("ZIP 항목 생성 실패 ({zip_name}): {e}"))?;
-        let mut src = File::open(path).map_err(|e| format!("파일 열기 실패 ({rel}): {e}"))?;
-        io::copy(&mut src, &mut writer).map_err(|e| format!("ZIP 쓰기 실패 ({rel}): {e}"))?;
-        file_count += 1;
-    }
-
-    writer
-        .finish()
-        .map_err(|e| format!("ZIP 마무리 실패: {e}"))?;
-    let size_bytes = fs::metadata(&dest).map(|m| m.len()).unwrap_or(0);
+    let (file_count, size_bytes) =
+        export_project_zip_to_file(Path::new(&project_root), &dest, include_rpyc)?;
     Ok(ZipExportResult {
         output_path: dest.to_string_lossy().to_string(),
         file_count,
@@ -487,38 +652,47 @@ fn list_export_artifacts(dest_dir: String) -> Result<Vec<ExportArtifactEntry>, S
 }
 
 #[tauri::command]
-fn open_path_in_explorer(path: String) -> Result<(), String> {
-    let raw = clean_path_str(&path);
-    if !raw.exists() {
-        return Err(format!("경로가 존재하지 않습니다: {}", raw.display()));
-    }
-    let dir = if raw.is_file() {
-        raw.parent().unwrap_or(&raw).to_path_buf()
-    } else {
-        raw
-    };
-    #[cfg(windows)]
+fn open_path_in_explorer(
+    #[cfg_attr(target_os = "android", allow(unused_variables))] path: String,
+) -> Result<(), String> {
+    #[cfg(target_os = "android")]
     {
-        Command::new("explorer.exe")
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| format!("탐색기 열기 실패: {e}"))?;
+        return Err("Android에서는 시스템 파일 탐색기 열기를 지원하지 않습니다.".to_string());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "android"))]
     {
-        Command::new("open")
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| format!("Finder 열기 실패: {e}"))?;
+        let raw = clean_path_str(&path);
+        if !raw.exists() {
+            return Err(format!("경로가 존재하지 않습니다: {}", raw.display()));
+        }
+        let dir = if raw.is_file() {
+            raw.parent().unwrap_or(&raw).to_path_buf()
+        } else {
+            raw
+        };
+        #[cfg(windows)]
+        {
+            Command::new("explorer.exe")
+                .arg(&dir)
+                .spawn()
+                .map_err(|e| format!("탐색기 열기 실패: {e}"))?;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            Command::new("open")
+                .arg(&dir)
+                .spawn()
+                .map_err(|e| format!("Finder 열기 실패: {e}"))?;
+        }
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        {
+            Command::new("xdg-open")
+                .arg(&dir)
+                .spawn()
+                .map_err(|e| format!("폴더 열기 실패: {e}"))?;
+        }
+        Ok(())
     }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    {
-        Command::new("xdg-open")
-            .arg(&dir)
-            .spawn()
-            .map_err(|e| format!("폴더 열기 실패: {e}"))?;
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -576,12 +750,19 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_runtime_capabilities,
+            list_managed_projects,
+            import_project_zip,
+            export_project_zip_base64,
+            delete_managed_project,
             open_project,
             open_sample_project,
             read_script_file,
             save_script_file,
             create_script_file,
             import_asset_files,
+            import_asset_bytes,
+            import_font_bytes,
             parse_script_content,
             apply_block_edit,
             compute_scene_state,

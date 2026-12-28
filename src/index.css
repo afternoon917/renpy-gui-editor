@@ -77,6 +77,7 @@
   body,
   #root {
     height: 100%;
+    height: 100dvh;
     width: 100%;
     margin: 0;
     padding: 0;
@@ -84,6 +85,11 @@
     font-size: 12px;
     color: var(--ui-text);
     background-color: var(--ui-bg);
+  }
+
+  #root {
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
 
   p,
@@ -1038,3 +1044,24 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 @container pane (max-width: 300px) {
   [data-block-idx] > div:last-child { display:none; }
 }
+
+.touch-only-action { display: none; }
+
+@media (pointer: coarse) {
+  .ui-splitter-vertical { width: 14px; }
+  .ui-splitter-vertical::before { width: 2px; border-radius: 999px; }
+  .ui-splitter-horizontal { height: 14px; }
+  .ui-splitter-horizontal::before { height: 2px; border-radius: 999px; }
+
+  .studio-toolbar button.win98-btn-compact { min-height: 34px !important; padding-inline: 10px; }
+  .win98-btn-compact { min-height: 30px; }
+  .ui-pane-header { height: 34px; }
+  .ui-pane-header button.ui-pane-hdr-btn {
+    width: 30px; height: 30px; min-height: 30px; min-width: 30px;
+  }
+  [data-block-idx] { min-height: 36px; }
+  [data-block-idx][aria-selected="true"] .block-row-actions { display: flex !important; }
+  .block-row-actions button.win98-btn-compact { min-height: 26px !important; min-width: 26px; }
+  .touch-only-action { display: inline-flex; }
+}
+

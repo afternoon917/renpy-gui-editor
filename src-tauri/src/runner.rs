@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
+
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};

@@ -43,6 +43,7 @@ export function NewProjectModal() {
   const setNewProjectOpen = useEditorStore((s) => s.setNewProjectOpen);
   const createNewProject = useEditorStore((s) => s.createNewProject);
   const settings = useEditorStore((s) => s.settings);
+  const runtimeCaps = useEditorStore((s) => s.runtimeCaps);
   const announce = useUiOverlayStore((s) => s.announce);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -96,6 +97,7 @@ export function NewProjectModal() {
   if (!newProjectOpen) return null;
 
   const isDesktop = api.isTauri();
+  const canPickDir = isDesktop && runtimeCaps.can_pick_directory;
 
   const onTitleChange = (val: string) => {
     setGameTitle(val);
@@ -143,7 +145,7 @@ export function NewProjectModal() {
       setError(buildError);
       return;
     }
-    if (isDesktop && !parentDir.trim()) {
+    if (canPickDir && !parentDir.trim()) {
       setError("저장 위치(상위 폴더)를 선택해 주세요.");
       return;
     }
@@ -155,7 +157,7 @@ export function NewProjectModal() {
     setError(null);
     setBusy(true);
     const opts: NewProjectOptions = {
-      parent_dir: isDesktop ? parentDir.trim() : "/browser-projects",
+      parent_dir: canPickDir ? parentDir.trim() : runtimeCaps.projects_dir ?? "/browser-projects",
       folder_name: folderName.trim(),
       game_title: gameTitle.trim(),
       build_name: buildName.trim(),
@@ -170,9 +172,9 @@ export function NewProjectModal() {
       has_music: hasMusic,
       has_voice: hasVoice,
       about_text: aboutText,
-      custom_font_path: customFontPath,
+      custom_font_path: canPickDir ? customFontPath : null,
     };
-    const ok = await createNewProject(opts, sdkReady && useSdkGenerateGui);
+    const ok = await createNewProject(opts, canPickDir && sdkReady && useSdkGenerateGui);
     setBusy(false);
     if (ok) {
       announce(`새 프로젝트 생성됨: ${opts.game_title}`);
@@ -217,7 +219,12 @@ export function NewProjectModal() {
         <div className="window-body p-3 flex-1 overflow-y-auto min-h-0 text-[11px] space-y-3">
           {!isDesktop && (
             <div className="win98-inset px-2.5 py-1.5 text-[10.5px] ui-tip">
-              브라우저 미리보기 모드에서는 메모리 내 가상 프로젝트로 생성됩니다. 실제 폴더 생성·폰트 복사는 Windows 데스크톱 앱(.exe)에서 동작합니다.
+              브라우저 미리보기 모드에서는 메모리 내 가상 프로젝트로 생성됩니다. 실제 폴더 생성·폰트 복사는 Windows 데스크톱 앱(.exe) 또는 Android 태블릿 앱에서 동작합니다.
+            </div>
+          )}
+          {runtimeCaps.is_mobile && (
+            <div className="win98-inset px-2.5 py-1.5 text-[10.5px] ui-tip">
+              Android 태블릿에서는 앱 내장 <b>프로젝트 보관함</b>에 자동 저장됩니다. 작업 완료 후 ZIP으로 백업해 Windows PC로 옮길 수 있습니다.
             </div>
           )}
 
@@ -286,7 +293,7 @@ export function NewProjectModal() {
                   </label>
                 </div>
 
-                {isDesktop && (
+                {canPickDir && (
                   <label className="block space-y-0.5">
                     <span className="font-semibold">저장 위치 (상위 폴더)</span>
                     <div className="flex items-center gap-1">
@@ -452,7 +459,7 @@ export function NewProjectModal() {
                   </label>
                 </div>
 
-                {isDesktop && (
+                {canPickDir && (
                   <div className="space-y-1 pt-0.5">
                     <div className="flex items-center gap-1.5">
                       <span className="font-semibold shrink-0">커스텀 폰트:</span>

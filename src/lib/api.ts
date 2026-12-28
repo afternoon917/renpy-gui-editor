@@ -26,18 +26,94 @@ import type {
   ExportGameRequest,
   FlowGraph,
   GuiDesignLoadResult,
+  ManagedProjectInfo,
   NewProjectOptions,
   ProjectBuildConfig,
   ProjectIndex,
+  RuntimeCapabilities,
   SceneState,
   ScriptFilePayload,
   ScriptSummary,
   SdkExportCapabilities,
+  ZipBase64ExportResult,
   ZipExportResult,
 } from "./types";
 
 export const isTauri = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+const DEFAULT_WEB_CAPABILITIES: RuntimeCapabilities = {
+  platform: "web",
+  is_mobile: false,
+  can_run_renpy: false,
+  can_pick_directory: false,
+  can_open_explorer: false,
+  projects_dir: null,
+};
+
+let cachedRuntimeCaps: RuntimeCapabilities | null = null;
+
+export async function getRuntimeCapabilities(): Promise<RuntimeCapabilities> {
+  if (!isTauri()) {
+    cachedRuntimeCaps = DEFAULT_WEB_CAPABILITIES;
+    return DEFAULT_WEB_CAPABILITIES;
+  }
+  try {
+    const caps = await invoke<RuntimeCapabilities>("get_runtime_capabilities");
+    cachedRuntimeCaps = caps;
+    return caps;
+  } catch {
+    const fallback: RuntimeCapabilities = {
+      platform: "desktop",
+      is_mobile: false,
+      can_run_renpy: true,
+      can_pick_directory: true,
+      can_open_explorer: true,
+      projects_dir: null,
+    };
+    cachedRuntimeCaps = fallback;
+    return fallback;
+  }
+}
+
+export function isMobileRuntime(): boolean {
+  return Boolean(cachedRuntimeCaps?.is_mobile);
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+export async function fileToBase64(file: File): Promise<string> {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  return bytesToBase64(buf);
+}
+
+export function base64ToBlob(b64: string, mime: string): Blob {
+  const clean = b64.includes(";base64,") ? b64.slice(b64.indexOf(";base64,") + 8) : b64;
+  const bin = atob(clean);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    out[i] = bin.charCodeAt(i);
+  }
+  return new Blob([out], { type: mime });
+}
+
+export function triggerBlobDownload(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+}
 
 // Browser preview in-memory virtual FS backed by public/sample-project/
 const browserFiles = new Map<string, string>();
@@ -750,7 +826,7 @@ export async function downloadBlobOrSave(
   filterName: string,
   extensions: string[],
 ): Promise<string | null> {
-  if (isTauri()) {
+  if (isTauri() && !isMobileRuntime()) {
     const dest = await saveDialog({
       title: `${filterName} 저장`,
       defaultPath: defaultFileName,
@@ -758,22 +834,114 @@ export async function downloadBlobOrSave(
     });
     if (!dest) return null;
     const buf = new Uint8Array(await blob.arrayBuffer());
-    let bin = "";
-    const chunk = 0x8000;
-    for (let i = 0; i < buf.length; i += chunk) {
-      bin += String.fromCharCode(...buf.subarray(i, i + chunk));
-    }
-    await writeBinaryFile(dest, btoa(bin));
+    await writeBinaryFile(dest, bytesToBase64(buf));
     return dest;
   }
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = defaultFileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+  triggerBlobDownload(blob, defaultFileName);
   return defaultFileName;
 }
+
+// ---------------------------------------------------------------------------
+// Managed Project Hub & Mobile Byte-Based Import/Export Helpers
+// ---------------------------------------------------------------------------
+
+export async function listManagedProjects(): Promise<ManagedProjectInfo[]> {
+  if (isTauri()) {
+    return invoke<ManagedProjectInfo[]>("list_managed_projects");
+  }
+  if (!browserIndex) return [];
+  return [
+    {
+      name: browserIndex.name,
+      folder_name: browserIndex.root_path.split("/").filter(Boolean).pop() || "sample-project",
+      root_path: browserIndex.root_path,
+      script_count: browserIndex.scripts.length,
+      image_count: browserIndex.images.filter((i) => !i.is_gui).length,
+      audio_count: browserIndex.audio.length,
+      updated_epoch: Math.floor(Date.now() / 1000),
+    },
+  ];
+}
+
+export async function importProjectZipFile(file: File): Promise<ProjectIndex> {
+  if (!isTauri()) {
+    throw new Error("브라우저 미리보기 모드에서는 ZIP 프로젝트 가져오기를 지원하지 않습니다. 태블릿 APK 또는 Windows 데스크톱 앱에서 이용해 주세요.");
+  }
+  const base64Zip = await fileToBase64(file);
+  return invoke<ProjectIndex>("import_project_zip", {
+    archiveName: file.name,
+    base64Zip,
+  });
+}
+
+export async function deleteManagedProject(projectRoot: string): Promise<void> {
+  if (!isTauri()) {
+    throw new Error("브라우저 미리보기 세션에서는 프로젝트를 삭제할 수 없습니다.");
+  }
+  return invoke("delete_managed_project", { projectRoot });
+}
+
+export async function exportProjectZipDownload(
+  projectRoot: string,
+  defaultFileName: string,
+  includeRpyc: boolean,
+): Promise<ZipExportResult> {
+  if (isTauri() && isMobileRuntime()) {
+    const res = await invoke<ZipBase64ExportResult>("export_project_zip_base64", {
+      projectRoot,
+      includeRpyc,
+    });
+    const blob = base64ToBlob(res.base64_zip, "application/zip");
+    const fileName = defaultFileName.trim() || res.file_name;
+    triggerBlobDownload(blob, fileName);
+    return {
+      output_path: fileName,
+      file_count: res.file_count,
+      size_bytes: res.size_bytes,
+    };
+  }
+  if (isTauri()) {
+    const picked = await pickSaveZipPath(defaultFileName);
+    if (!picked) {
+      throw new Error("__CANCELLED__");
+    }
+    return exportProjectZip(projectRoot, picked, includeRpyc);
+  }
+  return exportProjectZip(projectRoot, defaultFileName, includeRpyc);
+}
+
+export async function importAssetFilesFromBlobs(
+  projectRoot: string,
+  kind: "image" | "audio",
+  targetSubdir: string,
+  files: File[],
+): Promise<{ added: string[]; index: ProjectIndex }> {
+  if (isTauri()) {
+    const encoded = await Promise.all(
+      files.map(async (f) => ({
+        file_name: f.name,
+        base64_data: await fileToBase64(f),
+      })),
+    );
+    return invoke<{ added: string[]; index: ProjectIndex }>("import_asset_bytes", {
+      projectRoot,
+      targetSubdir,
+      files: encoded,
+    });
+  }
+  return importBrowserFiles(files, kind, targetSubdir);
+}
+
+export async function importProjectFontFile(projectRoot: string, file: File): Promise<string> {
+  if (isTauri()) {
+    const base64Data = await fileToBase64(file);
+    return invoke<string>("import_font_bytes", {
+      projectRoot,
+      fileName: file.name,
+      base64Data,
+    });
+  }
+  return importProjectFont(projectRoot, file.name);
+}
+
 

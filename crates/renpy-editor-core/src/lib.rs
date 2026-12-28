@@ -5,6 +5,7 @@ pub mod parser;
 pub mod project;
 pub mod project_ops;
 pub mod scene_state;
+pub mod workspace_ops;
 
 pub use graph::build_flow_graph;
 pub use gui_ops::*;
@@ -16,6 +17,7 @@ pub use project::{
 };
 pub use project_ops::*;
 pub use scene_state::evaluate_scene_state;
+pub use workspace_ops::*;
 
 #[cfg(test)]
 mod tests {
@@ -445,6 +447,119 @@ label start:
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&src_dir);
     }
+
+    #[test]
+    fn test_workspace_zip_roundtrip_list_and_delete() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("renpy_studio_ws_{nanos}"));
+        let src = base.join("src_proj");
+        let hub = base.join("hub");
+        fs::create_dir_all(src.join("game/images")).unwrap();
+        fs::create_dir_all(src.join(".renpy-studio/gui-backup")).unwrap();
+        fs::write(src.join("game/script.rpy"), "label start:\n    \"Hello\"\n").unwrap();
+        fs::write(src.join("game/script.rpyc"), b"compiled").unwrap();
+        fs::write(src.join("game/images/bg test.png"), b"PNG").unwrap();
+        fs::write(src.join(".renpy-studio/gui-backup/manifest.json"), "{}").unwrap();
+
+        // Export to bytes (exclude .rpyc and gui-backup)
+        let (fname, count, zip_bytes) = export_project_zip_to_bytes(&src, false).unwrap();
+        assert_eq!(fname, "src_proj-source.zip");
+        assert_eq!(count, 2);
+
+        // Export to file
+        let out_zip = base.join("out.zip");
+        let (fcount, fsize) = export_project_zip_to_file(&src, &out_zip, true).unwrap();
+        assert_eq!(fcount, 3);
+        assert!(fsize > 0);
+
+        // Base64 roundtrip
+        let encoded = encode_base64(&zip_bytes);
+        assert_eq!(decode_base64(&encoded).unwrap(), zip_bytes);
+
+        // Import twice -> second gets unique folder name
+        let idx1 = import_project_zip_bytes(&hub, &fname, &zip_bytes).unwrap();
+        let idx2 = import_project_zip_bytes(&hub, &fname, &zip_bytes).unwrap();
+        assert_ne!(idx1.root_path, idx2.root_path);
+        assert_eq!(idx1.scripts.len(), 1);
+        assert_eq!(idx1.images.len(), 1);
+
+        let listed = list_managed_projects(&hub).unwrap();
+        assert_eq!(listed.len(), 2);
+
+        // Safe delete outside hub must fail
+        assert!(delete_managed_project(&hub, &src).is_err());
+        assert!(src.exists());
+
+        // Safe delete inside hub succeeds
+        delete_managed_project(&hub, std::path::Path::new(&idx1.root_path)).unwrap();
+        assert_eq!(list_managed_projects(&hub).unwrap().len(), 1);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_workspace_zip_rejects_zip_slip() {
+        use std::io::{Cursor, Write};
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let base = std::env::temp_dir().join(format!("renpy_studio_slip_{nanos}"));
+        let hub = base.join("hub");
+
+        let mut cursor = Cursor::new(Vec::<u8>::new());
+        {
+            let mut w = ZipWriter::new(&mut cursor);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            w.start_file("../escape/script.rpy", opts).unwrap();
+            w.write_all(b"label start:\n    return\n").unwrap();
+            w.finish().unwrap();
+        }
+        let res = import_project_zip_bytes(&hub, "evil.zip", &cursor.into_inner());
+        assert!(res.is_err());
+        assert!(!base.join("escape").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_workspace_import_asset_and_font_bytes() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("renpy_studio_bytes_{nanos}"));
+        fs::create_dir_all(dir.join("game")).unwrap();
+        fs::write(dir.join("game/script.rpy"), "label start:\n    return\n").unwrap();
+
+        let (added, idx) = import_asset_bytes_to_project(
+            &dir,
+            "images",
+            &[ImportedAssetByte {
+                file_name: "hero.png".to_string(),
+                base64_data: encode_base64(b"FAKEPNG"),
+            }],
+        )
+        .unwrap();
+        assert_eq!(added, vec!["images/hero.png"]);
+        assert_eq!(idx.images.len(), 1);
+
+        // Reject unsupported asset extension
+        assert!(import_asset_bytes_to_project(
+            &dir,
+            "images",
+            &[ImportedAssetByte {
+                file_name: "bad.exe".to_string(),
+                base64_data: encode_base64(b"MZ"),
+            }],
+        )
+        .is_err());
+
+        // Import font bytes
+        let font_rel = import_font_bytes_to_project(&dir, "TestFont.otf", b"OTFDATA").unwrap();
+        assert_eq!(font_rel, "fonts/TestFont.otf");
+        assert!(dir.join("game/fonts/TestFont.otf").is_file());
+        assert!(import_font_bytes_to_project(&dir, "bad.txt", b"NO").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
+
 
 

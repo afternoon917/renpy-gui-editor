@@ -180,6 +180,39 @@ export const BUILTIN_PRESETS: BuiltinLayoutPreset[] = [
       ],
     }),
   },
+  {
+    id: "tablet-16x10",
+    name: "태블릿 16:10",
+    shortName: "태블릿",
+    description: "16:10 안드로이드 태블릿 가로 화면 최적화 — 블록/코드 탭 전환 + 넓은 프리뷰·인스펙터",
+    summary: "탐색기(21%) | 프리뷰·타임라인·탭[블록,코드](53%) | 인스펙터(26%)",
+    build: () => ({
+      type: "split",
+      id: "tablet-root",
+      direction: "row",
+      sizes: [21, 53, 26],
+      children: [
+        { type: "leaf", id: "tablet-sidebar", pane: "sidebar" },
+        {
+          type: "split",
+          id: "tablet-center",
+          direction: "column",
+          sizes: [35, 14, 51],
+          children: [
+            { type: "leaf", id: "tablet-preview", pane: "preview" },
+            { type: "leaf", id: "tablet-timeline", pane: "timeline" },
+            {
+              type: "tabs",
+              id: "tablet-tabs",
+              panes: ["blocks", "code"],
+              activePane: "blocks",
+            },
+          ],
+        },
+        { type: "leaf", id: "tablet-inspector", pane: "inspector" },
+      ],
+    }),
+  },
 ];
 
 export function getBuiltinPreset(id: string): BuiltinLayoutPreset | undefined {

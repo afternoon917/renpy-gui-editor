@@ -25,6 +25,7 @@ export function SettingsModal() {
     settingsTab,
     setSettingsTab,
     settings,
+    runtimeCaps,
     updateSettings,
     uiTheme,
     setUiTheme,
@@ -281,7 +282,7 @@ export function SettingsModal() {
               {/* Built-in Layout Presets */}
               <fieldset className="p-2.5 space-y-2">
                 <legend className="flex items-center gap-1">
-                  <SilkIcon name="layout" size={12} /> 내장 레이아웃 프리셋 (5종)
+                  <SilkIcon name="layout" size={12} /> 내장 레이아웃 프리셋 ({BUILTIN_PRESETS.length}종)
                 </legend>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {BUILTIN_PRESETS.map((p) => {
@@ -428,6 +429,14 @@ export function SettingsModal() {
 
           {settingsTab === "engine" && (
             <div id="settings-panel-engine" role="tabpanel" aria-labelledby="settings-tab-engine" className="space-y-3">
+              {runtimeCaps.is_mobile && (
+                <div className="win98-inset px-2.5 py-2 text-[10.5px] ui-tip space-y-0.5">
+                  <div className="font-bold">Android 태블릿 실행 환경 안내</div>
+                  <p>
+                    스크립트 파싱·장면 프리뷰·플로우차트·GUI 디자인 컴파일은 태블릿 내장 <b>Rust 코어 엔진</b>으로 네이티브 실행됩니다. 실제 Ren&apos;Py 게임 실행(F5), Lint 검사 및 배포판 빌드는 ZIP으로 백업 후 Windows PC에서 실행해 주세요.
+                  </p>
+                </div>
+              )}
               <fieldset className="p-2.5 space-y-2">
                 <legend>실행 엔진 모드</legend>
                 <div className="field-row">

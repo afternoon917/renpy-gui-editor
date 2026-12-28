@@ -18,11 +18,12 @@ export function formatScalePct(scale: number): string {
 }
 
 /**
- * Returns the active CSS zoom factor for coordinate compensation in browser fallback mode.
- * In Tauri native WebView2 zoom mode, returns 1 because client coordinates are already scaled natively.
+ * Returns the active CSS zoom factor for coordinate compensation in CSS zoom fallback mode
+ * (browser preview or Android Tauri where native WebView setZoom is unavailable).
+ * In desktop Tauri native WebView2 zoom mode, style.zoom is cleared so this returns 1.
  */
 export function getCssZoomFactor(): number {
-  if (typeof document === "undefined" || isTauri()) return 1;
+  if (typeof document === "undefined") return 1;
   const raw = parseFloat(document.documentElement.style.zoom);
   return Number.isFinite(raw) && raw > 0 ? raw : 1;
 }

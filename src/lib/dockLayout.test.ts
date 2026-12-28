@@ -14,8 +14,8 @@ import { BUILTIN_PRESETS } from "./dockPresets";
 import { clampUiScale, formatScalePct, UI_SCALE_MAX, UI_SCALE_MIN } from "./uiScale";
 
 describe("modular dock layout engine", () => {
-  it("validates all 5 built-in presets cleanly with no duplicate panes", () => {
-    expect(BUILTIN_PRESETS).toHaveLength(5);
+  it("validates all 6 built-in presets cleanly with no duplicate panes", () => {
+    expect(BUILTIN_PRESETS).toHaveLength(6);
     for (const preset of BUILTIN_PRESETS) {
       const tree = preset.build();
       const validated = validateDockTree(tree);

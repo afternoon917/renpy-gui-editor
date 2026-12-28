@@ -33,6 +33,7 @@ export function ExportGameModal() {
     setExportModalOpen,
     setExportModalTab,
     settings,
+    runtimeCaps,
     updateSettings,
     exportRunning,
     exportArtifacts,
@@ -140,7 +141,8 @@ export function ExportGameModal() {
 
   if (!exportModalOpen) return null;
 
-  const isDesktop = api.isTauri();
+  const isDesktop = api.isTauri() && runtimeCaps.can_pick_directory;
+  const canOpenExplorer = api.isTauri() && runtimeCaps.can_open_explorer;
   const canWeb = Boolean(sdkCaps?.can_distribute_desktop && sdkCaps.has_web_support);
   const canAndroid = Boolean(
     sdkCaps?.can_distribute_desktop && sdkCaps.has_android_support && config?.has_android_config,
@@ -257,20 +259,17 @@ export function ExportGameModal() {
     const ver = (config?.version || "1.0").trim().replace(/[^\w.-]/g, "_") || "1.0";
     const defaultName = `${baseName}-${ver}-source.zip`;
 
-    let targetPath = defaultName;
-    if (isDesktop) {
-      const picked = await api.pickSaveZipPath(defaultName);
-      if (!picked) return;
-      targetPath = picked;
-    }
     setZipBusy(true);
     try {
-      const res = await api.exportProjectZip(projectIndex.root_path, targetPath, includeRpyc);
+      const res = await api.exportProjectZipDownload(projectIndex.root_path, defaultName, includeRpyc);
       setZipResult(res);
       setStatus(`소스 ZIP 생성 완료: ${res.file_count}개 파일 (${formatFileSize(res.size_bytes)})`);
       announce("프로젝트 소스 ZIP 내보내기 완료");
     } catch (e) {
-      setZipErr(String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg !== "__CANCELLED__") {
+        setZipErr(msg);
+      }
     } finally {
       setZipBusy(false);
     }
@@ -337,6 +336,21 @@ export function ExportGameModal() {
           {/* TAB 1: SDK Distribution Build */}
           {projectIndex && exportModalTab === "sdk" && (
             <div id="export-panel-sdk" role="tabpanel" aria-labelledby="export-tab-sdk" className="space-y-3">
+              {runtimeCaps.is_mobile && (
+                <div className="win98-inset px-2.5 py-2 text-[10.5px] ui-tip space-y-1">
+                  <div className="font-bold">PC 전용 기능 안내</div>
+                  <p>
+                    Android 태블릿에서는 공식 Ren&apos;Py SDK 배포판 빌드를 실행할 수 없습니다. <b>소스 ZIP 내보내기</b> 탭에서 백업한 뒤 Windows PC에서 빌드해 주세요.
+                  </p>
+                  <button
+                    type="button"
+                    className="win98-btn-compact win98-btn-primary !min-h-[22px] text-[10px]"
+                    onClick={() => setExportModalTab("zip")}
+                  >
+                    소스 ZIP 내보내기로 이동
+                  </button>
+                </div>
+              )}
               {/* Metadata summary & warnings */}
               {config && (
                 <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 win98-inset text-[10.5px]">
@@ -621,7 +635,7 @@ export function ExportGameModal() {
                           ))}
                         </div>
                       )}
-                      {isDesktop && exportLastResult.destination_dir && (
+                      {canOpenExplorer && exportLastResult.destination_dir && (
                         <button
                           type="button"
                           className="win98-btn-compact"
@@ -862,7 +876,7 @@ export function ExportGameModal() {
                     ZIP 내보내기 완료 · {zipResult.file_count}개 파일 ({formatFileSize(zipResult.size_bytes)})
                   </div>
                   <div className="font-mono text-[10px] break-all">{zipResult.output_path}</div>
-                  {isDesktop && (
+                  {canOpenExplorer && (
                     <button
                       type="button"
                       className="win98-btn-compact"

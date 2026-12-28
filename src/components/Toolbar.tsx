@@ -20,10 +20,12 @@ export function Toolbar() {
     activeWorkspace,
     running,
     settings,
+    runtimeCaps,
     uiTheme,
     setWorkspace,
     openSettings,
     setNewProjectOpen,
+    setProjectHubOpen,
     openExportModal,
     toggleLightDark,
     openProjectPath,
@@ -65,6 +67,10 @@ export function Toolbar() {
     "사용자 배치";
 
   const handleOpenFolder = async () => {
+    if (!runtimeCaps.can_pick_directory && api.isTauri()) {
+      setProjectHubOpen(true);
+      return;
+    }
     const selected = await api.pickProjectFolder();
     if (selected) {
       await openProjectPath(selected);
@@ -109,6 +115,13 @@ export function Toolbar() {
 
   const fileMenuItems = [
     {
+      id: "project-hub",
+      label: "프로젝트 보관함 (ZIP 관리)...",
+      shortcut: "Ctrl+Shift+O",
+      icon: "folder_explore" as const,
+      onSelect: () => setProjectHubOpen(true),
+    },
+    {
       id: "new-project",
       label: "새 프로젝트 만들기...",
       shortcut: "Ctrl+Shift+N",
@@ -124,11 +137,11 @@ export function Toolbar() {
     },
     {
       id: "export-game",
-      label: "게임으로 내보내기...",
+      label: runtimeCaps.is_mobile ? "소스 ZIP 백업 / 내보내기..." : "게임으로 내보내기...",
       shortcut: "Ctrl+Shift+E",
       icon: "folder_go" as const,
       disabled: !projectIndex,
-      onSelect: () => openExportModal("sdk"),
+      onSelect: () => openExportModal(runtimeCaps.is_mobile ? "zip" : "sdk"),
     },
     {
       id: "open-gui-studio",
@@ -155,7 +168,7 @@ export function Toolbar() {
     { type: "separator" as const },
     {
       id: "open-project",
-      label: "프로젝트 폴더 열기...",
+      label: runtimeCaps.is_mobile ? "프로젝트 보관함 열기..." : "프로젝트 폴더 열기...",
       shortcut: "Ctrl+O",
       icon: "folder_explore" as const,
       onSelect: () => void handleOpenFolder(),
@@ -472,42 +485,66 @@ export function Toolbar() {
 
           <span className="w-px h-4 bg-[var(--ui-border-strong)] mx-0.5 opacity-50" />
 
-          <div className="run-actions inline-flex items-center">
-            {running ? (
+          {runtimeCaps.is_mobile ? (
+            <div className="inline-flex items-center gap-1">
               <button
                 type="button"
-                className="win98-btn-compact win98-btn-primary !min-h-[24px] !px-2 !rounded-r-none"
-                onClick={() => void stopGame()}
-                title="실행 중지 (Shift+F5)"
+                className="win98-btn-compact !min-h-[24px] !px-2"
+                onClick={() => setProjectHubOpen(true)}
+                title="프로젝트 보관함 (Ctrl+Shift+O)"
               >
-                <SilkIcon name="control_stop_blue" size={13} />
-                <span>중지</span>
+                <SilkIcon name="folder_explore" size={13} />
+                <span>보관함</span>
               </button>
-            ) : (
               <button
                 type="button"
-                className="win98-btn-compact win98-btn-primary !min-h-[24px] !px-2 !rounded-r-none"
-                onClick={() => void runGame()}
+                className="win98-btn-compact win98-btn-primary !min-h-[24px] !px-2"
                 disabled={!projectIndex}
-                title={
-                  settings.rust_accel_enabled
-                    ? "Ren'Py 실행 — Rust 가속 활성 (F5)"
-                    : "Ren'Py 실행 — 기본 엔진 (F5)"
-                }
+                onClick={() => openExportModal("zip")}
+                title="소스 ZIP 백업 (Ctrl+Shift+E)"
               >
-                <SilkIcon name="control_play_blue" size={13} />
-                <span>실행</span>
-                {settings.rust_accel_enabled && <SilkIcon name="lightning" size={11} />}
+                <SilkIcon name="disk" size={13} />
+                <span>ZIP 백업</span>
               </button>
-            )}
-            <MenuButton
-              ariaLabel="실행 및 Lint 옵션 메뉴"
-              title="Lint / Rust 가속 옵션"
-              align="right"
-              items={runMenuItems}
-              className="win98-btn-compact !min-h-[24px] !px-1 !rounded-l-none border-l-0"
-            />
-          </div>
+            </div>
+          ) : (
+            <div className="run-actions inline-flex items-center">
+              {running ? (
+                <button
+                  type="button"
+                  className="win98-btn-compact win98-btn-primary !min-h-[24px] !px-2 !rounded-r-none"
+                  onClick={() => void stopGame()}
+                  title="실행 중지 (Shift+F5)"
+                >
+                  <SilkIcon name="control_stop_blue" size={13} />
+                  <span>중지</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="win98-btn-compact win98-btn-primary !min-h-[24px] !px-2 !rounded-r-none"
+                  onClick={() => void runGame()}
+                  disabled={!projectIndex}
+                  title={
+                    settings.rust_accel_enabled
+                      ? "Ren'Py 실행 — Rust 가속 활성 (F5)"
+                      : "Ren'Py 실행 — 기본 엔진 (F5)"
+                  }
+                >
+                  <SilkIcon name="control_play_blue" size={13} />
+                  <span>실행</span>
+                  {settings.rust_accel_enabled && <SilkIcon name="lightning" size={11} />}
+                </button>
+              )}
+              <MenuButton
+                ariaLabel="실행 및 Lint 옵션 메뉴"
+                title="Lint / Rust 가속 옵션"
+                align="right"
+                items={runMenuItems}
+                className="win98-btn-compact !min-h-[24px] !px-1 !rounded-l-none border-l-0"
+              />
+            </div>
+          )}
 
           <button
             type="button"

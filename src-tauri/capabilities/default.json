@@ -1,11 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for Ren'Py Studio main window",
+  "description": "Default cross-platform capability for Ren'Py Studio main window",
   "windows": ["main"],
   "permissions": [
     "core:default",
-    "core:webview:allow-set-webview-zoom",
     "dialog:default"
   ]
 }

@@ -646,7 +646,7 @@ export function ScenarioBlockList() {
               >
                 L{block.start_line}
               </span>
-              <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
+              <div className="block-row-actions hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
                 <button
                   type="button"
                   tabIndex={-1}
@@ -687,6 +687,20 @@ export function ScenarioBlockList() {
                   title="삭제 (Del)"
                 >
                   <SilkIcon name="delete" size={11} />
+                </button>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    openBlockContextMenu(idx, rect.left, rect.bottom, e.currentTarget);
+                  }}
+                  className="win98-btn-compact !min-h-[16px] !px-1 font-bold"
+                  aria-label="블록 메뉴 열기"
+                  title="블록 작업 메뉴"
+                >
+                  ⋯
                 </button>
               </div>
             </div>

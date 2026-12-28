@@ -26,8 +26,10 @@ import type {
   GuiThemeSpec,
   ImageAsset,
   LogEntry,
+  ManagedProjectInfo,
   NewProjectOptions,
   ProjectIndex,
+  RuntimeCapabilities,
   SceneState,
   ScriptBlock,
 } from "../lib/types";
@@ -78,6 +80,9 @@ interface EditorState {
   settingsOpen: boolean;
   settingsTab: SettingsTab;
   newProjectOpen: boolean;
+  projectHubOpen: boolean;
+  managedProjects: ManagedProjectInfo[];
+  runtimeCaps: RuntimeCapabilities;
   exportModalOpen: boolean;
   exportModalTab: ExportModalTab;
   uiTheme: UiThemeId;
@@ -109,6 +114,9 @@ interface EditorState {
   openSample: () => Promise<void>;
   openFile: (relPath: string, jumpLine?: number, force?: boolean) => Promise<void>;
   createNewProject: (options: NewProjectOptions, useSdkGenerateGui: boolean) => Promise<boolean>;
+  refreshManagedProjects: () => Promise<void>;
+  importProjectZip: (file: File) => Promise<boolean>;
+  deleteManagedProject: (rootPath: string) => Promise<boolean>;
   createNewScript: (relPath: string, initialContent: string) => Promise<boolean>;
   importProjectAssets: (kind: "image" | "audio", targetSubdir: string, browserFiles?: File[]) => Promise<number>;
   updateCharacterDef: (
@@ -138,6 +146,7 @@ interface EditorState {
   setSettingsTab: (tab: SettingsTab) => void;
   openSettings: (tab?: SettingsTab) => void;
   setNewProjectOpen: (open: boolean) => void;
+  setProjectHubOpen: (open: boolean) => void;
   setExportModalOpen: (open: boolean) => void;
   setExportModalTab: (tab: ExportModalTab) => void;
   openExportModal: (tab?: ExportModalTab) => void;
@@ -174,6 +183,7 @@ interface EditorState {
   }) => Promise<boolean>;
   restoreGuiBackup: () => Promise<boolean>;
   importGuiFont: (sourcePath?: string) => Promise<string | null>;
+  importGuiFontFile: (file: File) => Promise<string | null>;
 }
 
 let parseTimer: number | null = null;
@@ -205,6 +215,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   settingsOpen: false,
   settingsTab: "theme",
   newProjectOpen: false,
+  projectHubOpen: false,
+  managedProjects: [],
+  runtimeCaps: {
+    platform: api.isTauri() ? "desktop" : "web",
+    is_mobile: false,
+    can_run_renpy: api.isTauri(),
+    can_pick_directory: api.isTauri(),
+    can_open_explorer: api.isTauri(),
+    projects_dir: null,
+  },
   exportModalOpen: false,
   exportModalTab: "sdk",
   uiTheme: loadSavedThemeId(),
@@ -239,8 +259,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   projectFonts: [],
 
   init: async () => {
-    const settings = await api.getSettings();
-    set({ settings });
+    const [settings, runtimeCaps] = await Promise.all([
+      api.getSettings(),
+      api.getRuntimeCapabilities(),
+    ]);
+    set({ settings, runtimeCaps });
+    if (runtimeCaps.is_mobile) {
+      useLayoutStore.getState().applyDefaultPresetIfUnset("tablet-16x10");
+    }
     await api.subscribeRunnerEvents(
       (stream, line) => get().pushLog(stream, line),
       () => set({ running: false }),
@@ -255,6 +281,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       });
     });
     await get().openSample();
+    void get().refreshManagedProjects();
   },
 
   preloadAllScripts: async (idx: ProjectIndex) => {
@@ -389,11 +416,77 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       void get().preloadAllScripts(idx);
       void get().loadProjectGuiDesign();
+      void get().refreshManagedProjects();
       await get().refreshGraph();
       return true;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       set({ statusMessage: `새 프로젝트 생성 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return false;
+    }
+  },
+
+  refreshManagedProjects: async () => {
+    try {
+      const list = await api.listManagedProjects();
+      set({ managedProjects: list });
+    } catch {
+      // keep existing list
+    }
+  },
+
+  importProjectZip: async (file: File) => {
+    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 ZIP 프로젝트를 가져올까요?")) {
+      return false;
+    }
+    try {
+      const idx = await api.importProjectZipFile(file);
+      set({
+        projectIndex: idx,
+        activeFile: null,
+        dirty: false,
+        content: "",
+        savedContent: "",
+        blocks: [],
+        undoStack: [],
+        redoStack: [],
+        allScriptContents: {},
+        graph: null,
+        selectedCharacterVar: null,
+        activeWorkspace: "editor",
+        statusMessage: `ZIP 프로젝트 가져옴: ${idx.name}`,
+      });
+      const preferred =
+        idx.scripts.find((s) => s.rel_path.toLowerCase() === "script.rpy") ?? idx.scripts[0];
+      if (preferred) {
+        await get().openFile(preferred.rel_path, 1, true);
+      }
+      void get().preloadAllScripts(idx);
+      void get().loadProjectGuiDesign();
+      void get().refreshManagedProjects();
+      await get().refreshGraph();
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `ZIP 가져오기 실패: ${msg}` });
+      get().pushLog("stderr", msg);
+      return false;
+    }
+  },
+
+  deleteManagedProject: async (rootPath: string) => {
+    try {
+      await api.deleteManagedProject(rootPath);
+      await get().refreshManagedProjects();
+      if (get().projectIndex?.root_path === rootPath) {
+        await get().openSample();
+      }
+      set({ statusMessage: "내장 보관함에서 프로젝트를 삭제했습니다." });
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `프로젝트 삭제 실패: ${msg}` });
       get().pushLog("stderr", msg);
       return false;
     }
@@ -427,7 +520,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const idx = get().projectIndex;
     if (!idx) return 0;
     try {
-      if (api.isTauri()) {
+      if (browserFiles && browserFiles.length > 0) {
+        const res = await api.importAssetFilesFromBlobs(idx.root_path, kind, targetSubdir, browserFiles);
+        set({
+          projectIndex: res.index,
+          statusMessage: `${kind === "image" ? "이미지" : "오디오"} ${res.added.length}개 추가됨 (${
+            api.isTauri() ? targetSubdir || "game/" : "브라우저 미리보기 세션"
+          })`,
+        });
+        await get().refreshScene();
+        return res.added.length;
+      }
+      if (api.isTauri() && get().runtimeCaps.can_pick_directory) {
         const picked = await api.pickAssetFiles(kind);
         if (picked.length === 0) return 0;
         const res = await api.importAssetFiles(idx.root_path, picked, targetSubdir);
@@ -438,14 +542,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         await get().refreshScene();
         return res.added.length;
       }
-      if (!browserFiles || browserFiles.length === 0) return 0;
-      const res = await api.importBrowserFiles(browserFiles, kind, targetSubdir);
-      set({
-        projectIndex: res.index,
-        statusMessage: `${kind === "image" ? "이미지" : "오디오"} ${res.added.length}개 추가됨 (브라우저 미리보기 세션)`,
-      });
-      await get().refreshScene();
-      return res.added.length;
+      return 0;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       set({ statusMessage: `에셋 추가 실패: ${msg}` });
@@ -686,9 +783,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setSettingsTab: (tab) => set({ settingsTab: tab }),
   openSettings: (tab = "theme") => set({ settingsTab: tab, settingsOpen: true }),
   setNewProjectOpen: (open) => set({ newProjectOpen: open }),
+  setProjectHubOpen: (open) => set({ projectHubOpen: open }),
   setExportModalOpen: (open) => set({ exportModalOpen: open }),
   setExportModalTab: (tab) => set({ exportModalTab: tab }),
-  openExportModal: (tab = "sdk") => set({ exportModalTab: tab, exportModalOpen: true }),
+  openExportModal: (tab) =>
+    set({
+      exportModalTab: tab ?? (get().runtimeCaps.can_run_renpy ? "sdk" : "zip"),
+      exportModalOpen: true,
+    }),
   setUiTheme: (theme) => {
     applyUiTheme(theme);
     const meta = getThemeMeta(theme);
@@ -998,6 +1100,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       if (!picked) return null;
       const rel = await api.importProjectFont(idx.root_path, picked);
+      set((s) => ({
+        projectFonts: s.projectFonts.includes(rel) ? s.projectFonts : [...s.projectFonts, rel].sort(),
+        statusMessage: `폰트 추가됨: ${rel}`,
+      }));
+      return rel;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `폰트 추가 실패: ${msg}` });
+      return null;
+    }
+  },
+
+  importGuiFontFile: async (file: File) => {
+    const idx = get().projectIndex;
+    if (!idx) return null;
+    try {
+      const rel = await api.importProjectFontFile(idx.root_path, file);
       set((s) => ({
         projectFonts: s.projectFonts.includes(rel) ? s.projectFonts : [...s.projectFonts, rel].sort(),
         statusMessage: `폰트 추가됨: ${rel}`,

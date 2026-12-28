@@ -158,6 +158,8 @@ export function GuiDesignerView() {
     applyActiveGuiDesign,
     restoreGuiBackup,
     importGuiFont,
+    importGuiFontFile,
+    runtimeCaps,
     setStatus,
   } = useEditorStore();
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
@@ -166,7 +168,9 @@ export function GuiDesignerView() {
 
   const [section, setSection] = useState<InspectorSection>("preset");
   const [screen, setScreen] = useState<GuiPreviewScreen>("dialogue");
-  const [rightOpen, setRightOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1320 : true,
+  );
   const [rightTab, setRightTab] = useState<RightCodeTab>("css");
   const [focusSelector, setFocusSelector] = useState<{ selector: string; token: number } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<GuiSlotId>("textbox");
@@ -580,7 +584,7 @@ export function GuiDesignerView() {
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         if (f) {
-                          void importGuiFont(f.name).then((rel) => {
+                          void importGuiFontFile(f).then((rel) => {
                             if (rel) {
                               updateSpec((s) => ({
                                 ...s,
@@ -596,7 +600,7 @@ export function GuiDesignerView() {
                       type="button"
                       className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
                       onClick={() => {
-                        if (!isTauri()) {
+                        if (!isTauri() || runtimeCaps.is_mobile) {
                           fontInputRef.current?.click();
                           return;
                         }

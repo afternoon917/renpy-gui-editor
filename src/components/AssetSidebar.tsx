@@ -49,6 +49,7 @@ export function AssetSidebar() {
     sidebarTab,
     sidebarActionRequest,
     selectedCharacterVar,
+    runtimeCaps,
     setSidebarTab,
     setSelectedCharacterVar,
     openFile,
@@ -234,7 +235,7 @@ export function AssetSidebar() {
   };
 
   const triggerImport = async (kind: "image" | "audio", targetSubdir: string) => {
-    if (isTauri()) {
+    if (isTauri() && runtimeCaps.can_pick_directory) {
       await importProjectAssets(kind, targetSubdir);
       return;
     }
@@ -839,6 +840,20 @@ export function AssetSidebar() {
               {pos === "left" ? "좌" : pos === "center" ? "중" : "우"}
             </button>
           ))}
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label={`${img.spec} 메뉴 열기`}
+            title="이미지 메뉴 (확대 · 삽입 · 복사)"
+            className="win98-btn-compact !min-h-[18px] !py-0 !px-1 text-[9.5px] font-bold touch-only-action"
+            onClick={(e) => {
+              e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
+              openImageContextMenu(img, rect.left, rect.bottom, e.currentTarget);
+            }}
+          >
+            ⋯
+          </button>
         </div>
       </div>
     );
@@ -1752,6 +1767,65 @@ export function AssetSidebar() {
                         }
                       >
                         <SilkIcon name="sound" size={11} /> 효과음
+                      </button>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={`${a.name} 메뉴 열기`}
+                        title="오디오 메뉴"
+                        className="win98-btn-compact !min-h-[18px] !px-1 text-[9.5px] font-bold touch-only-action"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          openContextMenu({
+                            x: rect.left,
+                            y: rect.bottom,
+                            label: `${a.name} 메뉴`,
+                            triggerEl: e.currentTarget,
+                            items: [
+                              {
+                                id: "audio-play",
+                                label: isPlaying ? "미리듣기 정지" : "미리듣기 재생",
+                                shortcut: "Enter",
+                                icon: isPlaying ? "control_stop_blue" : "control_play_blue",
+                                onSelect: () => toggleAudioPreview(a.rel_path, a.abs_path),
+                              },
+                              {
+                                id: "audio-bgm",
+                                label: "BGM으로 삽입 (music)",
+                                icon: "music",
+                                onSelect: () =>
+                                  void insertAtCursor({
+                                    op: "insert_kind_after",
+                                    after_line: cursorLine,
+                                    indent: activeIndent,
+                                    kind: { type: "audio", action: "play", channel: "music", file: a.rel_path, fadein: "1.0", fadeout: null, loop_audio: null },
+                                  }),
+                              },
+                              {
+                                id: "audio-sfx",
+                                label: "효과음으로 삽입 (sound)",
+                                icon: "sound",
+                                onSelect: () =>
+                                  void insertAtCursor({
+                                    op: "insert_kind_after",
+                                    after_line: cursorLine,
+                                    indent: activeIndent,
+                                    kind: { type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null },
+                                  }),
+                              },
+                              { type: "separator" },
+                              {
+                                id: "audio-add-more",
+                                label: "오디오 파일 추가 (audio/)",
+                                icon: "audio_add",
+                                onSelect: () => void triggerImport("audio", "audio"),
+                              },
+                            ],
+                          });
+                        }}
+                      >
+                        ⋯
                       </button>
                     </div>
                   </div>

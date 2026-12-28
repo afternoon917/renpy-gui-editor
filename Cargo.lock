@@ -2272,6 +2272,7 @@ dependencies = [
  "serde_json",
  "unicode-normalization",
  "walkdir",
+ "zip",
 ]
 
 [[package]]
@@ -2285,7 +2286,6 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "walkdir",
- "zip",
 ]
 
 [[package]]

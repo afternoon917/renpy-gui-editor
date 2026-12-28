@@ -548,3 +548,28 @@ export interface ApplyGuiDesignResult {
   warnings: string[];
 }
 
+export interface RuntimeCapabilities {
+  platform: string;
+  is_mobile: boolean;
+  can_run_renpy: boolean;
+  can_pick_directory: boolean;
+  can_open_explorer: boolean;
+  projects_dir: string | null;
+}
+
+export interface ManagedProjectInfo {
+  name: string;
+  folder_name: string;
+  root_path: string;
+  script_count: number;
+  image_count: number;
+  audio_count: number;
+  updated_epoch: number;
+}
+
+export interface ZipBase64ExportResult {
+  file_name: string;
+  file_count: number;
+  size_bytes: number;
+  base64_zip: string;
+}

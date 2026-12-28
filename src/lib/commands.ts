@@ -65,6 +65,7 @@ export interface CommandDeps {
   activePane: DockPaneId;
   saveActiveFile: () => void;
   newProject: () => void;
+  openProjectHub: () => void;
   openProjectSettings: () => void;
   openExportGame: () => void;
   openExportZip: () => void;
@@ -99,6 +100,7 @@ export interface CommandDeps {
 
 export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
   const cmds: EditorCommand[] = [
+    { id: "file.projectHub", category: "프로젝트", label: "프로젝트 보관함 열기 (ZIP 가져오기/관리)...", shortcut: "Ctrl+Shift+O", icon: "folder_explore", keywords: "project hub zip import backup 보관함 동기화", run: deps.openProjectHub },
     { id: "file.newProject", category: "프로젝트", label: "새 Ren'Py 프로젝트 만들기...", shortcut: "Ctrl+Shift+N", icon: "folder_palette", keywords: "new project create wizard 새 프로젝트", run: deps.newProject },
     { id: "file.projectSettings", category: "프로젝트", label: "프로젝트 설정 (options.rpy / gui.rpy)...", icon: "cog", keywords: "project settings options build.name 프로젝트 설정", run: deps.openProjectSettings },
     { id: "export.game", category: "내보내기", label: "게임으로 내보내기 (배포판 빌드)...", shortcut: "Ctrl+Shift+E", icon: "folder_go", keywords: "export build distribute exe pc mac linux web android 내보내기 빌드", run: deps.openExportGame },

@@ -7,6 +7,7 @@ import { GuiDesignerView } from "./components/GuiDesignerView";
 import { ImageLightboxModal } from "./components/ImageLightboxModal";
 import { LearningHub } from "./components/LearningHub";
 import { NewProjectModal } from "./components/NewProjectModal";
+import { ProjectHubModal } from "./components/ProjectHubModal";
 import { StatusBar } from "./components/RunConsole";
 import { SettingsModal } from "./components/SettingsModal";
 import { Toolbar } from "./components/Toolbar";
@@ -197,7 +198,7 @@ export function App() {
       const os = useUiOverlayStore.getState();
       const ls = useLayoutStore.getState();
       const modalOpen = Boolean(
-        es.settingsOpen || es.lightboxImage || os.paletteMode || es.newProjectOpen || es.exportModalOpen,
+        es.settingsOpen || es.lightboxImage || os.paletteMode || es.newProjectOpen || es.projectHubOpen || es.exportModalOpen,
       );
       const key = e.key.toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
@@ -212,6 +213,10 @@ export function App() {
       // Run / Stop (F5 / Shift+F5)
       if (e.key === "F5") {
         e.preventDefault();
+        if (es.runtimeCaps.is_mobile) {
+          setStatus("Android 태블릿에서는 게임 직접 실행을 지원하지 않습니다 (ZIP 백업 후 PC에서 실행)");
+          return;
+        }
         if (e.shiftKey) {
           if (es.running) void stopGame();
         } else if (es.projectIndex && !es.running) {
@@ -264,9 +269,14 @@ export function App() {
           es.setNewProjectOpen(true);
           return;
         }
+        if (e.shiftKey && key === "o") {
+          e.preventDefault();
+          es.setProjectHubOpen(true);
+          return;
+        }
         if (e.shiftKey && key === "e") {
           e.preventDefault();
-          if (es.projectIndex) es.openExportModal("sdk");
+          if (es.projectIndex) es.openExportModal();
           return;
         }
         if (key === "k" || (e.shiftKey && key === "p")) {
@@ -291,9 +301,13 @@ export function App() {
         }
         if (key === "o" && !e.shiftKey) {
           e.preventDefault();
-          void api.pickProjectFolder().then((p) => {
-            if (p) void openProjectPath(p);
-          });
+          if (!es.runtimeCaps.can_pick_directory) {
+            es.setProjectHubOpen(true);
+          } else {
+            void api.pickProjectFolder().then((p) => {
+              if (p) void openProjectPath(p);
+            });
+          }
           return;
         }
         if (e.key === ",") {
@@ -313,6 +327,10 @@ export function App() {
         }
         if (e.shiftKey && key === "l") {
           e.preventDefault();
+          if (es.runtimeCaps.is_mobile) {
+            setStatus("Android 태블릿에서는 Ren'Py Lint CLI를 지원하지 않습니다");
+            return;
+          }
           if (es.projectIndex && !es.running) void lintGame();
           return;
         }
@@ -404,6 +422,7 @@ export function App() {
       <CommandPalette />
       <ContextMenu />
       <SettingsModal />
+      <ProjectHubModal />
       <NewProjectModal />
       <ExportGameModal />
       <ImageLightboxModal />
