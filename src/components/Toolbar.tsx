@@ -15,6 +15,7 @@ export function Toolbar() {
     projectIndex,
     activeFile,
     dirty,
+    guiDesignDirty,
     guiPast, guiFuture,
     undoStack,
     redoStack,
@@ -40,6 +41,7 @@ export function Toolbar() {
     lintGame,
     stopGame,
   } = useEditorStore();
+  const saveDirty = activeWorkspace === "gui" ? guiDesignDirty : dirty;
 
   const {
     dockTree,
@@ -182,7 +184,7 @@ export function Toolbar() {
     },
     {
       id: "save-file",
-      label: activeWorkspace === "gui" ? "디자인 팩 저장" : `현재 스크립트 저장${dirty ? "*" : ""}`,
+      label: activeWorkspace === "gui" ? `디자인 팩 저장${guiDesignDirty ? "*" : ""}` : `현재 스크립트 저장${dirty ? "*" : ""}`,
       shortcut: "Ctrl+S",
       icon: "disk" as const,
       disabled: !activeFile && activeWorkspace !== "gui",
@@ -355,15 +357,15 @@ export function Toolbar() {
 
           <button
             type="button"
-            className={`win98-btn-compact !min-h-[24px] !px-2 shrink-0 ${dirty ? "win98-btn-primary" : ""}`}
+            className={`win98-btn-compact !min-h-[24px] !px-2 shrink-0 ${saveDirty ? "win98-btn-primary" : ""}`}
             onClick={() => void saveWorkspace()}
             disabled={!activeFile && activeWorkspace !== "gui"}
-            aria-label={activeWorkspace === "gui" ? "팩 저장" : dirty ? "저장 (변경사항 있음)" : "저장"}
+            aria-label={activeWorkspace === "gui" ? (guiDesignDirty ? "팩 저장 (변경사항 있음)" : "팩 저장") : dirty ? "저장 (변경사항 있음)" : "저장"}
             title={activeWorkspace === "gui" ? "디자인 팩 저장 (Ctrl+S)" : "저장 (Ctrl+S)"}
             data-pane-focus
           >
             <SilkIcon name="disk" size={13} />
-            <span className="hidden md:inline">{activeWorkspace === "gui" ? "팩 저장" : dirty ? "저장*" : "저장"}</span>
+            <span className="hidden md:inline">{activeWorkspace === "gui" ? (guiDesignDirty ? "팩 저장*" : "팩 저장") : dirty ? "저장*" : "저장"}</span>
           </button>
 
           <button

@@ -984,7 +984,7 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
   [data-block-idx] > div:last-child { display: none; }
 }
 .studio-toolbar button[aria-label="명령 팔레트 열기"] > .ui-ms-icon { display: inline-block; }
-.studio-toolbar button[title="저장 (Ctrl+S)"] { min-width: 66px; }
+.studio-toolbar button[title$="(Ctrl+S)"] { min-width: 66px; }
 
 .block-tools button[title^="대사"] { font-size: 11px; gap: 3px; }
 .preview-viewport { container-type: size; }

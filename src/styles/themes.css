@@ -854,7 +854,7 @@
   }
 }
 @media (max-width: 1100px) {
-  .gui-studio section {
+  .gui-studio .gui-code-panel {
     position: absolute;
     inset: 0 0 0 auto;
     max-width: 95%;

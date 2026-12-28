@@ -869,7 +869,7 @@ export function GuiDesignerView() {
 
         {/* Right Bidirectional CSS / Ren'Py Code Panel */}
         {rightOpen && (
-          <section className="w-[360px] xl:w-[400px] shrink-0 flex flex-col border-l border-[var(--ui-border)] bg-[var(--ui-surface)] min-h-0">
+          <section className="gui-code-panel w-[360px] xl:w-[400px] shrink-0 flex flex-col border-l border-[var(--ui-border)] bg-[var(--ui-surface)] min-h-0">
             <div className="shrink-0 flex items-center gap-1 px-2 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
               {(
                 [

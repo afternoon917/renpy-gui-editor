@@ -1254,7 +1254,7 @@ function storyPreset(pattern: "letter" | "tide" | "charcoal"): GuiThemeSpec {
   s.choice.idle = {...surface(base, edge, accent, radius), textColor: text};
   s.choice.hover = {...surface(accent, accent, inverse, radius), textColor: inverse};
   Object.assign(s.frame, surface(dark, dark, focus, radius));
-  Object.assign(s.notify, {background: s.frame.background, borderRadius: radius, borderColor: focus, textColor: focus});
+  Object.assign(s.notify, {background: {...s.frame.background}, borderRadius: radius, borderColor: focus, textColor: focus});
   Object.assign(s.quickMenu, {idleColor: "#ffffff", hoverColor: inverse, selectedColor: focus,
     idleBg: dark + "dd", hoverBg: accent, borderRadius: sea ? 16 : 0});
   for (const bg of [s.overlays.mainMenu, s.overlays.gameMenu]) {
@@ -1277,7 +1277,7 @@ export function getGuiPreset(id: string): GuiThemeSpec {
 export function switchGuiPreset(current: GuiThemeSpec, id: string): GuiThemeSpec {
   const next = getGuiPreset(id);
   next.resolution = {...current.resolution};
-  next.slotOverrides = current.slotOverrides;
+  next.slotOverrides = JSON.parse(JSON.stringify(current.slotOverrides)) as GuiThemeSpec["slotOverrides"];
   const {textFont, nameFont, interfaceFont} = current.typography;
   Object.assign(next.typography, {textFont, nameFont, interfaceFont});
   return next;

@@ -158,6 +158,9 @@ it("preserves user resources when switching from a legacy design", () => {
   const next = switchGuiPreset(source, "letter");
   expect(next.typography.nameFont).toEqual("fonts/test.ttf");
   expect(next.slotOverrides).toEqual(source.slotOverrides);
+  expect(next.slotOverrides).not.toBe(source.slotOverrides);
+  next.slotOverrides.textbox!.mode = "css";
+  expect(source.slotOverrides.textbox!.mode).toBe("image");
   expect(next.resolution.width).toEqual(1920);
   expect(getGuiPreset("letter").slotOverrides).toEqual({});
 });

@@ -82,6 +82,7 @@ export interface CommandDeps {
   lintGame: () => void;
   toggleRustAccel: () => void;
   setWorkspace: (w: "editor" | "graph" | "gui" | "learn") => void;
+  activeWorkspace?: "editor" | "graph" | "gui" | "learn";
   setEditorMode: (m: "split" | "blocks" | "code") => void;
   togglePane: (pane: DockPaneId) => void;
   toggleMaximizeActive: () => void;
@@ -109,7 +110,7 @@ export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
     { id: "file.newTranslation", category: "파일", label: "새 번역 파일 생성 (tl/)...", icon: "translate", keywords: "new translation tl korean", run: deps.newTranslationFile },
     { id: "asset.importImages", category: "에셋", label: "이미지 파일 추가 (images/)...", icon: "add_photo", keywords: "import image upload png jpg", run: deps.importImages },
     { id: "asset.importAudio", category: "에셋", label: "오디오 파일 추가 (audio/)...", icon: "audio_add", keywords: "import audio music sfx ogg opus", run: deps.importAudio },
-    { id: "file.save", category: "파일", label: "현재 스크립트 저장", shortcut: "Ctrl+S", icon: "disk", keywords: "save", run: deps.saveActiveFile },
+    { id: "file.save", category: "파일", label: deps.activeWorkspace === "gui" ? "화면 디자인 팩 저장" : "현재 스크립트 저장", shortcut: "Ctrl+S", icon: "disk", keywords: "save", run: deps.saveActiveFile },
     { id: "file.open", category: "파일", label: "프로젝트 폴더 열기...", shortcut: "Ctrl+O", icon: "folder_explore", keywords: "open project folder", run: deps.openFolder },
     { id: "file.sample", category: "파일", label: "공식 예제(The Question) 열기", icon: "book_open", keywords: "sample example question", run: deps.openSample },
     { id: "edit.undo", category: "편집", label: "실행 취소", shortcut: "Ctrl+Z", icon: "arrow_undo", keywords: "undo", run: deps.undo },
