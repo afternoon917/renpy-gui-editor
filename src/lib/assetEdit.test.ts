@@ -31,7 +31,7 @@ import {
   seamWarnings,
   trimSilence,
 } from "./assetEdit";
-import { formatBlock, parseScript, resolveImageAsset } from "./renpyParser";
+import { evaluateSceneState, formatBlock, parseScript, resolveImageAsset } from "./renpyParser";
 import { effect, imageDefaults, imageValid, processPixels } from "./imageEdit";
 
 it("keeps intro and repeat points distinct when inserting originals or baked copies", () => {
@@ -41,6 +41,8 @@ it("keeps intro and repeat points distinct when inserting originals or baked cop
   expect(audioPath("a.wav", { ...e, mode: "region" }, 8)).toBe("<from 1.25 to 6>a.wav");
   expect(audioValid({ ...e, cross: 3 }, 8)).toBe(false);
   expect(audioValid({ ...e, start: 7 }, 8)).toBe(false);
+  expect(audioValid({ ...e, start: 0, end: 8, mode: "region", speed: 2, cross: 3 }, 8)).toBe(false);
+  expect(audioValid({ ...e, start: 0, end: 8, mode: "region", speed: 2, cross: 2 }, 8)).toBe(true);
 });
 it("round trips Ren'Py audio specs through the web parser", () => {
   for (const text of [
@@ -102,4 +104,37 @@ it("finds an inserted image expression by exact project path", () => {
     explicit_def: false,
   };
   expect(resolveImageAsset([img], 'expression "images/scene A_edit.png"')).toBe(img);
+});
+it("keeps distinct show expression sprites on stage with resolved tags", () => {
+  const index = {
+    root_path: "",
+    game_path: "",
+    name: "test",
+    scripts: [],
+    characters: [],
+    audio: [],
+    images: [
+      {
+        rel_path: "images/sylvie_edit.png",
+        abs_path: "/game/images/sylvie_edit.png",
+        spec: "sylvie edit",
+        tag: "sylvie",
+        attrs: ["edit"],
+        is_gui: false,
+        explicit_def: false,
+      },
+      {
+        rel_path: "images/eileen_edit.png",
+        abs_path: "/game/images/eileen_edit.png",
+        spec: "eileen edit",
+        tag: "eileen",
+        attrs: ["edit"],
+        is_gui: false,
+        explicit_def: false,
+      },
+    ],
+  };
+  const src = `label start:\n    show expression "images/sylvie_edit.png" at left\n    show expression "images/eileen_edit.png" at right\n`;
+  const state = evaluateSceneState(index, src, 3);
+  expect(state.characters.map((c) => c.tag)).toEqual(["sylvie", "eileen"]);
 });

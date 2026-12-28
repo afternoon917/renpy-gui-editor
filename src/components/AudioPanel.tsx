@@ -121,9 +121,10 @@ export function AudioPanel(props: PanelProps & { audio: AudioBuffer }) {
       const src = ctx.createBufferSource();
       if (mode === "seam") {
         const rate = buffer.sampleRate;
-        const last = Math.round(end * rate),
-          first = Math.round(a * rate);
-        const n = Math.min(last - first, seam * rate);
+        const last = Math.min(buffer.length, Math.round(end * rate)),
+          first = Math.max(0, Math.round(a * rate));
+        const n = Math.min(last - first, Math.round(seam * rate));
+        if (n <= 0) throw new Error("접합부를 재생할 수 없는 구간입니다.");
         const section = ctx.createBuffer(buffer.numberOfChannels, n * 2, rate);
         channels(buffer).forEach((t, i) => {
           const out = section.getChannelData(i);

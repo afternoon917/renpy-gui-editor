@@ -28,6 +28,10 @@ export function AssetEditor({ asset, close }: { asset: EditableAsset; close: () 
   useEffect(() => {
     const el = dialog.current!;
     el.showModal();
+    const blockWindowShortcuts = (ev: KeyboardEvent) => {
+      if (el.open) ev.stopPropagation();
+    };
+    document.addEventListener("keydown", blockWindowShortcuts);
     const abort = new AbortController();
     async function open() {
       const url = assetUrl(asset.abs_path);
@@ -49,6 +53,7 @@ export function AssetEditor({ asset, close }: { asset: EditableAsset; close: () 
       if (!abort.signal.aborted) setError("에셋을 열 수 없습니다. " + String(e));
     });
     return () => {
+      document.removeEventListener("keydown", blockWindowShortcuts);
       abort.abort();
       el.close();
     };
@@ -69,10 +74,12 @@ export function AssetEditor({ asset, close }: { asset: EditableAsset; close: () 
       }}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if ((e.metaKey || e.ctrlKey) && ["z", "y", "s"].includes(e.key.toLowerCase())) {
-          if (e.target instanceof HTMLInputElement && e.target.type === "number" && e.key !== "s") return;
+        e.nativeEvent.stopPropagation();
+        const key = e.key.toLowerCase();
+        if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === "z" || key === "y" || (key === "s" && !e.shiftKey))) {
+          if (e.target instanceof HTMLInputElement && e.target.type === "number" && key !== "s") return;
           e.preventDefault();
-          const action = e.key === "s" ? "save" : e.key === "y" || e.shiftKey ? "redo" : "undo";
+          const action = key === "s" ? "save" : key === "y" || e.shiftKey ? "redo" : "undo";
           dialog.current?.querySelector<HTMLButtonElement>("[data-edit=" + action + "]")?.click();
         }
       }}

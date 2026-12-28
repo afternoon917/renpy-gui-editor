@@ -97,11 +97,12 @@ export function playback(e: LoopRegion, duration: number) {
 export function audioValid(e: AudioEditSpec, duration: number) {
   const { to, repeat, from, loop } = playback(e, duration);
   return (
+    e.speed > 0 &&
     from >= 0 &&
     repeat >= 0 &&
     to <= duration &&
     to - Math.max(from, repeat) >= 0.001 &&
-    (!loop || e.cross * 2 <= to - repeat) &&
+    (!loop || e.cross * 2 <= (to - repeat) / e.speed) &&
     !(e.mode === "intro" && e.reverse) &&
     !(e.lowpass && e.highpass >= e.lowpass)
   );
@@ -247,7 +248,8 @@ export async function renderSound(b: AudioBuffer, e: AudioEditSpec) {
   src.start(0, e.reverse ? 0 : from, to - from);
   const result = await ctx.startRendering();
   const first = loop ? Math.round(((repeat - from) * rate) / e.speed) : 0;
-  const count = loop ? Math.round(e.cross * rate) : 0;
+  const maxCount = Math.floor(Math.max(0, result.length - first) / 2);
+  const count = loop ? Math.min(Math.round(e.cross * rate), maxCount) : 0;
   const tracks = channels(result);
   let peak = 0;
   for (const t of tracks) {
