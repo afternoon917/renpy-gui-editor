@@ -5,7 +5,7 @@ import { getThemeMeta, loadSavedThemeId, type UiThemeId } from "../lib/themes";
 import type { TimelineFilter, TimelineScope } from "../lib/timeline";
 import { extractCharactersFromFiles } from "../lib/renpyParser";
 import {
-  compileGuiDefines,
+  compileGuiDefines, exportThemePackJson,
   compileGuiStylesRpy,
   getGuiPreset,
   hydrateGuiSpecFromRpy,
@@ -54,7 +54,15 @@ function loadChecklist(): string[] {
   return [];
 }
 
+type GuiSnapshot = Pick<EditorState, "activeGuiDesign" | "activeGuiCss" | "guiCssDiagnostics" | "guiDesignDirty">;
+
+function guiSnapshot({activeGuiDesign, activeGuiCss, guiCssDiagnostics, guiDesignDirty}: EditorState): GuiSnapshot {
+  return {activeGuiDesign, activeGuiCss, guiCssDiagnostics, guiDesignDirty};
+}
+
 interface EditorState {
+  guiPast: GuiSnapshot[];
+  guiFuture: GuiSnapshot[];
   projectIndex: ProjectIndex | null;
   allScriptContents: Record<string, string>;
   activeFile: string | null;
@@ -125,6 +133,7 @@ interface EditorState {
   ) => Promise<boolean>;
   setContentFromEditor: (next: string) => void;
   applyEdit: (patch: BlockEditPatch, focusLine?: number) => Promise<boolean>;
+  saveWorkspace: () => Promise<void>;
   saveActiveFile: () => Promise<void>;
   undo: () => void;
   redo: () => void;
@@ -173,7 +182,7 @@ interface EditorState {
   insertSnippetAndFocus: (snippet: string) => Promise<void>;
 
   loadProjectGuiDesign: () => Promise<void>;
-  setActiveGuiDesign: (spec: GuiThemeSpec, cssOverride?: string) => void;
+  setActiveGuiDesign: (spec: GuiThemeSpec, cssOverride?: string, continuing?: boolean) => void;
   setActiveGuiCss: (css: string) => void;
   toggleGuiPreviewSync: () => void;
   applyActiveGuiDesign: (opts: {
@@ -255,7 +264,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   guiCssDiagnostics: [],
   guiPreviewSyncEnabled: true,
   guiHasBackup: false,
-  guiDesignDirty: false,
+  guiDesignDirty: false, guiPast: [], guiFuture: [],
   projectFonts: [],
 
   init: async () => {
@@ -647,6 +656,20 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
+  saveWorkspace: async () => {
+    const {activeWorkspace, activeGuiDesign, activeGuiCss} = get();
+    if (activeWorkspace === "gui" && activeGuiDesign) {
+      const blob = new Blob([exportThemePackJson(activeGuiDesign, activeGuiCss)], {type: "application/json"});
+      try {
+        await api.downloadBlobOrSave(blob, activeGuiDesign.presetId + ".renpy-gui.json", "화면 디자인 팩", ["json"]);
+      } catch (err) {
+        set({statusMessage: "팩 저장 실패 " + String(err)});
+      }
+      return;
+    }
+    return get().saveActiveFile();
+  },
+
   saveActiveFile: async () => {
     const { projectIndex, activeFile, content } = get();
     if (!projectIndex || !activeFile) return;
@@ -669,6 +692,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   undo: () => {
+    if (get().activeWorkspace === "gui") {
+      const state = get();
+      const entry = state.guiPast.at(-1);
+      if (entry) set({...entry, guiPast: state.guiPast.slice(0, -1), guiFuture: [...state.guiFuture, guiSnapshot(state)]});
+      return;
+    }
     const { undoStack, content, activeFile } = get();
     if (undoStack.length === 0) return;
     const prev = undoStack[undoStack.length - 1];
@@ -686,6 +715,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   redo: () => {
+    if (get().activeWorkspace === "gui") {
+      const state = get();
+      const entry = state.guiFuture.at(-1);
+      if (entry) set({...entry, guiFuture: state.guiFuture.slice(0, -1), guiPast: [...state.guiPast, guiSnapshot(state)]});
+      return;
+    }
     const { redoStack, content, activeFile } = get();
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
@@ -946,13 +981,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   loadProjectGuiDesign: async () => {
     const idx = get().projectIndex;
     if (!idx) {
-      const preset = getGuiPreset("midnight-glass");
+      const preset = getGuiPreset("renpy-default");
       set({
         activeGuiDesign: preset,
         activeGuiCss: serializeGuiCss(preset),
         guiCssDiagnostics: [],
         guiHasBackup: false,
-        guiDesignDirty: false,
+        guiDesignDirty: false, guiPast: [], guiFuture: [],
         projectFonts: [],
       });
       return;
@@ -982,26 +1017,27 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         activeGuiCss: serializeGuiCss(spec),
         guiCssDiagnostics: [],
         guiHasBackup: loaded.has_backup,
-        guiDesignDirty: false,
+        guiDesignDirty: false, guiPast: [], guiFuture: [],
         projectFonts: loaded.fonts,
       });
     } catch {
-      const preset = getGuiPreset("midnight-glass");
+      const preset = getGuiPreset("renpy-default");
       set({
         activeGuiDesign: preset,
         activeGuiCss: serializeGuiCss(preset),
         guiCssDiagnostics: [],
         guiHasBackup: false,
-        guiDesignDirty: false,
+        guiDesignDirty: false, guiPast: [], guiFuture: [],
         projectFonts: [],
       });
     }
   },
 
-  setActiveGuiDesign: (spec: GuiThemeSpec, cssOverride?: string) => {
+  setActiveGuiDesign: (spec: GuiThemeSpec, cssOverride?: string, continuing = false) => {
     const nextCss = cssOverride ?? serializeGuiCss(spec);
     set({
       activeGuiDesign: spec,
+      guiPast: continuing ? get().guiPast : [...get().guiPast.slice(-29), guiSnapshot(get())], guiFuture: [],
       activeGuiCss: nextCss,
       guiCssDiagnostics: cssOverride ? parseGuiCss(cssOverride, spec).diagnostics : [],
       guiDesignDirty: true,
@@ -1009,9 +1045,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   setActiveGuiCss: (css: string) => {
-    const current = get().activeGuiDesign ?? getGuiPreset("midnight-glass");
+    if (css === get().activeGuiCss) return;
+    const current = get().activeGuiDesign ?? getGuiPreset("renpy-default");
     const { spec, diagnostics } = parseGuiCss(css, current);
     set({
+      guiPast: [...get().guiPast.slice(-29), guiSnapshot(get())], guiFuture: [],
       activeGuiCss: css,
       activeGuiDesign: spec,
       guiCssDiagnostics: diagnostics,
@@ -1047,7 +1085,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       await get().refreshProjectIndex();
       set({
         guiHasBackup: true,
-        guiDesignDirty: false,
+        guiDesignDirty: false, guiPast: [], guiFuture: [],
         statusMessage: `GUI 디자인 적용 완료 · ${result.updated_files.length}개 파일 갱신 (PNG ${result.png_count}장)${
           result.backup_created ? " · 원본 자동 백업됨" : ""
         }`,
@@ -1077,7 +1115,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       await get().loadProjectGuiDesign();
       set({
         guiHasBackup: false,
-        guiDesignDirty: false,
+        guiDesignDirty: false, guiPast: [], guiFuture: [],
         statusMessage: `원본 GUI 복원 완료 (${restored.length}개 항목)`,
       });
       get().pushLog("system", `[GUI 원본 복원] ${restored.length}개 파일 복원 완료`);

@@ -26,7 +26,7 @@ export function App() {
     activeFile,
     dirty,
     activeWorkspace,
-    saveActiveFile,
+    saveWorkspace,
     openProjectPath,
     undo,
     redo,
@@ -296,7 +296,7 @@ export function App() {
         }
         if (key === "s" && !e.shiftKey) {
           e.preventDefault();
-          void saveActiveFile();
+          void saveWorkspace();
           return;
         }
         if (key === "o" && !e.shiftKey) {
@@ -392,7 +392,7 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    saveActiveFile,
+    saveWorkspace,
     openProjectPath,
     undo,
     redo,

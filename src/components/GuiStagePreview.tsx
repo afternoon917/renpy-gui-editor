@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { type CSSProperties, useMemo, useEffect, useRef, useState } from "react";
 import { assetUrl, downloadBlobOrSave } from "../lib/api";
 import {
   backgroundToCss,
@@ -7,7 +7,7 @@ import {
   GUI_SLOT_META,
   sanitizeSvgCode,
 } from "../lib/guiDesign";
-import { base64ToBytes, cropMockupToSlotImage, renderAllGuiSkinPngs } from "../lib/guiSkinRenderer";
+import { renderOverlayCanvas, motifBackground, base64ToBytes, cropMockupToSlotImage, renderAllGuiSkinPngs } from "../lib/guiSkinRenderer";
 import { useEditorStore } from "../store/editorStore";
 import type {
   GeneratedGuiAsset,
@@ -107,7 +107,8 @@ export function computeSurfaceStyle(
       boxShadow: shadowCss(shadow),
     };
   }
-  const pat = patternBgCss(pattern, borderColor);
+  const motif = motifBackground(pattern, borderColor);
+  const pat = motif ?? patternBgCss(pattern, borderColor);
   const baseBg = backgroundToCss(bg);
   const isDots = pattern === "dots";
   const isDouble = pattern === "double-line";
@@ -119,7 +120,7 @@ export function computeSurfaceStyle(
       : {
           backgroundImage: pat && !isDouble ? `${pat}, ${bgLayer}` : baseBg.startsWith("linear-gradient") ? baseBg : undefined,
           backgroundColor: !baseBg.startsWith("linear-gradient") ? baseBg : undefined,
-          backgroundSize: isDots ? "12px 12px, auto" : undefined,
+          backgroundSize: motif ? "100% 100%, auto" : isDots ? "12px 12px, auto" : undefined,
         }),
     border: borderCss(Math.max(0, borderW * scale), borderStyle, borderColor),
     borderRadius: Math.max(0, borderRadius * scale),
@@ -131,7 +132,7 @@ interface GuiStagePreviewProps {
   spec: GuiThemeSpec;
   screen: GuiPreviewScreen;
   onScreenChange: (s: GuiPreviewScreen) => void;
-  onUpdateSpec: (updater: (prev: GuiThemeSpec) => GuiThemeSpec) => void;
+  onUpdateSpec: (updater: (prev: GuiThemeSpec) => GuiThemeSpec, continuing?: boolean) => void;
   onSelectPart: (inspectorTab: string, selector: string) => void;
   onSelectSliceSlot?: (slotId: GuiSlotId) => void;
 }
@@ -153,10 +154,12 @@ export function GuiStagePreview({
 }: GuiStagePreviewProps) {
   const { projectIndex, sceneState, setStatus } = useEditorStore();
   const [bgMode, setBgMode] = useState<GuiBgMode>("scene");
-  const [dragEnabled, setDragEnabled] = useState(true);
+  const [dragEnabled, setDragEnabled] = useState(false);
   const [hoverChoiceIdx, setHoverChoiceIdx] = useState<number | null>(null);
   const [mockupUrl, setMockupUrl] = useState<string | null>(null);
   const [mockupOpacity, setMockupOpacity] = useState(0.42);
+  const [showToast, setShowToast] = useState(false);
+  const [focusChoice, setFocusChoice] = useState(false);
   const [dragInfo, setDragInfo] = useState<string | null>(null);
   const [assets, setAssets] = useState<GeneratedGuiAsset[]>([]);
   const [renderingAssets, setRenderingAssets] = useState(false);
@@ -171,11 +174,18 @@ export function GuiStagePreview({
     kind: DragKind;
     startX: number;
     startY: number;
+    moved?: boolean;
     orig: GuiThemeSpec;
   } | null>(null);
 
   const W = spec.resolution.width;
   const H = spec.resolution.height;
+  const mainOverlay = useMemo(() => {
+    if (screen !== "main_menu") return "";
+    return getSlotVisualUrl(spec, "main_menu_overlay") ??
+      renderOverlayCanvas(960, Math.round(960 * H / W), spec.overlays.mainMenu, "main",
+        spec.frame.pattern, spec.palette.accent).toDataURL();
+  }, [screen, W, H, spec.overlays.mainMenu, spec.frame.pattern, spec.palette.accent, spec.slotOverrides.main_menu_overlay]);
   const scale = stageWidthPx / W;
 
   useEffect(() => {
@@ -232,6 +242,7 @@ export function GuiStagePreview({
     const dy = ((e.clientY - ds.startY) / rect.height) * H;
     const snap = (v: number) => (e.shiftKey ? Math.round(v / 10) * 10 : Math.round(v));
 
+    if (!ds.moved && Math.hypot(dx, dy) < 3) return;
     onUpdateSpec((prev) => {
       const next = { ...prev };
       if (ds.kind === "textbox-height") {
@@ -263,7 +274,8 @@ export function GuiStagePreview({
         setDragInfo(`내비게이션 X: ${nx}px`);
       }
       return next;
-    });
+    }, ds.moved);
+    ds.moved = true;
   };
 
   const endDrag = () => {
@@ -390,6 +402,8 @@ export function GuiStagePreview({
 
           {screen !== "assets" && (
             <>
+              {screen === "dialogue" && <button className="win98-btn-compact" aria-pressed={showToast} onClick={() => setShowToast(!showToast)}>{showToast ? "알림 숨기기" : "알림 보기"}</button>}
+              {screen === "choice" && <button className="win98-btn-compact" aria-pressed={focusChoice} onClick={() => setFocusChoice(!focusChoice)}>{focusChoice ? "기본 보기" : "호버 보기"}</button>}
               <select
                 aria-label="프리뷰 배경 모드"
                 value={bgMode}
@@ -406,7 +420,7 @@ export function GuiStagePreview({
                 type="button"
                 className={`win98-btn-compact !min-h-[22px] !px-1.5 text-[10.5px] ${dragEnabled ? "is-active text-[var(--ui-accent)]" : ""}`}
                 onClick={() => setDragEnabled((v) => !v)}
-                title="16:9 화면 위에서 대사창·이름표·대사영역·메뉴 위치를 마우스로 직접 드래그합니다 (Shift: 10px 스냅)"
+                title="게임 화면 위에서 대사창·이름표·대사영역·메뉴 위치를 마우스로 직접 드래그합니다 (Shift: 10px 스냅)"
               >
                 <SilkIcon name="wrench" size={11} />
                 <span>배치 드래그</span>
@@ -572,14 +586,15 @@ export function GuiStagePreview({
           </div>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-3 overflow-auto">
-          <div className="w-full max-w-[960px] space-y-1.5">
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-3 overflow-auto" style={{containerType: "size"}}>
+          <div className="w-full space-y-1.5" style={{maxWidth: `max(180px, calc((100cqh - 40px) * ${W / H}))`}}>
             <div
               ref={stageRef}
               onPointerMove={onStagePointerMove}
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
-              className="relative w-full aspect-video overflow-hidden shadow-xl border border-[var(--ui-border-strong)] select-none"
+              style={{aspectRatio: W / H, touchAction: dragEnabled ? "none" : "auto"}}
+              className="relative w-full overflow-hidden shadow-xl border border-[var(--ui-border-strong)] select-none"
             >
               {renderStageBg()}
 
@@ -594,7 +609,7 @@ export function GuiStagePreview({
               )}
 
               {/* Notify toast */}
-              {screen === "dialogue" && (
+              {showToast && screen === "dialogue" && (
                 <div
                   onClick={() => onSelectPart("choice", ".notify")}
                   style={{
@@ -722,7 +737,7 @@ export function GuiStagePreview({
                         scale,
                       ),
                     }}
-                    className={`absolute z-30 ${dragEnabled ? "cursor-move" : "cursor-pointer"}`}
+                    className={`absolute z-30 leading-tight ${dragEnabled ? "cursor-move" : "cursor-pointer"}`}
                     title="드래그: 이름표 좌표 이동 · 클릭: 이름표(.namebox) 편집"
                   >
                     {sceneState?.speaker_name || "실비 (Sylvie)"}
@@ -756,7 +771,7 @@ export function GuiStagePreview({
               {screen === "choice" && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center z-20" style={{ gap: spec.choice.spacing * scale }}>
                   {["옥상으로 올라가 바람을 쐰다", "도서관에서 오래된 기록을 찾아본다", "지금은 그냥 집으로 돌아간다"].map((label, idx) => {
-                    const hovered = hoverChoiceIdx === idx;
+                    const hovered = (hoverChoiceIdx ?? (focusChoice ? 0 : null)) === idx;
                     const surf = hovered ? spec.choice.hover : spec.choice.idle;
                     return (
                       <div
@@ -808,9 +823,7 @@ export function GuiStagePreview({
                   <div
                     onClick={() => onSelectPart("slots", ".main-menu-overlay")}
                     style={{
-                      background: getSlotVisualUrl(spec, "main_menu_overlay")
-                        ? `url("${getSlotVisualUrl(spec, "main_menu_overlay")}") 0 0 / 100% 100% no-repeat`
-                        : `linear-gradient(90deg, ${backgroundToCss(spec.overlays.mainMenu)} 0%, transparent 64%)`,
+                      background: `url("${mainOverlay}") 0 0 / 100% 100% no-repeat`,
                     }}
                     className="absolute inset-0 z-10 cursor-pointer"
                   />

@@ -2,11 +2,10 @@ import { useMemo, useRef, useState } from "react";
 import { downloadBlobOrSave, isTauri } from "../lib/api";
 import {
   BORDER_STYLE_OPTIONS,
-  BUILTIN_GUI_PRESETS,
+  BUILTIN_GUI_PRESETS, LEGACY_GUI_PRESETS, switchGuiPreset,
   cloneGuiSpec,
   compileGuiDefines,
   compileGuiStylesRpy,
-  exportThemePackJson,
   formatGuiRpyPreview,
   getGuiPreset,
   GUI_SLOT_META,
@@ -28,7 +27,7 @@ import type {
   GuiThemeSpec,
 } from "../lib/types";
 import { GuiCssEditor } from "./GuiCssEditor";
-import { GuiStagePreview, type GuiPreviewScreen } from "./GuiStagePreview";
+import { GuiStagePreview, computeSurfaceStyle, type GuiPreviewScreen } from "./GuiStagePreview";
 import { SilkIcon } from "./SilkIcon";
 
 type InspectorSection = "preset" | "textbox" | "namebox" | "choice" | "slots" | "apply";
@@ -164,13 +163,12 @@ export function GuiDesignerView() {
   } = useEditorStore();
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
 
-  const spec = activeGuiDesign ?? getGuiPreset("midnight-glass");
+  const spec = activeGuiDesign ?? getGuiPreset("renpy-default");
 
   const [section, setSection] = useState<InspectorSection>("preset");
   const [screen, setScreen] = useState<GuiPreviewScreen>("dialogue");
-  const [rightOpen, setRightOpen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth >= 1320 : true,
-  );
+  const [inspectOpen, setInspectOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightCodeTab>("css");
   const [focusSelector, setFocusSelector] = useState<{ selector: string; token: number } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<GuiSlotId>("textbox");
@@ -180,20 +178,21 @@ export function GuiDesignerView() {
   const [writePngAssets, setWritePngAssets] = useState(true);
   const [writeStylesRpy, setWriteStylesRpy] = useState(true);
 
+  const rangeGesture = useRef(false);
+  const inspector = useRef<HTMLDivElement>(null);
   const batchInputRef = useRef<HTMLInputElement | null>(null);
   const slotInputRef = useRef<HTMLInputElement | null>(null);
   const themeImportRef = useRef<HTMLInputElement | null>(null);
   const fontInputRef = useRef<HTMLInputElement | null>(null);
 
-  const updateSpec = (updater: (prev: GuiThemeSpec) => GuiThemeSpec) => {
-    const latest = useEditorStore.getState().activeGuiDesign ?? getGuiPreset("midnight-glass");
+  const updateSpec = (updater: (prev: GuiThemeSpec) => GuiThemeSpec, continuing = false) => {
+    const latest = useEditorStore.getState().activeGuiDesign ?? getGuiPreset("renpy-default");
     const next = updater(cloneGuiSpec(latest));
-    setActiveGuiDesign(next);
+    setActiveGuiDesign(next, undefined, continuing || rangeGesture.current);
   };
 
   const applyPreset = (presetId: string) => {
-    const next = getGuiPreset(presetId);
-    next.resolution = { ...spec.resolution };
+    const next = switchGuiPreset(spec, presetId);
     setActiveGuiDesign(next);
     setStatus(`GUI 프리셋 적용됨: ${next.name}`);
   };
@@ -206,8 +205,13 @@ export function GuiDesignerView() {
     if (["preset", "textbox", "namebox", "choice", "slots", "apply"].includes(tab)) {
       setSection(tab as InspectorSection);
     }
-    setRightOpen(true);
-    setRightTab("css");
+    if (selector === ".main-menu-overlay") setSelectedSlot("main_menu_overlay");
+    if (selector === ".game-menu-overlay") setSelectedSlot("game_menu_overlay");
+    if (rightOpen) setRightTab("css");
+    requestAnimationFrame(() => {
+      const pane = inspector.current;
+      if (pane) pane.scrollTop = selector === ".notify" || selector === ".frame" ? pane.scrollHeight : 0;
+    });
     setFocusSelector((prev) => ({ selector, token: (prev?.token ?? 0) + 1 }));
   };
 
@@ -220,12 +224,6 @@ export function GuiDesignerView() {
   const handleExportCss = async () => {
     const blob = new Blob([activeGuiCss], { type: "text/css;charset=utf-8" });
     await downloadBlobOrSave(blob, `${spec.presetId}-gui.css`, "CSS 스타일시트", ["css"]);
-  };
-
-  const handleExportJson = async () => {
-    const json = exportThemePackJson(spec, activeGuiCss);
-    const blob = new Blob([json], { type: "application/json;charset=utf-8" });
-    await downloadBlobOrSave(blob, `${spec.presetId}.renpy-gui.json`, "Ren'Py GUI 테마 팩", ["json"]);
   };
 
   const handleImportThemePack = (file: File | undefined) => {
@@ -342,14 +340,14 @@ export function GuiDesignerView() {
 
   return (
     <div
-      className="flex flex-col flex-1 min-h-0 min-w-0 bg-[var(--ui-bg)]"
+      className="gui-studio flex flex-col flex-1 min-h-0 min-w-0 bg-[var(--ui-bg)]"
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest(".cm-editor")) return;
         e.preventDefault();
         openContextMenu({
           x: e.clientX,
           y: e.clientY,
-          label: "GUI 디자인 스튜디오 메뉴",
+          label: "화면 제작 메뉴",
           items: [
             { id: "gui-kit", label: "레이아웃 디자인 키트 내보내기 (ZIP)", icon: "folder_palette", onSelect: () => void handleExportKit() },
             { id: "gui-assets", label: "PNG 에셋 · 9-Slice 시트 보기", icon: "images", onSelect: () => setScreen("assets") },
@@ -363,26 +361,18 @@ export function GuiDesignerView() {
       {/* Studio Header Action Bar */}
       <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-surface)]">
         <div className="flex items-center gap-1.5 pr-2 border-r border-[var(--ui-border)]">
-          <SilkIcon name="color_wheel" size={14} />
-          <strong className="text-[12px]">GUI 디자인 스튜디오</strong>
+          <button className="win98-btn-compact" aria-expanded={inspectOpen} onClick={() => setInspectOpen(!inspectOpen)}>
+            <SilkIcon name="layout" size={14} />{inspectOpen ? "속성 접기" : "속성 열기"}
+          </button>
           <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[var(--ui-well-bg)] border border-[var(--ui-border)]">
             {spec.resolution.width}×{spec.resolution.height}
           </span>
           {guiDesignDirty && <span className="text-[10px] text-[var(--ui-warning)] font-semibold">미적용 변경</span>}
         </div>
 
-        <select
-          aria-label="GUI 프리셋 선택"
-          value={spec.presetId}
-          onChange={(e) => applyPreset(e.target.value)}
-          className="px-2 py-0.5 text-[11px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
-        >
-          {BUILTIN_GUI_PRESETS.map((p) => (
-            <option key={p.presetId} value={p.presetId}>
-              프리셋: {p.name}
-            </option>
-          ))}
-        </select>
+        <button className="win98-btn-compact" onClick={() => {setInspectOpen(true); setSection("preset"); inspector.current?.scrollTo(0, 0);}}>
+          {spec.name} · 프리셋
+        </button>
 
         <button
           type="button"
@@ -429,11 +419,6 @@ export function GuiDesignerView() {
           <SilkIcon name="upload_file" size={12} />
           <span>불러오기</span>
         </button>
-        <button type="button" className="win98-btn-compact !min-h-[24px] !px-1.5 text-[11px]" onClick={() => void handleExportJson()} title=".renpy-gui.json 테마 팩 저장">
-          <SilkIcon name="disk" size={12} />
-          <span>팩 저장</span>
-        </button>
-
         <div className="flex items-center gap-1.5 ml-auto">
           <button
             type="button"
@@ -469,15 +454,15 @@ export function GuiDesignerView() {
       </div>
 
       {/* 3-Column Studio Body */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="relative flex-1 min-h-0 flex overflow-hidden">
         {/* Left Visual Inspector */}
-        <aside className="w-[272px] shrink-0 flex flex-col border-r border-[var(--ui-border)] bg-[var(--ui-surface)] min-h-0">
+        <aside style={{display: inspectOpen ? undefined : "none"}} className="w-[272px] shrink-0 flex flex-col border-r border-[var(--ui-border)] bg-[var(--ui-surface)] min-h-0">
           <div className="shrink-0 grid grid-cols-3 gap-1 p-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
             {sectionTabs.map((t) => (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setSection(t.id)}
+                onClick={() => {setSection(t.id); inspector.current?.scrollTo(0, 0);}}
                 className={`win98-btn-compact !min-h-[22px] !px-1 text-[10.5px] justify-center ${section === t.id ? "is-active text-[var(--ui-accent)] font-bold" : ""}`}
               >
                 {t.label}
@@ -485,31 +470,48 @@ export function GuiDesignerView() {
             ))}
           </div>
 
-          <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5 text-[11px]">
+          <div ref={inspector}
+            onPointerDownCapture={() => { rangeGesture.current = false; }}
+            onChange={e => {
+              if (e.target instanceof HTMLInputElement && e.target.type === "range" && e.target.matches(":active"))
+                rangeGesture.current = true;
+            }}
+            onPointerUpCapture={() => { rangeGesture.current = false; }}
+            onPointerCancelCapture={() => { rangeGesture.current = false; }}
+            onKeyDownCapture={() => { rangeGesture.current = false; }}
+            className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5 text-[11px]">
             {section === "preset" && (
               <>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {BUILTIN_GUI_PRESETS.map((p) => {
-                    const active = spec.presetId === p.presetId;
-                    return (
-                      <button
-                        key={p.presetId}
-                        type="button"
-                        onClick={() => applyPreset(p.presetId)}
-                        className={`win98-plain-btn p-1.5 text-left rounded border ${
-                          active ? "border-[var(--ui-accent)] bg-[var(--ui-hover-bg)]" : "border-[var(--ui-border)] bg-[var(--ui-surface-alt)]"
-                        }`}
-                      >
-                        <div className="flex items-center gap-1 mb-1">
-                          <span className="w-3 h-3 rounded-sm border border-black/20" style={{ background: p.textbox.background.color }} />
-                          <span className="w-3 h-3 rounded-sm border border-black/20" style={{ background: p.palette.accent }} />
-                          <span className="w-3 h-3 rounded-sm border border-black/20" style={{ background: p.palette.text }} />
-                        </div>
-                        <div className="text-[10.5px] font-semibold truncate">{p.name}</div>
-                      </button>
-                    );
+                <div className="grid grid-cols-2 gap-2">
+                  {BUILTIN_GUI_PRESETS.map(p => {
+                    const active = p.presetId === spec.presetId;
+                    return <button key={p.presetId} type="button" aria-pressed={active}
+                      onClick={() => applyPreset(p.presetId)}
+                      className="win98-plain-btn min-w-0 rounded p-1 border text-left"
+                      style={{borderColor: active ? "var(--ui-accent)" : "var(--ui-border)", background: active ? "var(--ui-hover-bg)" : "var(--ui-surface-alt)"}}>
+                      <span aria-hidden className="relative block h-16 overflow-hidden rounded-sm mb-1"
+                        style={{background: `linear-gradient(160deg, ${p.palette.muted}, ${p.palette.hoverMuted} 62%, ${p.palette.accent})`}}>
+                        <span className="absolute inset-x-1 bottom-1 flex items-center justify-center" style={{
+                          ...computeSurfaceStyle(p, "textbox", p.textbox.background, p.textbox.borderWidth, p.textbox.borderStyle,
+                            p.textbox.borderColor, p.textbox.borderRadius, {...p.textbox.shadow, enabled:false}, p.textbox.pattern, 0.22),
+                          height: 30, color: p.palette.text, fontSize: 9,
+                        }}>
+                          <span className="absolute left-1 -top-2 px-1 rounded-sm" style={{background: p.namebox.background.color, color: p.namebox.color}}>하린</span>
+                          여름의 뒷면
+                        </span>
+                      </span>
+                      <span className="font-semibold">{active && "✓ "}{p.name}</span>
+                    </button>;
                   })}
                 </div>
+                <p className="ui-muted">전환해도 프로젝트 폰트와 사용자 이미지는 유지됩니다.</p>
+                <details>
+                  <summary className="cursor-pointer">기존 디자인</summary>
+                  <div className="grid gap-1 py-1">
+                    {LEGACY_GUI_PRESETS.map(p => <button key={p.presetId} className="win98-btn-compact"
+                      onClick={() => applyPreset(p.presetId)}>{p.name}</button>)}
+                  </div>
+                </details>
                 <div className="space-y-1.5 pt-2 border-t border-[var(--ui-border)]">
                   <div className="font-bold text-[10.5px] ui-muted">테마 팔레트</div>
                   <ColorRow label="강조 (accent)" value={spec.palette.accent} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, accent: c } }))} />
@@ -654,6 +656,7 @@ export function GuiDesignerView() {
                 <ColorRow label="글자 색 (호버)" value={spec.choice.hover.textColor} onChange={(c) => updateSpec((s) => ({ ...s, choice: { ...s.choice, hover: { ...s.choice.hover, textColor: c } } }))} />
                 <div className="space-y-1.5 pt-2 border-t border-[var(--ui-border)]">
                   <strong className="text-[10.5px] ui-muted">알림 / 프레임</strong>
+                  <BackgroundControls bg={spec.notify.background} onChange={(bg) => updateSpec((s) => ({...s, notify: {...s.notify, background: bg}}))} />
                   <ColorRow label="알림 글자 색" value={spec.notify.textColor} onChange={(c) => updateSpec((s) => ({ ...s, notify: { ...s.notify, textColor: c } }))} />
                   <BackgroundControls bg={spec.frame.background} onChange={(bg) => updateSpec((s) => ({ ...s, frame: { ...s.frame, background: bg } }))} />
                 </div>
@@ -866,7 +869,7 @@ export function GuiDesignerView() {
 
         {/* Right Bidirectional CSS / Ren'Py Code Panel */}
         {rightOpen && (
-          <section className="w-[360px] xl:w-[400px] shrink-0 flex flex-col border-l border-[var(--ui-border)] bg-[var(--ui-surface)] min-h-0">
+          <section className="gui-code-panel w-[360px] xl:w-[400px] shrink-0 flex flex-col border-l border-[var(--ui-border)] bg-[var(--ui-surface)] min-h-0">
             <div className="shrink-0 flex items-center gap-1 px-2 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
               {(
                 [

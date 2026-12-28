@@ -323,6 +323,7 @@ export interface ZipExportResult {
 }
 
 export type GuiPatternKind =
+  | "letter" | "tide" | "charcoal"
   | "none"
   | "glass"
   | "scanlines"

@@ -114,6 +114,9 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
 
 export const PATTERN_OPTIONS: { id: GuiPatternKind; label: string }[] = [
   { id: "none", label: "없음" },
+  { id: "letter", label: "편지지 · 봉투" },
+  { id: "tide", label: "파도 · 물방울" },
+  { id: "charcoal", label: "목탄 · 스케치" },
   { id: "glass", label: "글래스 광택" },
   { id: "scanlines", label: "스캔라인" },
   { id: "dots", label: "도트 패턴" },
@@ -197,7 +200,7 @@ export function cloneGuiSpec(spec: GuiThemeSpec): GuiThemeSpec {
   return JSON.parse(JSON.stringify(spec)) as GuiThemeSpec;
 }
 
-export const BUILTIN_GUI_PRESETS: GuiThemeSpec[] = [
+const originalPresets: GuiThemeSpec[] = [
   {
     version: 1,
     name: "미드나잇 글래스",
@@ -1208,9 +1211,78 @@ export const BUILTIN_GUI_PRESETS: GuiThemeSpec[] = [
   },
 ];
 
-export function getGuiPreset(id: string): GuiThemeSpec {
-  return cloneGuiSpec(BUILTIN_GUI_PRESETS.find((p) => p.presetId === id) ?? BUILTIN_GUI_PRESETS[0]);
+export const LEGACY_GUI_PRESETS = originalPresets.filter(p => p.presetId !== "renpy-default");
+
+function storyPreset(pattern: "letter" | "tide" | "charcoal"): GuiThemeSpec {
+  const s = cloneGuiSpec(originalPresets[0]);
+  const paper = pattern === "letter";
+  const sea = pattern === "tide";
+  const ink = pattern === "charcoal";
+  const [name, base, edge, text, accent, dark] = {
+    letter: ["방과 후 우편함", "#fff8eb", "#f6c4c2", "#482036", "#992448", "#52152e"],
+    tide: ["유리 파도", "#093949", "#116266", "#f3fffb", "#8cf3d6", "#042733"],
+    charcoal: ["여백의 숲", "#090909", "#252525", "#fffdf7", "#e7e1d3", "#101010"],
+  }[pattern];
+  s.name = name;
+  s.presetId = pattern;
+  const focus = paper ? "#ffd094" : accent;
+  const inverse = paper ? base : dark;
+  Object.assign(s.palette, {
+    accent: focus, hover: paper ? "#fff2cd" : "#ffffff", idle: paper ? "#ffe7eb" : text,
+    idleSmall: paper ? "#ffe7eb" : text, selected: "#ffffff", insensitive: "#aaa7a480",
+    muted: dark, hoverMuted: edge, text, interfaceText: paper ? base : text, mainMenuText: focus,
+  });
+  const surface = (fill: string, end: string, line: string, radius: number) => ({
+    background: {mode: "gradient" as const, color: fill, gradientEnd: end, gradientAngle: sea ? 115 : 180,
+      opacity: paper ? 0.98 : ink ? 0.89 : 0.93},
+    borderColor: line, borderWidth: ink ? 0 : paper ? 3 : 2,
+    borderStyle: ink ? "none" as const : "solid" as const, borderRadius: radius,
+    shadow: {enabled: !ink, x: paper ? 4 : 0, y: paper ? 5 : 6, blur: paper ? 0 : 12,
+      color: paper ? "#9e395975" : "#02253166"}, pattern,
+  });
+  const radius = paper ? 6 : sea ? 32 : 0;
+  s.typography.textShadow.enabled = false;
+  Object.assign(s.textbox, surface(base, edge, accent, radius), {
+    height: ink ? 168 : 188, marginX: ink ? 0 : sea ? 72 : 44, marginBottom: ink ? 0 : 24,
+    paddingLeft: ink ? 116 : 62, paddingRight: ink ? 116 : 62, paddingTop: 54,
+    textAlign: ink ? "center" : "left",
+  });
+  Object.assign(s.namebox, surface(ink ? dark : accent, ink ? dark : accent, inverse, sea ? 24 : 2),
+    {color: ink ? text : inverse, xOffset: ink ? 116 : sea ? 110 : 84, yOffset: -14, paddingX: 30});
+  s.choice.width = paper ? 650 : sea ? 760 : 920;
+  s.choice.spacing = ink ? 6 : 18;
+  s.choice.idle = {...surface(base, edge, accent, radius), textColor: text};
+  s.choice.hover = {...surface(accent, accent, inverse, radius), textColor: inverse};
+  Object.assign(s.frame, surface(dark, dark, focus, radius));
+  Object.assign(s.notify, {background: {...s.frame.background}, borderRadius: radius, borderColor: focus, textColor: focus});
+  Object.assign(s.quickMenu, {idleColor: "#ffffff", hoverColor: inverse, selectedColor: focus,
+    idleBg: dark + "dd", hoverBg: accent, borderRadius: sea ? 16 : 0});
+  for (const bg of [s.overlays.mainMenu, s.overlays.gameMenu]) {
+    Object.assign(bg, {color: dark, gradientEnd: paper ? "#802345" : base, opacity: 0.96});
+  }
+  s.overlays.navigationXpos = paper ? 84 : sea ? 64 : 36;
+  s.overlays.navigationSpacing = ink ? 18 : 12;
+  return s;
 }
+
+export const BUILTIN_GUI_PRESETS = [
+  originalPresets.find(p => p.presetId === "renpy-default")!,
+  storyPreset("letter"), storyPreset("tide"), storyPreset("charcoal"),
+];
+
+export function getGuiPreset(id: string): GuiThemeSpec {
+  return cloneGuiSpec([...BUILTIN_GUI_PRESETS, ...LEGACY_GUI_PRESETS].find(p => p.presetId === id) ?? BUILTIN_GUI_PRESETS[0]);
+}
+
+export function switchGuiPreset(current: GuiThemeSpec, id: string): GuiThemeSpec {
+  const next = getGuiPreset(id);
+  next.resolution = {...current.resolution};
+  next.slotOverrides = JSON.parse(JSON.stringify(current.slotOverrides)) as GuiThemeSpec["slotOverrides"];
+  const {textFont, nameFont, interfaceFont} = current.typography;
+  Object.assign(next.typography, {textFont, nameFont, interfaceFont});
+  return next;
+}
+
 
 // ---------------------------------------------------------------------------
 // Color & WCAG Contrast Utilities
@@ -1572,7 +1644,7 @@ function parseShadowValue(raw: string): GuiShadowSpec {
 
 function parsePatternValue(raw: string): GuiPatternKind | null {
   const p = raw.trim().toLowerCase();
-  if (["none", "glass", "scanlines", "dots", "corner-frame", "double-line"].includes(p)) {
+  if (PATTERN_OPTIONS.some(option => option.id === p)) {
     return p as GuiPatternKind;
   }
   return null;
@@ -1807,7 +1879,7 @@ function extractNum(raw: string | null): number | null {
 }
 
 export function hydrateGuiSpecFromRpy(guiRpyContent: string, fallback?: GuiThemeSpec): GuiThemeSpec {
-  const base = cloneGuiSpec(fallback ?? getGuiPreset("midnight-glass"));
+  const base = cloneGuiSpec(fallback ?? getGuiPreset("renpy-default"));
   if (!guiRpyContent.trim()) return base;
 
   const initMatch = guiRpyContent.match(/gui\.init\(\s*(\d+)\s*,\s*(\d+)\s*\)/);

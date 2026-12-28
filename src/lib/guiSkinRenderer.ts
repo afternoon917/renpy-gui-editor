@@ -121,7 +121,57 @@ function drawPatternOverlay(
   traceRoundedRect(ctx, x, y, w, h, radius);
   ctx.clip();
 
-  if (pattern === "glass") {
+  if (pattern === "letter") {
+    ctx.translate(x, y);
+    ctx.strokeStyle = accentColor;
+    ctx.globalAlpha = 0.16;
+    for (let i = 14; i < h; i += 24) {
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(0, i, w, 1);
+    }
+    ctx.fillRect(26, 0, 1, h);
+    ctx.globalAlpha = 0.78;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeRect(6, 6, w - 12, h - 12);
+    ctx.setLineDash([]);
+    ctx.translate(w - 28, h / 2);
+    ctx.rotate(-0.2);
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(-12, -8, 24, 16);
+    ctx.beginPath();
+    ctx.moveTo(-12, -8); ctx.lineTo(0, 1); ctx.lineTo(12, -8); ctx.stroke();
+  } else if (pattern === "tide") {
+    ctx.translate(x, y);
+    ctx.fillStyle = accentColor;
+    for (let i = 0; i < 3; i++) {
+      ctx.globalAlpha = 0.09 + i * 0.055;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let u = 0; u <= w + 2; u += 2) {
+        ctx.lineTo(u, h - Math.min(32, h * 0.30) * (0.64 + 0.34 * Math.sin(12 * u / w + i * 2)));
+      }
+      ctx.lineTo(w, h); ctx.fill();
+    }
+    ctx.strokeStyle = accentColor;
+    ctx.globalAlpha = 0.72;
+    for (const [dx, dy, r] of [[18, 12, 3], [28, 21, 5], [39, 13, 2]]) {
+      ctx.beginPath(); ctx.arc(w - dx, dy, r, 0, 2 * Math.PI); ctx.stroke();
+    }
+  } else if (pattern === "charcoal") {
+    ctx.translate(x, y);
+    ctx.strokeStyle = accentColor;
+    // Deterministic dry brush marks, stable across re-renders and exports.
+    for (let i = 0; i < 26; i++) {
+      ctx.globalAlpha = 0.08 + (i % 4) * 0.07;
+      const start = (i * 37 % 100) / 120 * w;
+      const baseline = i % 2 ? h - 4 - i % 7 : 4 + i % 7;
+      ctx.beginPath();
+      for (let j = 0; j <= 32; j++) {
+        ctx.lineTo(start + j * w / 135, baseline + Math.sin(i * 31 + j * 13) * 1.7);
+      }
+      ctx.stroke();
+    }
+  } else if (pattern === "glass") {
     const sheen = ctx.createLinearGradient(x, y, x, y + Math.max(24, h * 0.48));
     sheen.addColorStop(0, "rgba(255,255,255,0.22)");
     sheen.addColorStop(1, "rgba(255,255,255,0)");
@@ -179,6 +229,19 @@ function drawPatternOverlay(
     }
   }
   ctx.restore();
+}
+
+const motifs = new Map<string, string>();
+export function motifBackground(pattern: GuiPatternKind, color: string): string | undefined {
+  if (!["letter", "tide", "charcoal"].includes(pattern)) return;
+  const key = pattern + color;
+  if (!motifs.has(key)) {
+    const {canvas, ctx} = makeCanvas(640, 100);
+    drawPatternOverlay(ctx, pattern, 0, 0, 640, 100, 0, color);
+    if (motifs.size >= 24) motifs.clear();
+    motifs.set(key, 'url("' + canvas.toDataURL() + '")');
+  }
+  return motifs.get(key);
 }
 
 function renderSurfaceCanvas(opts: SurfaceRenderOpts): HTMLCanvasElement {
@@ -295,7 +358,8 @@ function toGeneratedAsset(
   };
 }
 
-function renderOverlayCanvas(width: number, height: number, bg: GuiBackgroundSpec, direction: "main" | "game"): HTMLCanvasElement {
+export function renderOverlayCanvas(width: number, height: number, bg: GuiBackgroundSpec,
+  direction: "main" | "game", pattern: GuiPatternKind = "none", accent = "#ffffff"): HTMLCanvasElement {
   const { canvas, ctx } = makeCanvas(width, height);
   const cSolid = hexWithOpacityToRgba(bg.color, bg.opacity);
   const cMid = hexWithOpacityToRgba(bg.mode === "gradient" ? bg.gradientEnd : bg.color, bg.opacity * 0.72);
@@ -306,6 +370,51 @@ function renderOverlayCanvas(width: number, height: number, bg: GuiBackgroundSpe
   grad.addColorStop(1, direction === "main" ? cZero : hexWithOpacityToRgba(bg.gradientEnd, bg.opacity * 0.86));
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
+  // Keep navigation clear on the left. Draw into the exported overlay itself.
+  ctx.scale(width / 1280, height / 720);
+  ctx.fillStyle = ctx.strokeStyle = accent;
+  ctx.globalAlpha = 0.64;
+  if (pattern === "letter") {
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 7]);
+    ctx.strokeRect(26, 26, 338, 668);
+    ctx.setLineDash([]);
+    ctx.translate(128, 120);
+    ctx.rotate(-0.16);
+    ctx.lineWidth = 4;
+    ctx.strokeRect(-44, -29, 88, 58);
+    ctx.beginPath();
+    ctx.moveTo(-44, -29); ctx.lineTo(0, 2); ctx.lineTo(44, -29);
+    ctx.moveTo(-44, 29); ctx.lineTo(-12, -5);
+    ctx.moveTo(44, 29); ctx.lineTo(12, -5);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 3, 8, 0, 2 * Math.PI); ctx.fill();
+  } else if (pattern === "tide") {
+    for (let i = 0; i < 4; i++) {
+      ctx.globalAlpha = 0.09 + i * 0.035;
+      ctx.beginPath(); ctx.moveTo(0, 510 + i * 38);
+      ctx.bezierCurveTo(240, 720 + i * 14, 400, 460 + i * 55, 800, 720);
+      ctx.lineTo(0, 720); ctx.fill();
+    }
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.55;
+    for (const [x,y,r] of [[78,98,13],[118,140,22],[156,110,6],[149,76,4]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+    }
+  } else if (pattern === "charcoal") {
+    ctx.beginPath(); ctx.arc(114, 106, 40, 0, 2 * Math.PI); ctx.fill();
+    ctx.globalAlpha = 0.36;
+    for (let i = 0; i < 26; i++) {
+      const x = i * 19;
+      const h = 24 + 110 * Math.abs(Math.cos(i * 13));
+      ctx.beginPath(); ctx.moveTo(x, 720); ctx.lineTo(x, 720 - h);
+      for (let k = 1; k <= 15; k++) {
+        const y = 720 - h + k * h / 16;
+        ctx.moveTo(x - k * 1.4, y + 8); ctx.lineTo(x, y); ctx.lineTo(x + k * 1.4, y + 10);
+      }
+      ctx.stroke();
+    }
+  }
   return canvas;
 }
 
@@ -546,7 +655,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       borderColor: hexWithOpacityToRgba(spec.palette.idle, 0.55),
       borderRadius: Math.min(16, spec.frame.borderRadius),
       shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
-      pattern: "none",
+      pattern: spec.frame.pattern,
     }),
   );
   assets.push(toGeneratedAsset("gui/button/slot_idle_background.png", "세이브 슬롯 (기본)", slotIdle, "slot_idle", slotBorders));
@@ -564,7 +673,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       borderColor: spec.palette.accent,
       borderRadius: Math.min(16, spec.frame.borderRadius),
       shadow: { enabled: true, x: 0, y: 0, blur: 8, color: hexWithOpacityToRgba(spec.palette.accent, 0.45) },
-      pattern: "glass",
+      pattern: spec.frame.pattern,
     }),
   );
   assets.push(toGeneratedAsset("gui/button/slot_hover_background.png", "세이브 슬롯 (호버)", slotHover, "slot_hover", slotBorders));
@@ -626,7 +735,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
 
   // 7. Overlays (Main / Game / Confirm + Phone variants)
   const mainOv = await getOverrideOr("main_menu_overlay", W, H, () =>
-    renderOverlayCanvas(W, H, spec.overlays.mainMenu, "main"),
+    renderOverlayCanvas(W, H, spec.overlays.mainMenu, "main", spec.frame.pattern, spec.palette.accent),
   );
   assets.push(toGeneratedAsset("gui/overlay/main_menu.png", "메인 메뉴 오버레이", mainOv, "main_menu_overlay"));
   assets.push(toGeneratedAsset("gui/phone/overlay/main_menu.png", "모바일 메인 메뉴", mainOv));

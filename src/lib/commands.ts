@@ -82,6 +82,7 @@ export interface CommandDeps {
   lintGame: () => void;
   toggleRustAccel: () => void;
   setWorkspace: (w: "editor" | "graph" | "gui" | "learn") => void;
+  activeWorkspace?: "editor" | "graph" | "gui" | "learn";
   setEditorMode: (m: "split" | "blocks" | "code") => void;
   togglePane: (pane: DockPaneId) => void;
   toggleMaximizeActive: () => void;
@@ -109,7 +110,7 @@ export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
     { id: "file.newTranslation", category: "파일", label: "새 번역 파일 생성 (tl/)...", icon: "translate", keywords: "new translation tl korean", run: deps.newTranslationFile },
     { id: "asset.importImages", category: "에셋", label: "이미지 파일 추가 (images/)...", icon: "add_photo", keywords: "import image upload png jpg", run: deps.importImages },
     { id: "asset.importAudio", category: "에셋", label: "오디오 파일 추가 (audio/)...", icon: "audio_add", keywords: "import audio music sfx ogg opus", run: deps.importAudio },
-    { id: "file.save", category: "파일", label: "현재 스크립트 저장", shortcut: "Ctrl+S", icon: "disk", keywords: "save", run: deps.saveActiveFile },
+    { id: "file.save", category: "파일", label: deps.activeWorkspace === "gui" ? "화면 디자인 팩 저장" : "현재 스크립트 저장", shortcut: "Ctrl+S", icon: "disk", keywords: "save", run: deps.saveActiveFile },
     { id: "file.open", category: "파일", label: "프로젝트 폴더 열기...", shortcut: "Ctrl+O", icon: "folder_explore", keywords: "open project folder", run: deps.openFolder },
     { id: "file.sample", category: "파일", label: "공식 예제(The Question) 열기", icon: "book_open", keywords: "sample example question", run: deps.openSample },
     { id: "edit.undo", category: "편집", label: "실행 취소", shortcut: "Ctrl+Z", icon: "arrow_undo", keywords: "undo", run: deps.undo },
@@ -130,7 +131,7 @@ export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
     { id: "run.rust", category: "엔진", label: "Rust 로딩 가속 토글", icon: "lightning", keywords: "rust accel simd disable", run: deps.toggleRustAccel },
     { id: "ws.editor", category: "작업 공간", label: "하이브리드 편집 열기", shortcut: "Ctrl+1", icon: "application_split", keywords: "editor hybrid", run: () => deps.setWorkspace("editor") },
     { id: "ws.graph", category: "작업 공간", label: "분기 플로우차트 열기", shortcut: "Ctrl+2", icon: "chart_organisation", keywords: "flowchart graph branch", run: () => deps.setWorkspace("graph") },
-    { id: "ws.gui", category: "작업 공간", label: "GUI 디자인 스튜디오 열기", shortcut: "Ctrl+3", icon: "color_wheel", keywords: "gui design css skin theme 9-slice svg 디자인 스킨 대사창", run: () => deps.setWorkspace("gui") },
+    { id: "ws.gui", category: "작업 공간", label: "화면 제작 열기", shortcut: "Ctrl+3", icon: "layout", keywords: "gui design css skin theme 9-slice svg 디자인 스킨 대사창", run: () => deps.setWorkspace("gui") },
     { id: "ws.learn", category: "작업 공간", label: "초보자 학습 가이드 열기", shortcut: "Ctrl+4", icon: "help", keywords: "learn guide tutorial help", run: () => deps.setWorkspace("learn") },
     { id: "mode.split", category: "레이아웃", label: "편집 모드: 분할 (블록 + 코드)", shortcut: "Alt+1", icon: "application_view_columns", keywords: "split mode", run: () => deps.setEditorMode("split") },
     { id: "mode.blocks", category: "레이아웃", label: "편집 모드: 시나리오 블록만", shortcut: "Alt+2", icon: "application_view_list", keywords: "blocks only", run: () => deps.setEditorMode("blocks") },
