@@ -235,6 +235,11 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
 }
 
 pub fn resolve_image_asset<'a>(index: &'a ProjectIndex, spec: &str) -> Option<&'a ImageAsset> {
+    if let Some(path) = spec.strip_prefix("expression ") {
+        if let Ok(rel_path) = serde_json::from_str::<String>(path.trim()) {
+            return index.images.iter().find(|image| image.rel_path == rel_path);
+        }
+    }
     let norm = normalize_spec(spec);
     if norm.is_empty() {
         return None;

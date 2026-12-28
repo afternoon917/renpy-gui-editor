@@ -126,6 +126,7 @@ interface EditorState {
   importProjectZip: (file: File) => Promise<boolean>;
   deleteManagedProject: (rootPath: string) => Promise<boolean>;
   createNewScript: (relPath: string, initialContent: string) => Promise<boolean>;
+  importAssetCopies: (kind: "image" | "audio", dir: string, files: File[]) => Promise<string[]>;
   importProjectAssets: (kind: "image" | "audio", targetSubdir: string, browserFiles?: File[]) => Promise<number>;
   updateCharacterDef: (
     orig: CharacterDef,
@@ -525,20 +526,27 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
+  importAssetCopies: async (kind, targetSubdir, browserFiles) => {
+    const idx = get().projectIndex;
+    if (!idx) return [];
+    const res = await api.importAssetFilesFromBlobs(idx.root_path, kind, targetSubdir, browserFiles);
+    if (idx.root_path !== get().projectIndex?.root_path) throw new Error("프로젝트가 변경되었습니다.");
+    set({
+      projectIndex: res.index,
+      statusMessage: `${kind === "image" ? "이미지" : "오디오"} ${res.added.length}개 추가됨 (${
+        api.isTauri() ? targetSubdir || "game/" : "브라우저 미리보기 세션"
+      })`,
+    });
+    await get().refreshScene();
+    return res.added;
+  },
+
   importProjectAssets: async (kind: "image" | "audio", targetSubdir: string, browserFiles?: File[]) => {
     const idx = get().projectIndex;
     if (!idx) return 0;
     try {
       if (browserFiles && browserFiles.length > 0) {
-        const res = await api.importAssetFilesFromBlobs(idx.root_path, kind, targetSubdir, browserFiles);
-        set({
-          projectIndex: res.index,
-          statusMessage: `${kind === "image" ? "이미지" : "오디오"} ${res.added.length}개 추가됨 (${
-            api.isTauri() ? targetSubdir || "game/" : "브라우저 미리보기 세션"
-          })`,
-        });
-        await get().refreshScene();
-        return res.added.length;
+        return (await get().importAssetCopies(kind, targetSubdir, browserFiles)).length;
       }
       if (api.isTauri() && get().runtimeCaps.can_pick_directory) {
         const picked = await api.pickAssetFiles(kind);

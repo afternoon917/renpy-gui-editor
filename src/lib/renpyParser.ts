@@ -528,6 +528,10 @@ export function applyEditPatch(source: string, patch: BlockEditPatch): string {
 }
 
 export function resolveImageAsset(images: ImageAsset[], spec: string): ImageAsset | null {
+  if (spec.startsWith("expression ")) {
+    const value = parseQuotedString(spec.slice(11).trim());
+    if (value) return images.find(image => image.rel_path === value.value) ?? null;
+  }
   const norm = normalizeSpec(spec);
   if (!norm) return null;
   const exact =
@@ -663,9 +667,10 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
     } else if (k.type === "show") {
       const norm = normalizeSpec(k.image_spec);
       const tokens = norm.split(/\s+/);
-      const tag = tokens[0] ?? "";
-      const attrs = tokens.slice(1);
       const img = resolveImageAsset(index.images, k.image_spec);
+      const isExpr = k.image_spec.startsWith("expression ");
+      const tag = isExpr ? img?.tag || img?.rel_path || norm : (tokens[0] ?? "");
+      const attrs = isExpr ? (img?.attrs ? [...img.attrs] : []) : tokens.slice(1);
       const existing = state.characters.find((c) => c.tag === tag);
       if (existing) {
         existing.spec = k.image_spec;

@@ -171,10 +171,26 @@ pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usi
             } => {
                 let norm = normalize_spec(image_spec);
                 let mut tokens = norm.split_whitespace();
-                let tag = tokens.next().unwrap_or("").to_string();
-                let attrs: Vec<String> = tokens.map(|s| s.to_string()).collect();
                 let pos = infer_position(position.as_deref());
                 let resolved = resolve_image_asset(index, image_spec);
+                let (tag, attrs) = if image_spec.starts_with("expression ") {
+                    let tag = resolved
+                        .map(|i| {
+                            if !i.tag.is_empty() {
+                                i.tag.clone()
+                            } else {
+                                i.rel_path.clone()
+                            }
+                        })
+                        .unwrap_or_else(|| norm.clone());
+                    let attrs = resolved.map(|i| i.attrs.clone()).unwrap_or_default();
+                    (tag, attrs)
+                } else {
+                    (
+                        tokens.next().unwrap_or("").to_string(),
+                        tokens.map(|s| s.to_string()).collect(),
+                    )
+                };
 
                 if let Some(existing) = state.characters.iter_mut().find(|c| c.tag == tag) {
                     existing.spec = image_spec.clone();
@@ -277,4 +293,49 @@ pub fn evaluate_scene_state(index: &ProjectIndex, source: &str, cursor_line: usi
     }
 
     state
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ImageAsset;
+
+    #[test]
+    fn show_expression_uses_resolved_sprite_tags() {
+        let index = ProjectIndex {
+            root_path: String::new(),
+            game_path: String::new(),
+            name: "test".to_string(),
+            scripts: Vec::new(),
+            characters: Vec::new(),
+            audio: Vec::new(),
+            images: vec![
+                ImageAsset {
+                    rel_path: "images/sylvie_edit.png".to_string(),
+                    abs_path: "/game/images/sylvie_edit.png".to_string(),
+                    spec: "sylvie edit".to_string(),
+                    tag: "sylvie".to_string(),
+                    attrs: vec!["edit".to_string()],
+                    explicit_def: false,
+                    is_gui: false,
+                },
+                ImageAsset {
+                    rel_path: "images/eileen_edit.png".to_string(),
+                    abs_path: "/game/images/eileen_edit.png".to_string(),
+                    spec: "eileen edit".to_string(),
+                    tag: "eileen".to_string(),
+                    attrs: vec!["edit".to_string()],
+                    explicit_def: false,
+                    is_gui: false,
+                },
+            ],
+        };
+        let src = r#"label start:
+    show expression "images/sylvie_edit.png" at left
+    show expression "images/eileen_edit.png" at right
+"#;
+        let state = evaluate_scene_state(&index, src, 3);
+        let tags: Vec<&str> = state.characters.iter().map(|c| c.tag.as_str()).collect();
+        assert_eq!(tags, vec!["sylvie", "eileen"]);
+    }
 }
