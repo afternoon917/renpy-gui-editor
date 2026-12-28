@@ -80,7 +80,7 @@ export interface CommandDeps {
   stopGame: () => void;
   lintGame: () => void;
   toggleRustAccel: () => void;
-  setWorkspace: (w: "editor" | "graph" | "learn") => void;
+  setWorkspace: (w: "editor" | "graph" | "gui" | "learn") => void;
   setEditorMode: (m: "split" | "blocks" | "code") => void;
   togglePane: (pane: DockPaneId) => void;
   toggleMaximizeActive: () => void;
@@ -128,7 +128,8 @@ export function buildCommandRegistry(deps: CommandDeps): EditorCommand[] {
     { id: "run.rust", category: "엔진", label: "Rust 로딩 가속 토글", icon: "lightning", keywords: "rust accel simd disable", run: deps.toggleRustAccel },
     { id: "ws.editor", category: "작업 공간", label: "하이브리드 편집 열기", shortcut: "Ctrl+1", icon: "application_split", keywords: "editor hybrid", run: () => deps.setWorkspace("editor") },
     { id: "ws.graph", category: "작업 공간", label: "분기 플로우차트 열기", shortcut: "Ctrl+2", icon: "chart_organisation", keywords: "flowchart graph branch", run: () => deps.setWorkspace("graph") },
-    { id: "ws.learn", category: "작업 공간", label: "초보자 학습 가이드 열기", shortcut: "Ctrl+3", icon: "help", keywords: "learn guide tutorial help", run: () => deps.setWorkspace("learn") },
+    { id: "ws.gui", category: "작업 공간", label: "GUI 디자인 스튜디오 열기", shortcut: "Ctrl+3", icon: "color_wheel", keywords: "gui design css skin theme 9-slice svg 디자인 스킨 대사창", run: () => deps.setWorkspace("gui") },
+    { id: "ws.learn", category: "작업 공간", label: "초보자 학습 가이드 열기", shortcut: "Ctrl+4", icon: "help", keywords: "learn guide tutorial help", run: () => deps.setWorkspace("learn") },
     { id: "mode.split", category: "레이아웃", label: "편집 모드: 분할 (블록 + 코드)", shortcut: "Alt+1", icon: "application_view_columns", keywords: "split mode", run: () => deps.setEditorMode("split") },
     { id: "mode.blocks", category: "레이아웃", label: "편집 모드: 시나리오 블록만", shortcut: "Alt+2", icon: "application_view_list", keywords: "blocks only", run: () => deps.setEditorMode("blocks") },
     { id: "mode.code", category: "레이아웃", label: "편집 모드: 코드 에디터만", shortcut: "Alt+3", icon: "page_code", keywords: "code only", run: () => deps.setEditorMode("code") },

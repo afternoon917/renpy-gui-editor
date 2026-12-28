@@ -3,6 +3,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { DockRenderer } from "./components/dock/DockRenderer";
 import { ExportGameModal } from "./components/ExportGameModal";
 import { FlowGraphView } from "./components/FlowGraphView";
+import { GuiDesignerView } from "./components/GuiDesignerView";
 import { ImageLightboxModal } from "./components/ImageLightboxModal";
 import { LearningHub } from "./components/LearningHub";
 import { NewProjectModal } from "./components/NewProjectModal";
@@ -327,6 +328,11 @@ export function App() {
         }
         if (!e.shiftKey && key === "3") {
           e.preventDefault();
+          setWorkspace("gui");
+          return;
+        }
+        if (!e.shiftKey && key === "4") {
+          e.preventDefault();
           setWorkspace("learn");
           return;
         }
@@ -389,6 +395,7 @@ export function App() {
       <main className="flex-1 flex min-h-0 overflow-hidden bg-[var(--ui-bg)]">
         {activeWorkspace === "editor" && <DockRenderer />}
         {activeWorkspace === "graph" && <FlowGraphView />}
+        {activeWorkspace === "gui" && <GuiDesignerView />}
         {activeWorkspace === "learn" && <LearningHub />}
       </main>
 

@@ -1,0 +1,974 @@
+import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { assetUrl, downloadBlobOrSave } from "../lib/api";
+import {
+  backgroundToCss,
+  computeContrastRatio,
+  getEffectiveSlotBorders,
+  GUI_SLOT_META,
+  sanitizeSvgCode,
+} from "../lib/guiDesign";
+import { base64ToBytes, cropMockupToSlotImage, renderAllGuiSkinPngs } from "../lib/guiSkinRenderer";
+import { useEditorStore } from "../store/editorStore";
+import type {
+  GeneratedGuiAsset,
+  GuiBackgroundSpec,
+  GuiBorderStyle,
+  GuiPatternKind,
+  GuiShadowSpec,
+  GuiSlotId,
+  GuiThemeSpec,
+} from "../lib/types";
+import { GuiNineSliceEditor } from "./GuiNineSliceEditor";
+import { SilkIcon } from "./SilkIcon";
+
+export type GuiPreviewScreen = "dialogue" | "choice" | "main_menu" | "game_menu" | "assets";
+export type GuiBgMode = "scene" | "night" | "day" | "checker";
+
+export function shadowCss(sh: GuiShadowSpec): string | undefined {
+  if (!sh.enabled) return undefined;
+  return `${sh.x}px ${sh.y}px ${sh.blur}px ${sh.color}`;
+}
+
+export function borderCss(width: number, style: GuiBorderStyle, color: string): string {
+  if (width <= 0 || style === "none") return "none";
+  return `${width}px ${style} ${color}`;
+}
+
+export function patternBgCss(pattern: GuiPatternKind, accentColor: string): string | undefined {
+  switch (pattern) {
+    case "glass":
+      return "linear-gradient(180deg, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0) 48%)";
+    case "scanlines":
+      return "repeating-linear-gradient(0deg, rgba(255,255,255,0.06) 0px, rgba(255,255,255,0.06) 1px, transparent 1px, transparent 4px)";
+    case "dots":
+      return "radial-gradient(rgba(255,255,255,0.18) 1px, transparent 1px)";
+    case "corner-frame":
+      return [
+        `linear-gradient(${accentColor}, ${accentColor}) top 5px left 5px / 14px 2px no-repeat`,
+        `linear-gradient(${accentColor}, ${accentColor}) top 5px left 5px / 2px 14px no-repeat`,
+        `linear-gradient(${accentColor}, ${accentColor}) top 5px right 5px / 14px 2px no-repeat`,
+        `linear-gradient(${accentColor}, ${accentColor}) top 5px right 5px / 2px 14px no-repeat`,
+        `linear-gradient(${accentColor}, ${accentColor}) bottom 5px left 5px / 14px 2px no-repeat`,
+        `linear-gradient(${accentColor}, ${accentColor}) bottom 5px left 5px / 2px 14px no-repeat`,
+        `linear-gradient(${accentColor}, ${accentColor}) bottom 5px right 5px / 14px 2px no-repeat`,
+        `linear-gradient(${accentColor}, ${accentColor}) bottom 5px right 5px / 2px 14px no-repeat`,
+      ].join(", ");
+    case "double-line":
+      return `inset 0 0 0 4px transparent, inset 0 0 0 5px ${accentColor}66`;
+    default:
+      return undefined;
+  }
+}
+
+export function getSlotVisualUrl(spec: GuiThemeSpec, slotId: GuiSlotId): string | null {
+  const ov = spec.slotOverrides[slotId];
+  if (!ov || ov.mode === "css") return null;
+  if (ov.mode === "image" && ov.imageDataUrl) return ov.imageDataUrl;
+  if (ov.mode === "svg" && ov.svgCode) {
+    const meta = GUI_SLOT_META.find((m) => m.id === slotId);
+    const sz = meta?.getDefaultSize(spec) ?? { width: 600, height: 120 };
+    const safe = sanitizeSvgCode(ov.svgCode, sz.width, sz.height);
+    if (safe.ok) return safe.dataUrl;
+  }
+  return null;
+}
+
+export function computeSurfaceStyle(
+  spec: GuiThemeSpec,
+  slotId: GuiSlotId,
+  bg: GuiBackgroundSpec,
+  borderW: number,
+  borderStyle: GuiBorderStyle,
+  borderColor: string,
+  borderRadius: number,
+  shadow: GuiShadowSpec,
+  pattern: GuiPatternKind,
+  scale = 1,
+): CSSProperties {
+  const overrideUrl = getSlotVisualUrl(spec, slotId);
+  const meta = GUI_SLOT_META.find((m) => m.id === slotId);
+  if (overrideUrl) {
+    if (meta?.isNineSlice) {
+      const [bl, bt, br, bb] = getEffectiveSlotBorders(spec, slotId);
+      return {
+        borderStyle: "solid",
+        borderWidth: `${Math.max(4, Math.round(bt * scale))}px ${Math.max(4, Math.round(br * scale))}px ${Math.max(4, Math.round(bb * scale))}px ${Math.max(4, Math.round(bl * scale))}px`,
+        borderImageSource: `url("${overrideUrl}")`,
+        borderImageSlice: `${bt} ${br} ${bb} ${bl} fill`,
+        borderImageRepeat: "stretch",
+        boxShadow: shadowCss(shadow),
+      };
+    }
+    return {
+      backgroundImage: `url("${overrideUrl}")`,
+      backgroundSize: "100% 100%",
+      backgroundRepeat: "no-repeat",
+      border: "none",
+      boxShadow: shadowCss(shadow),
+    };
+  }
+  const pat = patternBgCss(pattern, borderColor);
+  const baseBg = backgroundToCss(bg);
+  const isDots = pattern === "dots";
+  const isDouble = pattern === "double-line";
+  const isCorner = pattern === "corner-frame";
+  const bgLayer = baseBg.startsWith("linear-gradient") ? baseBg : `linear-gradient(${baseBg}, ${baseBg})`;
+  return {
+    ...(isCorner && pat
+      ? { background: `${pat}, ${bgLayer}` }
+      : {
+          backgroundImage: pat && !isDouble ? `${pat}, ${bgLayer}` : baseBg.startsWith("linear-gradient") ? baseBg : undefined,
+          backgroundColor: !baseBg.startsWith("linear-gradient") ? baseBg : undefined,
+          backgroundSize: isDots ? "12px 12px, auto" : undefined,
+        }),
+    border: borderCss(Math.max(0, borderW * scale), borderStyle, borderColor),
+    borderRadius: Math.max(0, borderRadius * scale),
+    boxShadow: [isDouble ? pat : undefined, shadowCss(shadow)].filter(Boolean).join(", ") || undefined,
+  };
+}
+
+interface GuiStagePreviewProps {
+  spec: GuiThemeSpec;
+  screen: GuiPreviewScreen;
+  onScreenChange: (s: GuiPreviewScreen) => void;
+  onUpdateSpec: (updater: (prev: GuiThemeSpec) => GuiThemeSpec) => void;
+  onSelectPart: (inspectorTab: string, selector: string) => void;
+  onSelectSliceSlot?: (slotId: GuiSlotId) => void;
+}
+
+type DragKind =
+  | "textbox-height"
+  | "namebox-move"
+  | "dialogue-move"
+  | "dialogue-width"
+  | "choice-width"
+  | "nav-x";
+
+export function GuiStagePreview({
+  spec,
+  screen,
+  onScreenChange,
+  onUpdateSpec,
+  onSelectPart,
+}: GuiStagePreviewProps) {
+  const { projectIndex, sceneState, setStatus } = useEditorStore();
+  const [bgMode, setBgMode] = useState<GuiBgMode>("scene");
+  const [dragEnabled, setDragEnabled] = useState(true);
+  const [hoverChoiceIdx, setHoverChoiceIdx] = useState<number | null>(null);
+  const [mockupUrl, setMockupUrl] = useState<string | null>(null);
+  const [mockupOpacity, setMockupOpacity] = useState(0.42);
+  const [dragInfo, setDragInfo] = useState<string | null>(null);
+  const [assets, setAssets] = useState<GeneratedGuiAsset[]>([]);
+  const [renderingAssets, setRenderingAssets] = useState(false);
+  const [slicingSlot, setSlicingSlot] = useState<GuiSlotId>("namebox");
+  const [showAssetGuides, setShowAssetGuides] = useState(true);
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageWidthPx, setStageWidthPx] = useState(720);
+  const mockupInputRef = useRef<HTMLInputElement | null>(null);
+
+  const dragStateRef = useRef<{
+    kind: DragKind;
+    startX: number;
+    startY: number;
+    orig: GuiThemeSpec;
+  } | null>(null);
+
+  const W = spec.resolution.width;
+  const H = spec.resolution.height;
+  const scale = stageWidthPx / W;
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.width > 100) setStageWidthPx(entry.contentRect.width);
+      }
+    });
+    ro.observe(el);
+    setStageWidthPx(el.getBoundingClientRect().width || 720);
+    return () => ro.disconnect();
+  }, [screen]);
+
+  // Regenerate 21+ PNGs when viewing asset sheet
+  useEffect(() => {
+    if (screen !== "assets") return;
+    let alive = true;
+    setRenderingAssets(true);
+    const t = window.setTimeout(() => {
+      void renderAllGuiSkinPngs(spec)
+        .then((list) => {
+          if (alive) setAssets(list);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (alive) setRenderingAssets(false);
+        });
+    }, 120);
+    return () => {
+      alive = false;
+      window.clearTimeout(t);
+    };
+  }, [spec, screen]);
+
+  const beginDrag = (kind: DragKind) => (e: React.PointerEvent<HTMLElement>) => {
+    if (!dragEnabled) return;
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      kind,
+      startX: e.clientX,
+      startY: e.clientY,
+      orig: JSON.parse(JSON.stringify(spec)) as GuiThemeSpec,
+    };
+  };
+
+  const onStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const ds = dragStateRef.current;
+    if (!ds || !stageRef.current) return;
+    const rect = stageRef.current.getBoundingClientRect();
+    const dx = ((e.clientX - ds.startX) / rect.width) * W;
+    const dy = ((e.clientY - ds.startY) / rect.height) * H;
+    const snap = (v: number) => (e.shiftKey ? Math.round(v / 10) * 10 : Math.round(v));
+
+    onUpdateSpec((prev) => {
+      const next = { ...prev };
+      if (ds.kind === "textbox-height") {
+        const h = Math.max(100, Math.min(440, snap(ds.orig.textbox.height - dy)));
+        next.textbox = { ...prev.textbox, height: h };
+        setDragInfo(`대사창 높이: ${h}px`);
+      } else if (ds.kind === "namebox-move") {
+        const x = Math.max(0, Math.min(W - 140, snap(ds.orig.namebox.xOffset + dx)));
+        const y = Math.max(-120, Math.min(120, snap(ds.orig.namebox.yOffset + dy)));
+        next.namebox = { ...prev.namebox, xOffset: x, yOffset: y };
+        setDragInfo(`이름표 좌표: x=${x}px, y=${y}px`);
+      } else if (ds.kind === "dialogue-move") {
+        const pl = Math.max(12, Math.min(460, snap(ds.orig.textbox.paddingLeft + dx)));
+        const pt = Math.max(8, Math.min(180, snap(ds.orig.textbox.paddingTop + dy)));
+        next.textbox = { ...prev.textbox, paddingLeft: pl, paddingTop: pt };
+        setDragInfo(`대사 시작: left=${pl}px, top=${pt}px`);
+      } else if (ds.kind === "dialogue-width") {
+        const pr = Math.max(12, Math.min(460, snap(ds.orig.textbox.paddingRight - dx)));
+        next.textbox = { ...prev.textbox, paddingRight: pr };
+        const dlgW = Math.max(200, W - prev.textbox.marginX * 2 - prev.textbox.paddingLeft - pr);
+        setDragInfo(`대사 영역 너비: ${Math.round(dlgW)}px`);
+      } else if (ds.kind === "choice-width") {
+        const cw = Math.max(280, Math.min(W - 80, snap(ds.orig.choice.width + dx * 2)));
+        next.choice = { ...prev.choice, width: cw };
+        setDragInfo(`선택지 너비: ${cw}px`);
+      } else if (ds.kind === "nav-x") {
+        const nx = Math.max(12, Math.min(W - 260, snap(ds.orig.overlays.navigationXpos + dx)));
+        next.overlays = { ...prev.overlays, navigationXpos: nx };
+        setDragInfo(`내비게이션 X: ${nx}px`);
+      }
+      return next;
+    });
+  };
+
+  const endDrag = () => {
+    dragStateRef.current = null;
+    setDragInfo(null);
+  };
+
+  const handleMockupFile = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setMockupUrl(reader.result);
+        setStatus(`목업 시안 로드됨: ${file.name}`);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const autoCropFromMockup = async () => {
+    if (!mockupUrl) return;
+    try {
+      const tbTop = Math.max(0, (H - spec.textbox.height - spec.textbox.marginBottom) / H);
+      const tbH = Math.min(1 - tbTop, (spec.textbox.height + spec.textbox.marginBottom) / H);
+      const tbCrop = await cropMockupToSlotImage(
+        mockupUrl,
+        { x: 0, y: tbTop, w: 1, h: tbH },
+        W,
+        Math.round(spec.textbox.height + spec.textbox.marginBottom),
+      );
+      onUpdateSpec((prev) => ({
+        ...prev,
+        slotOverrides: {
+          ...prev.slotOverrides,
+          textbox: {
+            mode: "image",
+            imageDataUrl: tbCrop.dataUrl,
+            imageFileName: "mockup_textbox_crop.png",
+            naturalWidth: tbCrop.width,
+            naturalHeight: tbCrop.height,
+          },
+        },
+      }));
+      setStatus("목업 시안에서 대사창 영역을 추출해 적용했습니다.");
+    } catch {
+      setStatus("목업 시안 영역 자르기에 실패했습니다.");
+    }
+  };
+
+  const bgImg = assetUrl(sceneState?.background_path, projectIndex?.game_path);
+  const sampleChar = sceneState?.characters.find((c) => c.image_path) ?? null;
+  const charUrl = assetUrl(sampleChar?.image_path, projectIndex?.game_path);
+
+  const contrast = computeContrastRatio(spec.palette.text, spec.textbox.background);
+  const screenTabs: { id: GuiPreviewScreen; label: string }[] = [
+    { id: "dialogue", label: "대사 화면" },
+    { id: "choice", label: "선택지" },
+    { id: "main_menu", label: "메인 메뉴" },
+    { id: "game_menu", label: "게임 메뉴" },
+    { id: "assets", label: "PNG 에셋 · 9-Slice" },
+  ];
+
+  const renderStageBg = () => {
+    if (bgMode === "night") {
+      return <div className="absolute inset-0 bg-gradient-to-b from-[#0f172a] via-[#1e293b] to-[#090d16]" />;
+    }
+    if (bgMode === "day") {
+      return <div className="absolute inset-0 bg-gradient-to-b from-[#dbeafe] via-[#fef3c7] to-[#fde68a]" />;
+    }
+    if (bgMode === "checker") {
+      return (
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundImage:
+              "linear-gradient(45deg, #334155 25%, #1e293b 25%), linear-gradient(-45deg, #334155 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #334155 75%), linear-gradient(-45deg, transparent 75%, #1e293b 75%)",
+            backgroundSize: "24px 24px",
+            backgroundPosition: "0 0, 0 12px, 12px -12px, -12px 0",
+          }}
+        />
+      );
+    }
+    return bgImg ? (
+      <img src={bgImg} alt="bg" draggable={false} className="absolute inset-0 w-full h-full object-cover" />
+    ) : (
+      <div className="absolute inset-0 bg-gradient-to-br from-[#1b2845] via-[#274060] to-[#0f172a]" />
+    );
+  };
+
+  const activeSliceAsset = assets.find((a) => a.slotId === slicingSlot) ?? assets.find((a) => a.borders);
+
+  return (
+    <div className="flex flex-col h-full min-h-0 bg-[var(--ui-bg)]">
+      {/* Top 5-screen tabs + controls */}
+      <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
+        <div role="tablist" aria-label="GUI 프리뷰 화면" className="flex flex-wrap items-center gap-1">
+          {screenTabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={screen === t.id}
+              onClick={() => onScreenChange(t.id)}
+              className={`win98-btn-compact !min-h-[24px] !px-2 text-[11px] ${screen === t.id ? "is-active text-[var(--ui-accent)] font-bold" : ""}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 ml-auto text-[10.5px]">
+          <span
+            className={`px-1.5 py-0.5 rounded font-mono border ${
+              contrast.grade === "AAA"
+                ? "border-emerald-500/50 text-emerald-600 dark:text-emerald-300 bg-emerald-500/10"
+                : contrast.grade === "AA"
+                  ? "border-sky-500/50 text-sky-600 dark:text-sky-300 bg-sky-500/10"
+                  : "border-amber-500/60 text-amber-700 dark:text-amber-300 bg-amber-500/15"
+            }`}
+            title="대사 텍스트와 대사창 배경 간 WCAG 2.1 명도 대비율"
+          >
+            가독성 {contrast.ratio}:1 ({contrast.grade})
+          </span>
+
+          {screen !== "assets" && (
+            <>
+              <select
+                aria-label="프리뷰 배경 모드"
+                value={bgMode}
+                onChange={(e) => setBgMode(e.target.value as GuiBgMode)}
+                className="px-1.5 py-0.5 text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
+              >
+                <option value="scene">현재 씬</option>
+                <option value="night">어두운 밤</option>
+                <option value="day">밝은 낮</option>
+                <option value="checker">투명 격자</option>
+              </select>
+
+              <button
+                type="button"
+                className={`win98-btn-compact !min-h-[22px] !px-1.5 text-[10.5px] ${dragEnabled ? "is-active text-[var(--ui-accent)]" : ""}`}
+                onClick={() => setDragEnabled((v) => !v)}
+                title="16:9 화면 위에서 대사창·이름표·대사영역·메뉴 위치를 마우스로 직접 드래그합니다 (Shift: 10px 스냅)"
+              >
+                <SilkIcon name="wrench" size={11} />
+                <span>배치 드래그</span>
+              </button>
+
+              <input
+                ref={mockupInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(e) => {
+                  handleMockupFile(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="win98-btn-compact !min-h-[22px] !px-1.5 text-[10.5px]"
+                onClick={() => mockupInputRef.current?.click()}
+                title="외부 툴에서 그린 16:9 시안 PNG를 반투명 트레이싱 가이드로 겹쳐 봅니다"
+              >
+                <SilkIcon name="image" size={11} />
+                <span>목업 겹치기</span>
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Mockup overlay controls when loaded */}
+      {mockupUrl && screen !== "assets" && (
+        <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-1 border-b border-[var(--ui-border)] bg-[var(--ui-well-bg)] text-[10.5px]">
+          <span className="font-semibold">목업 트레이싱 투명도</span>
+          <input
+            type="range"
+            min={0.1}
+            max={1}
+            step={0.05}
+            value={mockupOpacity}
+            onChange={(e) => setMockupOpacity(Number(e.target.value))}
+            className="w-28"
+          />
+          <span className="font-mono">{Math.round(mockupOpacity * 100)}%</span>
+          <button type="button" className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]" onClick={() => void autoCropFromMockup()}>
+            대사창 영역 자동 추출
+          </button>
+          <button type="button" className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] ml-auto" onClick={() => setMockupUrl(null)}>
+            목업 제거
+          </button>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      {screen === "assets" ? (
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div>
+              <strong>생성될 Ren&apos;Py PNG 스킨 ({assets.length}종)</strong>{" "}
+              <span className="ui-muted">
+                · 해상도 {W}×{H}px {renderingAssets ? "렌더링 중…" : "· 카드를 클릭해 9-Slice 분할선을 편집할 수 있습니다."}
+              </span>
+            </div>
+            <label className="inline-flex items-center gap-1 cursor-pointer">
+              <input type="checkbox" checked={showAssetGuides} onChange={(e) => setShowAssetGuides(e.target.checked)} />
+              <span>9-Slice 가이드 선 표시</span>
+            </label>
+          </div>
+
+          {activeSliceAsset && activeSliceAsset.slotId && activeSliceAsset.borders && (
+            <GuiNineSliceEditor
+              label={activeSliceAsset.label}
+              relPath={activeSliceAsset.relPath}
+              imageUrl={activeSliceAsset.dataUrl}
+              imageWidth={activeSliceAsset.width}
+              imageHeight={activeSliceAsset.height}
+              borders={activeSliceAsset.borders}
+              onChange={(next) => {
+                const sid = activeSliceAsset.slotId!;
+                onUpdateSpec((prev) => ({
+                  ...prev,
+                  slotOverrides: {
+                    ...prev.slotOverrides,
+                    [sid]: {
+                      mode: prev.slotOverrides[sid]?.mode ?? "css",
+                      ...prev.slotOverrides[sid],
+                      borders: next,
+                    },
+                  },
+                }));
+              }}
+              onResetAuto={() => {
+                const sid = activeSliceAsset.slotId!;
+                onUpdateSpec((prev) => {
+                  const cur = prev.slotOverrides[sid];
+                  if (!cur) return prev;
+                  const nextOv = { ...cur };
+                  delete nextOv.borders;
+                  return { ...prev, slotOverrides: { ...prev.slotOverrides, [sid]: nextOv } };
+                });
+              }}
+            />
+          )}
+
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2">
+            {assets.map((asset) => {
+              const isSelected = asset.slotId && asset.slotId === slicingSlot;
+              const [bl, bt, br, bb] = asset.borders ?? [0, 0, 0, 0];
+              return (
+                <div
+                  key={asset.relPath}
+                  onClick={() => {
+                    if (asset.slotId && asset.borders) setSlicingSlot(asset.slotId);
+                  }}
+                  className={`win98-inset p-2 space-y-1.5 bg-[var(--ui-surface)] ${
+                    asset.slotId && asset.borders ? "cursor-pointer" : ""
+                  } ${isSelected ? "ring-2 ring-[var(--ui-accent)]" : ""}`}
+                >
+                  <div
+                    className="relative h-[68px] flex items-center justify-center overflow-hidden border border-[var(--ui-border)]"
+                    style={{
+                      backgroundImage:
+                        "linear-gradient(45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.2) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.2) 75%)",
+                      backgroundSize: "12px 12px",
+                      backgroundPosition: "0 0, 0 6px, 6px -6px, -6px 0",
+                    }}
+                  >
+                    <img src={asset.dataUrl} alt={asset.relPath} className="max-w-full max-h-full object-contain" />
+                    {showAssetGuides && asset.borders && (
+                      <div className="absolute inset-0 pointer-events-none">
+                        <span className="absolute inset-y-0 border-l border-dashed border-pink-400" style={{ left: `${(bl / asset.width) * 100}%` }} />
+                        <span className="absolute inset-y-0 border-l border-dashed border-pink-400" style={{ right: `${(br / asset.width) * 100}%` }} />
+                        <span className="absolute inset-x-0 border-t border-dashed border-cyan-300" style={{ top: `${(bt / asset.height) * 100}%` }} />
+                        <span className="absolute inset-x-0 border-t border-dashed border-cyan-300" style={{ bottom: `${(bb / asset.height) * 100}%` }} />
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex items-start justify-between gap-1 text-[10px]">
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{asset.label}</div>
+                      <div className="font-mono ui-muted truncate">{asset.relPath}</div>
+                      <div className="font-mono ui-muted">
+                        {asset.width}×{asset.height} · {(asset.sizeBytes / 1024).toFixed(1)} KB
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="win98-plain-btn p-1 border border-[var(--ui-border)] rounded hover:bg-[var(--ui-hover-bg)] shrink-0"
+                      title="개별 PNG 다운로드"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const bytes = base64ToBytes(asset.base64);
+                        const blob = new Blob([bytes as BlobPart], { type: "image/png" });
+                        const fname = asset.relPath.split("/").pop() ?? "skin.png";
+                        void downloadBlobOrSave(blob, fname, "PNG 이미지", ["png"]);
+                      }}
+                    >
+                      <SilkIcon name="disk" size={11} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-3 overflow-auto">
+          <div className="w-full max-w-[960px] space-y-1.5">
+            <div
+              ref={stageRef}
+              onPointerMove={onStagePointerMove}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              className="relative w-full aspect-video overflow-hidden shadow-xl border border-[var(--ui-border-strong)] select-none"
+            >
+              {renderStageBg()}
+
+              {/* Character silhouette / sample sprite on dialogue & choice screens */}
+              {(screen === "dialogue" || screen === "choice") && charUrl && (
+                <img
+                  src={charUrl}
+                  alt="character"
+                  draggable={false}
+                  className="absolute bottom-0 left-1/2 -translate-x-1/2 h-[84%] w-auto object-contain pointer-events-none drop-shadow-[0_12px_20px_rgba(0,0,0,0.45)]"
+                />
+              )}
+
+              {/* Notify toast */}
+              {screen === "dialogue" && (
+                <div
+                  onClick={() => onSelectPart("choice", ".notify")}
+                  style={{
+                    top: 16 * scale,
+                    left: 18 * scale,
+                    padding: `${6 * scale}px ${16 * scale}px`,
+                    fontSize: Math.max(9, spec.typography.notifySize * scale),
+                    color: spec.notify.textColor,
+                    ...computeSurfaceStyle(
+                      spec,
+                      "notify",
+                      spec.notify.background,
+                      spec.notify.borderWidth,
+                      spec.notify.borderWidth > 0 ? "solid" : "none",
+                      spec.notify.borderColor,
+                      spec.notify.borderRadius,
+                      { enabled: false, x: 0, y: 0, blur: 0, color: "#000000" },
+                      "none",
+                      scale,
+                    ),
+                  }}
+                  className="absolute cursor-pointer z-20"
+                  title="클릭: 알림 토스트(.notify) 편집"
+                >
+                  저장되었습니다. (알림 예시)
+                </div>
+              )}
+
+              {/* Dialogue screen */}
+              {screen === "dialogue" && (
+                <>
+                  <div
+                    onClick={() => onSelectPart("textbox", ".textbox")}
+                    style={{
+                      left: spec.textbox.marginX * scale,
+                      right: spec.textbox.marginX * scale,
+                      bottom: spec.textbox.marginBottom * scale,
+                      height: spec.textbox.height * scale,
+                      ...computeSurfaceStyle(
+                        spec,
+                        "textbox",
+                        spec.textbox.background,
+                        spec.textbox.borderWidth,
+                        spec.textbox.borderStyle,
+                        spec.textbox.borderColor,
+                        spec.textbox.borderRadius,
+                        spec.textbox.shadow,
+                        spec.textbox.pattern,
+                        scale,
+                      ),
+                    }}
+                    className="absolute z-20 cursor-pointer"
+                  >
+                    {/* Top resize handle for textbox height */}
+                    {dragEnabled && (
+                      <div
+                        onPointerDown={beginDrag("textbox-height")}
+                        title="위/아래로 드래그: 대사창 높이 조절 (Shift: 10px 스냅)"
+                        className="absolute -top-1.5 inset-x-6 h-3 cursor-ns-resize flex items-center justify-center group z-40"
+                      >
+                        <span className="w-16 h-1 rounded-full bg-cyan-300/75 group-hover:bg-cyan-200 shadow" />
+                      </div>
+                    )}
+
+                    {/* Dialogue Safe Area */}
+                    <div
+                      onPointerDown={beginDrag("dialogue-move")}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectPart("namebox", ".dialogue");
+                      }}
+                      style={{
+                        top: spec.textbox.paddingTop * scale,
+                        left: spec.textbox.paddingLeft * scale,
+                        right: spec.textbox.paddingRight * scale,
+                        bottom: spec.textbox.paddingBottom * scale,
+                        color: spec.palette.text,
+                        fontSize: Math.max(9, spec.typography.textSize * scale),
+                        lineHeight: spec.typography.lineHeight,
+                        textAlign: spec.textbox.textAlign,
+                        textShadow: shadowCss(spec.typography.textShadow),
+                      }}
+                      className={`absolute overflow-hidden ${dragEnabled ? "cursor-move outline outline-1 outline-dashed outline-emerald-400/55 hover:outline-emerald-300" : ""}`}
+                      title="드래그: 대사 영역 위치 조절 · 클릭: 텍스트 스타일(.dialogue) 편집"
+                    >
+                      {sceneState?.dialogue_text
+                        ? sceneState.dialogue_text.replace(/\{\/?[^}]+\}/g, "")
+                        : "여기는 대사창 미리보기입니다. CSS와 비주얼 컨트롤이 실시간으로 동기화됩니다!"}
+
+                      {dragEnabled && (
+                        <span
+                          onPointerDown={beginDrag("dialogue-width")}
+                          title="좌/우 드래그: 대사 영역 너비 조절"
+                          className="absolute right-0 inset-y-2 w-2 cursor-ew-resize bg-emerald-400/60 hover:bg-emerald-300 rounded-sm"
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Namebox (draggable relative to textbox) */}
+                  <div
+                    onPointerDown={beginDrag("namebox-move")}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectPart("namebox", ".namebox");
+                    }}
+                    style={{
+                      left: spec.namebox.xOffset * scale,
+                      top: (H - spec.textbox.marginBottom - spec.textbox.height + spec.namebox.yOffset) * scale,
+                      padding: `${spec.namebox.paddingY * scale}px ${spec.namebox.paddingX * scale}px`,
+                      color: spec.namebox.color,
+                      fontSize: Math.max(9, spec.typography.nameSize * scale),
+                      fontWeight: 700,
+                      textShadow: shadowCss(spec.typography.textShadow),
+                      ...computeSurfaceStyle(
+                        spec,
+                        "namebox",
+                        spec.namebox.background,
+                        spec.namebox.borderWidth,
+                        spec.namebox.borderStyle,
+                        spec.namebox.borderColor,
+                        spec.namebox.borderRadius,
+                        spec.namebox.shadow,
+                        spec.namebox.pattern,
+                        scale,
+                      ),
+                    }}
+                    className={`absolute z-30 ${dragEnabled ? "cursor-move" : "cursor-pointer"}`}
+                    title="드래그: 이름표 좌표 이동 · 클릭: 이름표(.namebox) 편집"
+                  >
+                    {sceneState?.speaker_name || "실비 (Sylvie)"}
+                  </div>
+
+                  {/* Quick Menu */}
+                  <div
+                    onClick={() => onSelectPart("choice", ".quick-menu")}
+                    style={{ bottom: 4 * scale, fontSize: Math.max(8, spec.quickMenu.fontSize * scale) }}
+                    className="absolute inset-x-0 flex items-center justify-center gap-1.5 z-30 cursor-pointer"
+                    title="클릭: 퀵 메뉴(.quick-menu) 편집"
+                  >
+                    {["뒤로", "기록", "스킵", "자동", "저장", "Q.저장", "Q.로드", "설정"].map((lbl, idx) => (
+                      <span
+                        key={lbl}
+                        style={{
+                          padding: `${2 * scale}px ${6 * scale}px`,
+                          borderRadius: spec.quickMenu.borderRadius * scale,
+                          color: idx === 3 ? spec.quickMenu.selectedColor : spec.quickMenu.idleColor,
+                          backgroundColor: spec.quickMenu.idleBg,
+                        }}
+                      >
+                        {lbl}
+                      </span>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {/* Choice screen */}
+              {screen === "choice" && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center z-20" style={{ gap: spec.choice.spacing * scale }}>
+                  {["옥상으로 올라가 바람을 쐰다", "도서관에서 오래된 기록을 찾아본다", "지금은 그냥 집으로 돌아간다"].map((label, idx) => {
+                    const hovered = hoverChoiceIdx === idx;
+                    const surf = hovered ? spec.choice.hover : spec.choice.idle;
+                    return (
+                      <div
+                        key={label}
+                        onMouseEnter={() => setHoverChoiceIdx(idx)}
+                        onMouseLeave={() => setHoverChoiceIdx(null)}
+                        onClick={() => onSelectPart("choice", hovered ? ".choice-button:hover" : ".choice-button")}
+                        style={{
+                          width: spec.choice.width * scale,
+                          padding: `${spec.choice.paddingY * scale}px ${spec.choice.paddingX * scale}px`,
+                          color: surf.textColor,
+                          fontSize: Math.max(9, spec.typography.textSize * scale),
+                          textAlign: spec.choice.textAlign,
+                          fontWeight: hovered ? 700 : 500,
+                          textShadow: shadowCss(spec.typography.textShadow),
+                          ...computeSurfaceStyle(
+                            spec,
+                            hovered ? "choice_hover" : "choice_idle",
+                            surf.background,
+                            surf.borderWidth,
+                            surf.borderStyle,
+                            surf.borderColor,
+                            surf.borderRadius,
+                            surf.shadow,
+                            surf.pattern,
+                            scale,
+                          ),
+                        }}
+                        className="relative cursor-pointer transition-transform"
+                        title="마우스를 올려 호버 상태 확인 · 클릭: 선택지 편집"
+                      >
+                        {label}
+                        {dragEnabled && idx === 0 && (
+                          <span
+                            onPointerDown={beginDrag("choice-width")}
+                            title="좌/우 드래그: 선택지 폭 조절"
+                            className="absolute -right-1 inset-y-1 w-2 cursor-ew-resize bg-cyan-400/80 rounded-sm"
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Main Menu screen */}
+              {screen === "main_menu" && (
+                <>
+                  <div
+                    onClick={() => onSelectPart("slots", ".main-menu-overlay")}
+                    style={{
+                      background: getSlotVisualUrl(spec, "main_menu_overlay")
+                        ? `url("${getSlotVisualUrl(spec, "main_menu_overlay")}") 0 0 / 100% 100% no-repeat`
+                        : `linear-gradient(90deg, ${backgroundToCss(spec.overlays.mainMenu)} 0%, transparent 64%)`,
+                    }}
+                    className="absolute inset-0 z-10 cursor-pointer"
+                  />
+                  <div
+                    onPointerDown={beginDrag("nav-x")}
+                    style={{
+                      left: spec.overlays.navigationXpos * scale,
+                      gap: spec.overlays.navigationSpacing * scale,
+                      fontSize: Math.max(10, spec.typography.interfaceSize * scale),
+                    }}
+                    className={`absolute top-[28%] flex flex-col z-20 ${dragEnabled ? "cursor-ew-resize" : ""}`}
+                    title="좌/우 드래그: 내비게이션 X 위치 조절"
+                  >
+                    {["시작하기", "불러오기", "환경설정", "정보", "종료"].map((m, i) => (
+                      <div
+                        key={m}
+                        style={{ color: i === 0 ? spec.palette.accent : spec.palette.mainMenuText, fontWeight: i === 0 ? 700 : 500 }}
+                      >
+                        {m}
+                      </div>
+                    ))}
+                  </div>
+                  <div className="absolute right-8 bottom-8 text-right z-20">
+                    <div
+                      style={{
+                        color: spec.palette.mainMenuText,
+                        fontSize: Math.max(16, spec.typography.titleSize * scale),
+                        textShadow: shadowCss(spec.typography.textShadow),
+                      }}
+                      className="font-bold"
+                    >
+                      {projectIndex?.name ?? "Ren'Py Studio Game"}
+                    </div>
+                    <div style={{ color: spec.palette.idleSmall, fontSize: Math.max(9, 18 * scale) }}>v1.0</div>
+                  </div>
+                </>
+              )}
+
+              {/* Game Menu screen */}
+              {screen === "game_menu" && (
+                <>
+                  <div
+                    onClick={() => onSelectPart("slots", ".game-menu-overlay")}
+                    style={{
+                      background: getSlotVisualUrl(spec, "game_menu_overlay")
+                        ? `url("${getSlotVisualUrl(spec, "game_menu_overlay")}") 0 0 / 100% 100% no-repeat`
+                        : backgroundToCss(spec.overlays.gameMenu),
+                    }}
+                    className="absolute inset-0 z-10 cursor-pointer"
+                  />
+                  <div
+                    onPointerDown={beginDrag("nav-x")}
+                    style={{
+                      left: spec.overlays.navigationXpos * scale,
+                      gap: spec.overlays.navigationSpacing * scale,
+                      fontSize: Math.max(10, spec.typography.interfaceSize * scale),
+                    }}
+                    className="absolute top-[16%] flex flex-col z-20 cursor-ew-resize"
+                  >
+                    <div style={{ color: spec.palette.accent, fontWeight: 700, fontSize: Math.max(13, spec.typography.labelSize * scale) }}>
+                      저장하기
+                    </div>
+                    {["불러오기", "기록", "환경설정", "메인 메뉴", "돌아가기"].map((m) => (
+                      <div key={m} style={{ color: spec.palette.interfaceText }}>
+                        {m}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Save slots + Confirm Frame */}
+                  <div className="absolute left-[28%] right-6 top-[16%] bottom-6 flex flex-col gap-3 z-20">
+                    <div className="grid grid-cols-3 gap-2">
+                      {[1, 2, 3].map((slot) => (
+                        <div
+                          key={slot}
+                          style={{
+                            padding: 10 * scale,
+                            ...computeSurfaceStyle(
+                              spec,
+                              slot === 1 ? "slot_hover" : "slot_idle",
+                              spec.frame.background,
+                              spec.frame.borderWidth,
+                              spec.frame.borderStyle,
+                              slot === 1 ? spec.palette.accent : spec.palette.idle,
+                              spec.frame.borderRadius,
+                              spec.frame.shadow,
+                              spec.frame.pattern,
+                              scale,
+                            ),
+                          }}
+                          className="aspect-[276/206] flex flex-col justify-between text-[9.5px]"
+                        >
+                          <div className="flex-1 rounded-sm bg-black/30 mb-1" />
+                          <span style={{ color: spec.palette.interfaceText }}>슬롯 {slot}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div
+                      onClick={() => onSelectPart("choice", ".frame")}
+                      style={{
+                        padding: spec.frame.padding * scale,
+                        ...computeSurfaceStyle(
+                          spec,
+                          "frame",
+                          spec.frame.background,
+                          spec.frame.borderWidth,
+                          spec.frame.borderStyle,
+                          spec.frame.borderColor,
+                          spec.frame.borderRadius,
+                          spec.frame.shadow,
+                          spec.frame.pattern,
+                          scale,
+                        ),
+                      }}
+                      className="flex items-center justify-between gap-4 cursor-pointer"
+                    >
+                      <span style={{ color: spec.palette.interfaceText, fontSize: Math.max(9, spec.typography.interfaceSize * scale) }}>
+                        프레임 / 확인 창 미리보기 (.frame)
+                      </span>
+                      <div className="w-36 h-2.5 rounded-full overflow-hidden" style={{ backgroundColor: spec.palette.muted }}>
+                        <div className="h-full w-2/3" style={{ backgroundColor: spec.palette.accent }} />
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Mockup tracing layer */}
+              {mockupUrl && (
+                <img
+                  src={mockupUrl}
+                  alt="mockup overlay"
+                  draggable={false}
+                  style={{ opacity: mockupOpacity }}
+                  className="absolute inset-0 w-full h-full object-fill pointer-events-none z-40"
+                />
+              )}
+
+              {/* Drag coordinate readout */}
+              {dragInfo && (
+                <div className="absolute top-2 right-2 px-2 py-1 rounded bg-black/80 text-cyan-200 font-mono text-[11px] z-50 border border-cyan-400/50">
+                  {dragInfo}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between text-[10.5px] ui-muted px-0.5">
+              <span>
+                해상도 {W}×{H}px · 요소 클릭 시 해당 인스펙터/CSS 줄로 이동 ·{" "}
+                {dragEnabled ? "핸들 드래그로 좌표/크기 직접 조절 (Shift: 10px 격자 스냅)" : "배치 드래그 꺼짐"}
+              </span>
+              {spec.textbox.borderRadius > 0 && screen === "dialogue" && (
+                <span>9-Slice 모서리 보호 활성</span>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

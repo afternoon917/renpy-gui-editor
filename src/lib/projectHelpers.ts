@@ -552,7 +552,7 @@ function crc32(data: Uint8Array): number {
 }
 
 /** Pure-TS store-method PKZIP builder for browser preview downloads (desktop uses Rust zip crate). */
-export function buildZipBlob(entries: { path: string; content: string }[]): Blob {
+export function buildZipBlob(entries: { path: string; content: string | Uint8Array }[]): Blob {
   const encoder = new TextEncoder();
   const localParts: Uint8Array[] = [];
   const centralParts: Uint8Array[] = [];
@@ -560,7 +560,7 @@ export function buildZipBlob(entries: { path: string; content: string }[]): Blob
 
   for (const entry of entries) {
     const nameBytes = encoder.encode(entry.path.replace(/\\/g, "/"));
-    const data = encoder.encode(entry.content);
+    const data = typeof entry.content === "string" ? encoder.encode(entry.content) : entry.content;
     const crc = crc32(data);
 
     const local = new Uint8Array(30 + nameBytes.length);

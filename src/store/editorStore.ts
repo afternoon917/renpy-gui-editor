@@ -4,15 +4,26 @@ import { applyUiTheme } from "../lib/themeEngine";
 import { getThemeMeta, loadSavedThemeId, type UiThemeId } from "../lib/themes";
 import type { TimelineFilter, TimelineScope } from "../lib/timeline";
 import { extractCharactersFromFiles } from "../lib/renpyParser";
+import {
+  compileGuiDefines,
+  compileGuiStylesRpy,
+  getGuiPreset,
+  hydrateGuiSpecFromRpy,
+  parseGuiCss,
+  serializeGuiCss,
+} from "../lib/guiDesign";
+import { renderAllGuiSkinPngs } from "../lib/guiSkinRenderer";
 import type {
   BlockEditPatch,
   CharacterDef,
+  CssDiagnostic,
   EditorSettings,
   ExportArtifactEntry,
   ExportDoneEvent,
   ExportGameRequest,
   ExportModalTab,
   FlowGraph,
+  GuiThemeSpec,
   ImageAsset,
   LogEntry,
   NewProjectOptions,
@@ -23,7 +34,7 @@ import type {
 
 import { useLayoutStore } from "./layoutStore";
 
-export type WorkspaceTab = "editor" | "graph" | "learn";
+export type WorkspaceTab = "editor" | "graph" | "gui" | "learn";
 export type EditorMode = "split" | "blocks" | "code";
 export type SidebarTab = "files" | "images" | "audio" | "characters";
 export type SettingsTab = "theme" | "layout" | "engine";
@@ -85,6 +96,14 @@ interface EditorState {
   nextLogId: number;
   completedChecklistIds: string[];
 
+  activeGuiDesign: GuiThemeSpec | null;
+  activeGuiCss: string;
+  guiCssDiagnostics: CssDiagnostic[];
+  guiPreviewSyncEnabled: boolean;
+  guiHasBackup: boolean;
+  guiDesignDirty: boolean;
+  projectFonts: string[];
+
   init: () => Promise<void>;
   openProjectPath: (path: string) => Promise<void>;
   openSample: () => Promise<void>;
@@ -143,6 +162,18 @@ interface EditorState {
   stopGame: () => Promise<void>;
   toggleChecklistItem: (id: string) => void;
   insertSnippetAndFocus: (snippet: string) => Promise<void>;
+
+  loadProjectGuiDesign: () => Promise<void>;
+  setActiveGuiDesign: (spec: GuiThemeSpec, cssOverride?: string) => void;
+  setActiveGuiCss: (css: string) => void;
+  toggleGuiPreviewSync: () => void;
+  applyActiveGuiDesign: (opts: {
+    patchGuiRpy: boolean;
+    writePngAssets: boolean;
+    writeStylesRpy: boolean;
+  }) => Promise<boolean>;
+  restoreGuiBackup: () => Promise<boolean>;
+  importGuiFont: (sourcePath?: string) => Promise<string | null>;
 }
 
 let parseTimer: number | null = null;
@@ -199,6 +230,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   nextLogId: 1,
   completedChecklistIds: loadChecklist(),
 
+  activeGuiDesign: null,
+  activeGuiCss: "",
+  guiCssDiagnostics: [],
+  guiPreviewSyncEnabled: true,
+  guiHasBackup: false,
+  guiDesignDirty: false,
+  projectFonts: [],
+
   init: async () => {
     const settings = await api.getSettings();
     set({ settings });
@@ -243,6 +282,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         await get().openFile(preferred.rel_path);
       }
       void get().preloadAllScripts(idx);
+      void get().loadProjectGuiDesign();
       await get().refreshGraph();
     } catch (e) {
       get().pushLog("stderr", String(e));
@@ -281,6 +321,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         await get().refreshScene();
       }
       void get().preloadAllScripts(idx);
+      void get().loadProjectGuiDesign();
       await get().refreshGraph();
     } catch (e) {
       get().pushLog("stderr", String(e));
@@ -347,6 +388,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         await get().openFile(preferred.rel_path, 1, true);
       }
       void get().preloadAllScripts(idx);
+      void get().loadProjectGuiDesign();
       await get().refreshGraph();
       return true;
     } catch (e) {
@@ -797,5 +839,174 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const afterLine = Math.min(Math.max(1, cursorLine), totalLines);
     await get().applyEdit({ op: "insert_after", after_line: afterLine, text: snippet }, afterLine + 1);
     set({ activeWorkspace: "editor", statusMessage: "학습 예시 코드가 현재 줄 아래에 삽입되었습니다." });
+  },
+
+  loadProjectGuiDesign: async () => {
+    const idx = get().projectIndex;
+    if (!idx) {
+      const preset = getGuiPreset("midnight-glass");
+      set({
+        activeGuiDesign: preset,
+        activeGuiCss: serializeGuiCss(preset),
+        guiCssDiagnostics: [],
+        guiHasBackup: false,
+        guiDesignDirty: false,
+        projectFonts: [],
+      });
+      return;
+    }
+    try {
+      const loaded = await api.readProjectGuiDesign(idx.root_path);
+      let spec: GuiThemeSpec;
+      if (loaded.saved_design_json) {
+        try {
+          const parsed = JSON.parse(loaded.saved_design_json) as GuiThemeSpec;
+          spec = {
+            ...hydrateGuiSpecFromRpy(loaded.gui_rpy_content),
+            ...parsed,
+            slotOverrides: parsed.slotOverrides ?? {},
+          };
+        } catch {
+          spec = hydrateGuiSpecFromRpy(loaded.gui_rpy_content);
+        }
+      } else {
+        spec = hydrateGuiSpecFromRpy(loaded.gui_rpy_content);
+      }
+      if (loaded.resolution_width >= 320 && loaded.resolution_height >= 240) {
+        spec.resolution = { width: loaded.resolution_width, height: loaded.resolution_height };
+      }
+      set({
+        activeGuiDesign: spec,
+        activeGuiCss: serializeGuiCss(spec),
+        guiCssDiagnostics: [],
+        guiHasBackup: loaded.has_backup,
+        guiDesignDirty: false,
+        projectFonts: loaded.fonts,
+      });
+    } catch {
+      const preset = getGuiPreset("midnight-glass");
+      set({
+        activeGuiDesign: preset,
+        activeGuiCss: serializeGuiCss(preset),
+        guiCssDiagnostics: [],
+        guiHasBackup: false,
+        guiDesignDirty: false,
+        projectFonts: [],
+      });
+    }
+  },
+
+  setActiveGuiDesign: (spec: GuiThemeSpec, cssOverride?: string) => {
+    const nextCss = cssOverride ?? serializeGuiCss(spec);
+    set({
+      activeGuiDesign: spec,
+      activeGuiCss: nextCss,
+      guiCssDiagnostics: cssOverride ? parseGuiCss(cssOverride, spec).diagnostics : [],
+      guiDesignDirty: true,
+    });
+  },
+
+  setActiveGuiCss: (css: string) => {
+    const current = get().activeGuiDesign ?? getGuiPreset("midnight-glass");
+    const { spec, diagnostics } = parseGuiCss(css, current);
+    set({
+      activeGuiCss: css,
+      activeGuiDesign: spec,
+      guiCssDiagnostics: diagnostics,
+      guiDesignDirty: true,
+    });
+  },
+
+  toggleGuiPreviewSync: () =>
+    set((s) => ({
+      guiPreviewSyncEnabled: !s.guiPreviewSyncEnabled,
+      statusMessage: !s.guiPreviewSyncEnabled
+        ? "편집 프리뷰에 커스텀 GUI 스타일이 적용됩니다."
+        : "편집 프리뷰가 기본 스타일로 표시됩니다.",
+    })),
+
+  applyActiveGuiDesign: async (opts) => {
+    const { projectIndex, activeGuiDesign } = get();
+    if (!projectIndex || !activeGuiDesign) return false;
+    try {
+      const defines = compileGuiDefines(activeGuiDesign);
+      const stylesRpy = opts.writeStylesRpy ? compileGuiStylesRpy(activeGuiDesign) : null;
+      const generated = opts.writePngAssets ? await renderAllGuiSkinPngs(activeGuiDesign) : [];
+      const result = await api.applyProjectGuiDesign(projectIndex.root_path, {
+        design_json: JSON.stringify(activeGuiDesign, null, 2),
+        gui_rpy_defines: defines,
+        patch_gui_rpy: opts.patchGuiRpy,
+        styles_rpy_content: stylesRpy,
+        write_styles_rpy: opts.writeStylesRpy,
+        png_assets: generated.map((g) => ({ rel_path: g.relPath, base64_png: g.base64 })),
+        write_png_assets: opts.writePngAssets,
+      });
+      await get().reloadConfigFilesIfOpen();
+      await get().refreshProjectIndex();
+      set({
+        guiHasBackup: true,
+        guiDesignDirty: false,
+        statusMessage: `GUI 디자인 적용 완료 · ${result.updated_files.length}개 파일 갱신 (PNG ${result.png_count}장)${
+          result.backup_created ? " · 원본 자동 백업됨" : ""
+        }`,
+      });
+      get().pushLog(
+        "system",
+        `[GUI 디자인 적용] ${result.updated_files.length}개 파일 업데이트 (PNG ${result.png_count}장)${
+          result.backup_created ? " — .renpy-studio/gui-backup 에 원본 백업 생성" : ""
+        }`,
+      );
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `GUI 적용 실패: ${msg}` });
+      get().pushLog("stderr", `[GUI 적용 실패] ${msg}`);
+      return false;
+    }
+  },
+
+  restoreGuiBackup: async () => {
+    const idx = get().projectIndex;
+    if (!idx) return false;
+    try {
+      const restored = await api.restoreProjectGuiBackup(idx.root_path);
+      await get().reloadConfigFilesIfOpen();
+      await get().refreshProjectIndex();
+      await get().loadProjectGuiDesign();
+      set({
+        guiHasBackup: false,
+        guiDesignDirty: false,
+        statusMessage: `원본 GUI 복원 완료 (${restored.length}개 항목)`,
+      });
+      get().pushLog("system", `[GUI 원본 복원] ${restored.length}개 파일 복원 완료`);
+      return true;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `원본 복원 실패: ${msg}` });
+      get().pushLog("stderr", `[GUI 복원 실패] ${msg}`);
+      return false;
+    }
+  },
+
+  importGuiFont: async (sourcePath?: string) => {
+    const idx = get().projectIndex;
+    if (!idx) return null;
+    try {
+      let picked = sourcePath ?? null;
+      if (!picked) {
+        picked = await api.pickFontFile();
+      }
+      if (!picked) return null;
+      const rel = await api.importProjectFont(idx.root_path, picked);
+      set((s) => ({
+        projectFonts: s.projectFonts.includes(rel) ? s.projectFonts : [...s.projectFonts, rel].sort(),
+        statusMessage: `폰트 추가됨: ${rel}`,
+      }));
+      return rel;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      set({ statusMessage: `폰트 추가 실패: ${msg}` });
+      return null;
+    }
   },
 }));

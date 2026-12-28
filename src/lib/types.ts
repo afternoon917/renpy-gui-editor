@@ -321,3 +321,230 @@ export interface ZipExportResult {
   file_count: number;
   size_bytes: number;
 }
+
+export type GuiPatternKind =
+  | "none"
+  | "glass"
+  | "scanlines"
+  | "dots"
+  | "corner-frame"
+  | "double-line";
+
+export type GuiBorderStyle = "solid" | "dashed" | "double" | "none";
+
+export type GuiSlotId =
+  | "textbox"
+  | "namebox"
+  | "choice_idle"
+  | "choice_hover"
+  | "frame"
+  | "notify"
+  | "main_menu_overlay"
+  | "game_menu_overlay"
+  | "slot_idle"
+  | "slot_hover";
+
+export type GuiSlotSourceMode = "css" | "image" | "svg";
+
+export interface GuiBackgroundSpec {
+  mode: "solid" | "gradient";
+  color: string;
+  gradientEnd: string;
+  gradientAngle: number;
+  opacity: number;
+}
+
+export interface GuiShadowSpec {
+  enabled: boolean;
+  x: number;
+  y: number;
+  blur: number;
+  color: string;
+}
+
+export interface GuiSlotOverride {
+  mode: GuiSlotSourceMode;
+  imageDataUrl?: string;
+  imageFileName?: string;
+  naturalWidth?: number;
+  naturalHeight?: number;
+  svgCode?: string;
+  borders?: [number, number, number, number];
+}
+
+export interface GuiButtonSurfaceSpec {
+  background: GuiBackgroundSpec;
+  borderWidth: number;
+  borderStyle: GuiBorderStyle;
+  borderColor: string;
+  borderRadius: number;
+  textColor: string;
+  shadow: GuiShadowSpec;
+  pattern: GuiPatternKind;
+}
+
+export interface GuiThemeSpec {
+  version: 1;
+  name: string;
+  presetId: string;
+  resolution: { width: number; height: number };
+  palette: {
+    accent: string;
+    hover: string;
+    idle: string;
+    idleSmall: string;
+    selected: string;
+    insensitive: string;
+    muted: string;
+    hoverMuted: string;
+    text: string;
+    interfaceText: string;
+    mainMenuText: string;
+  };
+  typography: {
+    textFont: string;
+    nameFont: string;
+    interfaceFont: string;
+    textSize: number;
+    nameSize: number;
+    interfaceSize: number;
+    labelSize: number;
+    notifySize: number;
+    titleSize: number;
+    lineHeight: number;
+    textShadow: GuiShadowSpec;
+  };
+  textbox: {
+    height: number;
+    yalign: 0 | 0.5 | 1;
+    marginX: number;
+    marginBottom: number;
+    paddingTop: number;
+    paddingRight: number;
+    paddingBottom: number;
+    paddingLeft: number;
+    background: GuiBackgroundSpec;
+    borderWidth: number;
+    borderStyle: GuiBorderStyle;
+    borderColor: string;
+    borderRadius: number;
+    shadow: GuiShadowSpec;
+    pattern: GuiPatternKind;
+    textAlign: "left" | "center" | "right";
+  };
+  namebox: {
+    xOffset: number;
+    yOffset: number;
+    xalign: 0 | 0.5 | 1;
+    paddingX: number;
+    paddingY: number;
+    background: GuiBackgroundSpec;
+    borderWidth: number;
+    borderStyle: GuiBorderStyle;
+    borderColor: string;
+    borderRadius: number;
+    shadow: GuiShadowSpec;
+    color: string;
+    pattern: GuiPatternKind;
+  };
+  choice: {
+    width: number;
+    spacing: number;
+    paddingX: number;
+    paddingY: number;
+    textAlign: "left" | "center" | "right";
+    idle: GuiButtonSurfaceSpec;
+    hover: GuiButtonSurfaceSpec;
+  };
+  quickMenu: {
+    fontSize: number;
+    idleColor: string;
+    hoverColor: string;
+    selectedColor: string;
+    idleBg: string;
+    hoverBg: string;
+    borderRadius: number;
+  };
+  overlays: {
+    mainMenu: GuiBackgroundSpec;
+    gameMenu: GuiBackgroundSpec;
+    confirmColor: string;
+    navigationXpos: number;
+    navigationSpacing: number;
+  };
+  frame: {
+    background: GuiBackgroundSpec;
+    borderWidth: number;
+    borderStyle: GuiBorderStyle;
+    borderColor: string;
+    borderRadius: number;
+    padding: number;
+    shadow: GuiShadowSpec;
+    pattern: GuiPatternKind;
+  };
+  notify: {
+    background: GuiBackgroundSpec;
+    borderWidth: number;
+    borderColor: string;
+    borderRadius: number;
+    textColor: string;
+  };
+  slotOverrides: Partial<Record<GuiSlotId, GuiSlotOverride>>;
+}
+
+export interface CssDiagnostic {
+  severity: "warning" | "info";
+  line: number;
+  property?: string;
+  message: string;
+}
+
+export interface GeneratedGuiAsset {
+  relPath: string;
+  slotId?: GuiSlotId;
+  label: string;
+  width: number;
+  height: number;
+  dataUrl: string;
+  base64: string;
+  sizeBytes: number;
+  borders?: [number, number, number, number];
+}
+
+export interface GuiDefineEntry {
+  key: string;
+  rhs: string;
+}
+
+export interface GuiPngAssetPayload {
+  rel_path: string;
+  base64_png: string;
+}
+
+export interface GuiDesignLoadResult {
+  project_root: string;
+  gui_rpy_content: string;
+  saved_design_json: string | null;
+  fonts: string[];
+  has_backup: boolean;
+  resolution_width: number;
+  resolution_height: number;
+}
+
+export interface ApplyGuiDesignRequest {
+  design_json: string;
+  gui_rpy_defines: GuiDefineEntry[];
+  patch_gui_rpy: boolean;
+  styles_rpy_content: string | null;
+  write_styles_rpy: boolean;
+  png_assets: GuiPngAssetPayload[];
+  write_png_assets: boolean;
+}
+
+export interface ApplyGuiDesignResult {
+  backup_created: boolean;
+  updated_files: string[];
+  png_count: number;
+  warnings: string[];
+}
+

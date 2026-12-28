@@ -97,7 +97,7 @@ export function Toolbar() {
 
   const onWorkspaceTabKey = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
     if (isImeComposing(e)) return;
-    const tabs: WorkspaceTab[] = ["editor", "graph", "learn"];
+    const tabs: WorkspaceTab[] = ["editor", "graph", "gui", "learn"];
     const next = computeRovingIndex(idx, tabs.length, e.key, { orientation: "horizontal", wrap: true });
     if (next !== null) {
       e.preventDefault();
@@ -129,6 +129,13 @@ export function Toolbar() {
       icon: "folder_go" as const,
       disabled: !projectIndex,
       onSelect: () => openExportModal("sdk"),
+    },
+    {
+      id: "open-gui-studio",
+      label: "GUI 디자인 스튜디오 열기",
+      shortcut: "Ctrl+3",
+      icon: "color_wheel" as const,
+      onSelect: () => setWorkspace("gui"),
     },
     { type: "separator" as const },
     {
@@ -277,10 +284,11 @@ export function Toolbar() {
     },
   ];
 
-  const workspaceItems: { id: WorkspaceTab; label: string; icon: "application_split" | "chart_organisation" | "help"; shortcut: string }[] = [
+  const workspaceItems: { id: WorkspaceTab; label: string; icon: "application_split" | "chart_organisation" | "color_wheel" | "help"; shortcut: string }[] = [
     { id: "editor", label: "편집", icon: "application_split", shortcut: "Ctrl+1" },
     { id: "graph", label: "플로우차트", icon: "chart_organisation", shortcut: "Ctrl+2" },
-    { id: "learn", label: "학습", icon: "help", shortcut: "Ctrl+3" },
+    { id: "gui", label: "GUI 디자인", icon: "color_wheel", shortcut: "Ctrl+3" },
+    { id: "learn", label: "학습", icon: "help", shortcut: "Ctrl+4" },
   ];
 
   return (

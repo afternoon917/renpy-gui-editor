@@ -7,11 +7,15 @@ use std::process::Command;
 use std::sync::Mutex;
 
 use renpy_editor_core::{
-    apply_edit_patch, build_flow_graph, evaluate_scene_state, parse_script,
-    read_project_build_config as core_read_build_config, read_text_lossy, resolve_game_dir,
-    sanitize_rel_path, scaffold_new_project, scan_project, strip_windows_verbatim_prefix,
-    unique_dest_path, update_project_build_config as core_update_build_config, BlockEditPatch,
-    FlowGraph, NewProjectOptions, ProjectBuildConfig, ProjectIndex, SceneState, ScriptBlock,
+    apply_edit_patch, apply_project_gui_design as core_apply_gui_design, build_flow_graph,
+    decode_base64, evaluate_scene_state, import_project_font as core_import_project_font,
+    parse_script, read_project_build_config as core_read_build_config,
+    read_project_gui_design as core_read_gui_design, read_text_lossy, resolve_game_dir,
+    restore_project_gui_backup as core_restore_gui_backup, sanitize_rel_path,
+    scaffold_new_project, scan_project, strip_windows_verbatim_prefix, unique_dest_path,
+    update_project_build_config as core_update_build_config, ApplyGuiDesignRequest,
+    ApplyGuiDesignResult, BlockEditPatch, FlowGraph, GuiDesignLoadResult, NewProjectOptions,
+    ProjectBuildConfig, ProjectIndex, SceneState, ScriptBlock,
 };
 use runner::{
     clean_path_str, inspect_sdk_capabilities, list_dir_artifacts, run_sdk_generate_gui,
@@ -390,7 +394,7 @@ fn should_skip_zip_entry(entry: &walkdir::DirEntry, root: &Path, include_rpyc: b
     if entry.file_type().is_dir() {
         return matches!(
             lower.as_str(),
-            ".git" | "cache" | "saves" | "tmp" | "__pycache__"
+            ".git" | "cache" | "saves" | "tmp" | "__pycache__" | "gui-backup"
         );
     }
     if lower.ends_with(".bak") || lower.ends_with('~') {
@@ -517,6 +521,48 @@ fn open_path_in_explorer(path: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn read_project_gui_design(project_root: String) -> Result<GuiDesignLoadResult, String> {
+    core_read_gui_design(Path::new(&project_root))
+}
+
+#[tauri::command]
+fn apply_project_gui_design(
+    app: AppHandle,
+    project_root: String,
+    request: ApplyGuiDesignRequest,
+) -> Result<ApplyGuiDesignResult, String> {
+    let result = core_apply_gui_design(Path::new(&project_root), &request)?;
+    if let Ok((root, _)) = resolve_game_dir(Path::new(&project_root)) {
+        allow_project_assets(&app, &root.to_string_lossy());
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+fn restore_project_gui_backup(project_root: String) -> Result<Vec<String>, String> {
+    core_restore_gui_backup(Path::new(&project_root))
+}
+
+#[tauri::command]
+fn import_project_font(project_root: String, source_path: String) -> Result<String, String> {
+    core_import_project_font(Path::new(&project_root), Path::new(&source_path))
+}
+
+#[tauri::command]
+fn write_binary_file(dest_path: String, base64_data: String) -> Result<u64, String> {
+    let bytes = decode_base64(&base64_data)?;
+    let dest = clean_path_str(&dest_path);
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("저장 폴더를 생성할 수 없습니다: {e}"))?;
+        }
+    }
+    fs::write(&dest, &bytes).map_err(|e| format!("파일 저장 실패: {e}"))?;
+    Ok(bytes.len() as u64)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -554,6 +600,11 @@ pub fn run() {
             export_project_zip,
             list_export_artifacts,
             open_path_in_explorer,
+            read_project_gui_design,
+            apply_project_gui_design,
+            restore_project_gui_backup,
+            import_project_font,
+            write_binary_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

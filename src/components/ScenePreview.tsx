@@ -4,6 +4,7 @@ import { assetUrl } from "../lib/api";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
+import { computeSurfaceStyle, shadowCss } from "./GuiStagePreview";
 import { SilkIcon } from "./SilkIcon";
 
 function renderRenpyText(text: string): ReactNode[] {
@@ -52,10 +53,14 @@ export function ScenePreview() {
     selectedBlockIndex,
     cursorLine,
     autoPlaying,
+    activeGuiDesign,
+    guiPreviewSyncEnabled,
     setCursorLine,
     selectBlock,
     setAutoPlaying,
     openImageLightbox,
+    toggleGuiPreviewSync,
+    setWorkspace,
   } = useEditorStore();
   const ensurePaneVisible = useLayoutStore((s) => s.ensurePaneVisible);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
@@ -64,6 +69,7 @@ export function ScenePreview() {
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const bgUrl = assetUrl(sceneState?.background_path, projectIndex?.game_path);
+  const guiSync = guiPreviewSyncEnabled && activeGuiDesign ? activeGuiDesign : null;
 
   useEffect(() => {
     if (focusRequest?.target === "preview") {
@@ -190,6 +196,20 @@ export function ScenePreview() {
               },
             ]
           : []),
+        { type: "separator" },
+        {
+          id: "pv-gui-sync",
+          label: "커스텀 GUI 스타일 미리보기 적용",
+          checked: guiPreviewSyncEnabled,
+          onSelect: toggleGuiPreviewSync,
+        },
+        {
+          id: "pv-open-gui",
+          label: "GUI 디자인 스튜디오에서 편집...",
+          shortcut: "Ctrl+3",
+          icon: "color_wheel",
+          onSelect: () => setWorkspace("gui"),
+        },
         { type: "separator" },
         {
           id: "pv-code",
@@ -348,11 +368,37 @@ export function ScenePreview() {
                   type="button"
                   onClick={() => setCursorLine(choice.start_line)}
                   onDoubleClick={(e) => { e.stopPropagation(); editCurrentLineInInspector(choice.start_line); }}
-                  className="win98-btn-compact w-full max-w-[400px] !py-1 !px-2.5 justify-between text-[11px] shadow-md"
+                  className={
+                    guiSync
+                      ? "w-full max-w-[420px] px-3 py-1.5 flex items-center justify-between text-[11px] shadow-md cursor-pointer"
+                      : "win98-btn-compact w-full max-w-[400px] !py-1 !px-2.5 justify-between text-[11px] shadow-md"
+                  }
+                  style={
+                    guiSync
+                      ? {
+                          color: guiSync.choice.idle.textColor,
+                          textShadow: shadowCss(guiSync.typography.textShadow),
+                          ...computeSurfaceStyle(
+                            guiSync,
+                            "choice_idle",
+                            guiSync.choice.idle.background,
+                            guiSync.choice.idle.borderWidth,
+                            guiSync.choice.idle.borderStyle,
+                            guiSync.choice.idle.borderColor,
+                            guiSync.choice.idle.borderRadius,
+                            guiSync.choice.idle.shadow,
+                            guiSync.choice.idle.pattern,
+                            0.45,
+                          ),
+                        }
+                      : undefined
+                  }
                 >
                   <span className="truncate font-bold">{choice.text}</span>
                   {choice.jump_target && (
-                    <span className="text-[9.5px] text-[var(--ui-accent)] font-mono shrink-0">→ {choice.jump_target}</span>
+                    <span className="text-[9.5px] font-mono shrink-0" style={{ color: guiSync ? guiSync.palette.accent : "var(--ui-accent)" }}>
+                      → {choice.jump_target}
+                    </span>
                   )}
                 </button>
               ))}
@@ -383,6 +429,13 @@ export function ScenePreview() {
                       onSelect: () => editCurrentLineInInspector(sceneState.cursor_line),
                     },
                     {
+                      id: "dlg-gui",
+                      label: "GUI 디자인 스튜디오에서 꾸미기...",
+                      shortcut: "Ctrl+3",
+                      icon: "color_wheel",
+                      onSelect: () => setWorkspace("gui"),
+                    },
+                    {
                       id: "dlg-code",
                       label: `코드 줄로 포커스 (L${sceneState.cursor_line})`,
                       icon: "page_code",
@@ -399,14 +452,71 @@ export function ScenePreview() {
             >
               {sceneState.speaker_name && (
                 <div
-                  className="inline-block mb-0 ml-2 px-2 py-0.5 bg-[#0e1726]/90 border border-b-0 border-white/50 text-[11px] font-bold leading-tight"
-                  style={{ color: sceneState.speaker_color ?? "#ffffff" }}
+                  className={
+                    guiSync
+                      ? "inline-block mb-0.5 ml-2 px-2.5 py-0.5 text-[11px] font-bold leading-tight"
+                      : "inline-block mb-0 ml-2 px-2 py-0.5 bg-[#0e1726]/90 border border-b-0 border-white/50 text-[11px] font-bold leading-tight"
+                  }
+                  style={
+                    guiSync
+                      ? {
+                          color: sceneState.speaker_color ?? guiSync.namebox.color,
+                          textShadow: shadowCss(guiSync.typography.textShadow),
+                          ...computeSurfaceStyle(
+                            guiSync,
+                            "namebox",
+                            guiSync.namebox.background,
+                            guiSync.namebox.borderWidth,
+                            guiSync.namebox.borderStyle,
+                            guiSync.namebox.borderColor,
+                            guiSync.namebox.borderRadius,
+                            guiSync.namebox.shadow,
+                            guiSync.namebox.pattern,
+                            0.45,
+                          ),
+                        }
+                      : { color: sceneState.speaker_color ?? "#ffffff" }
+                  }
                 >
                   {sceneState.speaker_name}
                 </div>
               )}
-              <div className="bg-[#0e1726]/90 border border-white/45 px-3 py-1.5 min-h-[38px] shadow-lg">
-                <p className="text-[11.5px] leading-snug text-white line-clamp-2">
+              <div
+                className={
+                  guiSync
+                    ? "px-3 py-1.5 min-h-[40px] shadow-lg"
+                    : "bg-[#0e1726]/90 border border-white/45 px-3 py-1.5 min-h-[38px] shadow-lg"
+                }
+                style={
+                  guiSync
+                    ? computeSurfaceStyle(
+                        guiSync,
+                        "textbox",
+                        guiSync.textbox.background,
+                        guiSync.textbox.borderWidth,
+                        guiSync.textbox.borderStyle,
+                        guiSync.textbox.borderColor,
+                        guiSync.textbox.borderRadius,
+                        guiSync.textbox.shadow,
+                        guiSync.textbox.pattern,
+                        0.45,
+                      )
+                    : undefined
+                }
+              >
+                <p
+                  className="text-[11.5px] leading-snug line-clamp-2"
+                  style={
+                    guiSync
+                      ? {
+                          color: guiSync.palette.text,
+                          textAlign: guiSync.textbox.textAlign,
+                          lineHeight: guiSync.typography.lineHeight,
+                          textShadow: shadowCss(guiSync.typography.textShadow),
+                        }
+                      : { color: "#ffffff" }
+                  }
+                >
                   {renderRenpyText(sceneState.dialogue_text)}
                 </p>
               </div>

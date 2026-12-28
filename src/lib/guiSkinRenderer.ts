@@ -1,0 +1,922 @@
+import {
+  getEffectiveSlotBorders,
+  GUI_SLOT_META,
+  hexWithOpacityToRgba,
+  parseCssColorToRgba,
+  rgbaToCss,
+  sanitizeSvgCode,
+} from "./guiDesign";
+import { buildZipBlob, slugifyBuildName } from "./projectHelpers";
+import type {
+  GeneratedGuiAsset,
+  GuiBackgroundSpec,
+  GuiBorderStyle,
+  GuiPatternKind,
+  GuiShadowSpec,
+  GuiSlotId,
+  GuiThemeSpec,
+} from "./types";
+
+interface SurfaceRenderOpts {
+  width: number;
+  height: number;
+  padX?: number;
+  padTop?: number;
+  padBottom?: number;
+  background: GuiBackgroundSpec;
+  borderWidth: number;
+  borderStyle: GuiBorderStyle;
+  borderColor: string;
+  borderRadius: number;
+  shadow: GuiShadowSpec;
+  pattern: GuiPatternKind;
+}
+
+function makeCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w));
+  canvas.height = Math.max(1, Math.round(h));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D 컨텍스트를 생성할 수 없습니다.");
+  return { canvas, ctx };
+}
+
+function dataUrlToBase64(dataUrl: string): string {
+  const idx = dataUrl.indexOf(";base64,");
+  return idx >= 0 ? dataUrl.slice(idx + 8) : dataUrl;
+}
+
+export function base64ToBytes(base64: string): Uint8Array {
+  const clean = dataUrlToBase64(base64);
+  const bin = atob(clean);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function traceRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function createFillStyle(
+  ctx: CanvasRenderingContext2D,
+  bg: GuiBackgroundSpec,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+): string | CanvasGradient {
+  const c1 = hexWithOpacityToRgba(bg.color, bg.opacity);
+  if (bg.mode !== "gradient") return c1;
+  const c2 = hexWithOpacityToRgba(bg.gradientEnd, bg.opacity);
+  const rad = ((bg.gradientAngle - 90) * Math.PI) / 180;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const halfLen = (Math.abs(Math.cos(rad)) * w + Math.abs(Math.sin(rad)) * h) / 2;
+  const grad = ctx.createLinearGradient(
+    cx - Math.cos(rad) * halfLen,
+    cy - Math.sin(rad) * halfLen,
+    cx + Math.cos(rad) * halfLen,
+    cy + Math.sin(rad) * halfLen,
+  );
+  grad.addColorStop(0, c1);
+  grad.addColorStop(1, c2);
+  return grad;
+}
+
+function drawPatternOverlay(
+  ctx: CanvasRenderingContext2D,
+  pattern: GuiPatternKind,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  accentColor: string,
+): void {
+  if (pattern === "none") return;
+  ctx.save();
+  traceRoundedRect(ctx, x, y, w, h, radius);
+  ctx.clip();
+
+  if (pattern === "glass") {
+    const sheen = ctx.createLinearGradient(x, y, x, y + Math.max(24, h * 0.48));
+    sheen.addColorStop(0, "rgba(255,255,255,0.22)");
+    sheen.addColorStop(1, "rgba(255,255,255,0)");
+    ctx.fillStyle = sheen;
+    ctx.fillRect(x, y, w, Math.max(24, h * 0.48));
+    ctx.strokeStyle = "rgba(255,255,255,0.28)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.max(6, radius), y + 1.5);
+    ctx.lineTo(x + w - Math.max(6, radius), y + 1.5);
+    ctx.stroke();
+  } else if (pattern === "scanlines") {
+    ctx.fillStyle = "rgba(255,255,255,0.055)";
+    for (let sy = y; sy < y + h; sy += 4) {
+      ctx.fillRect(x, sy, w, 1);
+    }
+  } else if (pattern === "dots") {
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    for (let dy = y + 8; dy < y + h - 4; dy += 12) {
+      for (let dx = x + 8; dx < x + w - 4; dx += 12) {
+        ctx.beginPath();
+        ctx.arc(dx, dy, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else if (pattern === "corner-frame") {
+    const c = Math.min(18, Math.min(w, h) * 0.35);
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    // top-left
+    ctx.moveTo(x + 6, y + 6 + c);
+    ctx.lineTo(x + 6, y + 6);
+    ctx.lineTo(x + 6 + c, y + 6);
+    // top-right
+    ctx.moveTo(x + w - 6 - c, y + 6);
+    ctx.lineTo(x + w - 6, y + 6);
+    ctx.lineTo(x + w - 6, y + 6 + c);
+    // bottom-left
+    ctx.moveTo(x + 6, y + h - 6 - c);
+    ctx.lineTo(x + 6, y + h - 6);
+    ctx.lineTo(x + 6 + c, y + h - 6);
+    // bottom-right
+    ctx.moveTo(x + w - 6 - c, y + h - 6);
+    ctx.lineTo(x + w - 6, y + h - 6);
+    ctx.lineTo(x + w - 6, y + h - 6 - c);
+    ctx.stroke();
+  } else if (pattern === "double-line") {
+    const inset = 6;
+    if (w > inset * 4 && h > inset * 4) {
+      ctx.strokeStyle = hexWithOpacityToRgba(accentColor, 0.48);
+      ctx.lineWidth = 1.25;
+      traceRoundedRect(ctx, x + inset, y + inset, w - inset * 2, h - inset * 2, Math.max(0, radius - inset));
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function renderSurfaceCanvas(opts: SurfaceRenderOpts): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(opts.width, opts.height);
+  const shPadX = opts.shadow.enabled ? Math.min(18, Math.abs(opts.shadow.x) + opts.shadow.blur * 0.65) : 0;
+  const shPadY = opts.shadow.enabled ? Math.min(18, Math.abs(opts.shadow.y) + opts.shadow.blur * 0.65) : 0;
+  const halfB = opts.borderStyle === "none" ? 0 : opts.borderWidth / 2;
+
+  const left = Math.max(opts.padX ?? shPadX, halfB);
+  const right = Math.max(opts.padX ?? shPadX, halfB);
+  const top = Math.max(opts.padTop ?? shPadY * 0.85, halfB);
+  const bottom = Math.max(opts.padBottom ?? shPadY * 1.1, halfB);
+  const drawW = Math.max(4, canvas.width - left - right);
+  const drawH = Math.max(4, canvas.height - top - bottom);
+
+  ctx.save();
+  if (opts.shadow.enabled) {
+    ctx.shadowColor = opts.shadow.color;
+    ctx.shadowOffsetX = opts.shadow.x;
+    ctx.shadowOffsetY = opts.shadow.y;
+    ctx.shadowBlur = opts.shadow.blur;
+  }
+  traceRoundedRect(ctx, left, top, drawW, drawH, opts.borderRadius);
+  ctx.fillStyle = createFillStyle(ctx, opts.background, left, top, drawW, drawH);
+  ctx.fill();
+  ctx.restore();
+
+  drawPatternOverlay(ctx, opts.pattern, left, top, drawW, drawH, opts.borderRadius, opts.borderColor);
+
+  if (opts.borderWidth > 0 && opts.borderStyle !== "none") {
+    ctx.save();
+    ctx.strokeStyle = opts.borderColor;
+    if (opts.borderStyle === "dashed") {
+      ctx.lineWidth = opts.borderWidth;
+      ctx.setLineDash([opts.borderWidth * 2.5, opts.borderWidth * 1.5]);
+      traceRoundedRect(ctx, left, top, drawW, drawH, opts.borderRadius);
+      ctx.stroke();
+    } else if (opts.borderStyle === "double") {
+      const outer = Math.max(1.5, opts.borderWidth * 0.42);
+      ctx.lineWidth = outer;
+      traceRoundedRect(ctx, left, top, drawW, drawH, opts.borderRadius);
+      ctx.stroke();
+      const gap = outer + 2;
+      if (drawW > gap * 3 && drawH > gap * 3) {
+        traceRoundedRect(ctx, left + gap, top + gap, drawW - gap * 2, drawH - gap * 2, Math.max(0, opts.borderRadius - gap));
+        ctx.stroke();
+      }
+    } else {
+      ctx.lineWidth = opts.borderWidth;
+      traceRoundedRect(ctx, left, top, drawW, drawH, opts.borderRadius);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  return canvas;
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("이미지를 불러올 수 없습니다."));
+    img.src = src;
+  });
+}
+
+async function rasterizeOverrideToCanvas(
+  spec: GuiThemeSpec,
+  slotId: GuiSlotId,
+  defaultW: number,
+  defaultH: number,
+): Promise<HTMLCanvasElement | null> {
+  const ov = spec.slotOverrides[slotId];
+  if (!ov || ov.mode === "css") return null;
+
+  let srcUrl: string | null = null;
+  if (ov.mode === "image" && ov.imageDataUrl) {
+    srcUrl = ov.imageDataUrl;
+  } else if (ov.mode === "svg" && ov.svgCode) {
+    const safe = sanitizeSvgCode(ov.svgCode, defaultW, defaultH);
+    if (safe.ok) srcUrl = safe.dataUrl;
+  }
+  if (!srcUrl) return null;
+
+  const img = await loadImage(srcUrl);
+  const targetW = ov.mode === "image" && ov.naturalWidth ? ov.naturalWidth : defaultW;
+  const targetH = ov.mode === "image" && ov.naturalHeight ? ov.naturalHeight : defaultH;
+  const { canvas, ctx } = makeCanvas(Math.min(2560, targetW), Math.min(1440, targetH));
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+function toGeneratedAsset(
+  relPath: string,
+  label: string,
+  canvas: HTMLCanvasElement,
+  slotId?: GuiSlotId,
+  borders?: [number, number, number, number],
+): GeneratedGuiAsset {
+  const dataUrl = canvas.toDataURL("image/png");
+  const base64 = dataUrlToBase64(dataUrl);
+  const sizeBytes = Math.floor((base64.length * 3) / 4);
+  return {
+    relPath,
+    slotId,
+    label,
+    width: canvas.width,
+    height: canvas.height,
+    dataUrl,
+    base64,
+    sizeBytes,
+    borders,
+  };
+}
+
+function renderOverlayCanvas(width: number, height: number, bg: GuiBackgroundSpec, direction: "main" | "game"): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(width, height);
+  const cSolid = hexWithOpacityToRgba(bg.color, bg.opacity);
+  const cMid = hexWithOpacityToRgba(bg.mode === "gradient" ? bg.gradientEnd : bg.color, bg.opacity * 0.72);
+  const cZero = hexWithOpacityToRgba(bg.color, 0);
+  const grad = ctx.createLinearGradient(0, 0, direction === "main" ? width * 0.56 : width, 0);
+  grad.addColorStop(0, cSolid);
+  grad.addColorStop(direction === "main" ? 0.6 : 0.45, cMid);
+  grad.addColorStop(1, direction === "main" ? cZero : hexWithOpacityToRgba(bg.gradientEnd, bg.opacity * 0.86));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+  return canvas;
+}
+
+function renderBarCanvas(w: number, h: number, color: string, radius: number): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(w, h);
+  traceRoundedRect(ctx, 0, 2, w, h - 4, radius);
+  ctx.fillStyle = color;
+  ctx.fill();
+  return canvas;
+}
+
+function renderThumbCanvas(w: number, h: number, fill: string, border: string): HTMLCanvasElement {
+  const { canvas, ctx } = makeCanvas(w, h);
+  traceRoundedRect(ctx, 1, 2, w - 2, h - 4, Math.min(w, h) / 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  return canvas;
+}
+
+/** Generates all 21+ standard Ren'Py GUI PNG assets (applying custom image/SVG slot overrides where set). */
+export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<GeneratedGuiAsset[]> {
+  const W = spec.resolution.width;
+  const H = spec.resolution.height;
+  const assets: GeneratedGuiAsset[] = [];
+
+  const getOverrideOr = async (
+    slotId: GuiSlotId,
+    defaultW: number,
+    defaultH: number,
+    fallback: () => HTMLCanvasElement,
+  ): Promise<HTMLCanvasElement> => {
+    try {
+      const ov = await rasterizeOverrideToCanvas(spec, slotId, defaultW, defaultH);
+      if (ov) return ov;
+    } catch {
+      // fall back to CSS surface if image failed to load
+    }
+    return fallback();
+  };
+
+  // 1. Textbox & Phone Textbox
+  const tbTotalH = Math.round(spec.textbox.height + spec.textbox.marginBottom);
+  const tbCanvas = await getOverrideOr("textbox", W, tbTotalH, () =>
+    renderSurfaceCanvas({
+      width: W,
+      height: tbTotalH,
+      padX: spec.textbox.marginX,
+      padTop: spec.textbox.shadow.enabled ? Math.min(16, spec.textbox.shadow.blur * 0.6) : 2,
+      padBottom: Math.max(2, spec.textbox.marginBottom),
+      background: spec.textbox.background,
+      borderWidth: spec.textbox.borderWidth,
+      borderStyle: spec.textbox.borderStyle,
+      borderColor: spec.textbox.borderColor,
+      borderRadius: spec.textbox.borderRadius,
+      shadow: spec.textbox.shadow,
+      pattern: spec.textbox.pattern,
+    }),
+  );
+  assets.push(toGeneratedAsset("gui/textbox.png", "대사창", tbCanvas, "textbox"));
+
+  const phoneTbH = Math.round(tbTotalH * 1.25);
+  const phoneTbCanvas = renderSurfaceCanvas({
+    width: W,
+    height: phoneTbH,
+    padX: Math.round(spec.textbox.marginX * 0.5),
+    padTop: 8,
+    padBottom: Math.max(2, spec.textbox.marginBottom),
+    background: spec.textbox.background,
+    borderWidth: spec.textbox.borderWidth,
+    borderStyle: spec.textbox.borderStyle,
+    borderColor: spec.textbox.borderColor,
+    borderRadius: spec.textbox.borderRadius,
+    shadow: spec.textbox.shadow,
+    pattern: spec.textbox.pattern,
+  });
+  assets.push(toGeneratedAsset("gui/phone/textbox.png", "모바일 대사창", phoneTbCanvas));
+
+  // 2. Namebox
+  const nbBorders = getEffectiveSlotBorders(spec, "namebox");
+  const nbCanvas = await getOverrideOr("namebox", 300, 48, () =>
+    renderSurfaceCanvas({
+      width: 300,
+      height: 48,
+      padX: 4,
+      padTop: 3,
+      padBottom: 4,
+      background: spec.namebox.background,
+      borderWidth: spec.namebox.borderWidth,
+      borderStyle: spec.namebox.borderStyle,
+      borderColor: spec.namebox.borderColor,
+      borderRadius: spec.namebox.borderRadius,
+      shadow: spec.namebox.shadow,
+      pattern: spec.namebox.pattern,
+    }),
+  );
+  assets.push(toGeneratedAsset("gui/namebox.png", "이름표", nbCanvas, "namebox", nbBorders));
+
+  // 3. Choice buttons (idle / hover)
+  const chBorders = getEffectiveSlotBorders(spec, "choice_idle");
+  const chW = Math.max(300, Math.round(spec.choice.width));
+  const chH = 52;
+  const chIdleCanvas = await getOverrideOr("choice_idle", chW, chH, () =>
+    renderSurfaceCanvas({
+      width: chW,
+      height: chH,
+      padX: 6,
+      padTop: 4,
+      padBottom: 6,
+      background: spec.choice.idle.background,
+      borderWidth: spec.choice.idle.borderWidth,
+      borderStyle: spec.choice.idle.borderStyle,
+      borderColor: spec.choice.idle.borderColor,
+      borderRadius: spec.choice.idle.borderRadius,
+      shadow: spec.choice.idle.shadow,
+      pattern: spec.choice.idle.pattern,
+    }),
+  );
+  assets.push(toGeneratedAsset("gui/button/choice_idle_background.png", "선택지 (기본)", chIdleCanvas, "choice_idle", chBorders));
+
+  const chHoverBorders = getEffectiveSlotBorders(spec, "choice_hover");
+  const chHoverCanvas = await getOverrideOr("choice_hover", chW, chH, () =>
+    renderSurfaceCanvas({
+      width: chW,
+      height: chH,
+      padX: 6,
+      padTop: 4,
+      padBottom: 6,
+      background: spec.choice.hover.background,
+      borderWidth: spec.choice.hover.borderWidth,
+      borderStyle: spec.choice.hover.borderStyle,
+      borderColor: spec.choice.hover.borderColor,
+      borderRadius: spec.choice.hover.borderRadius,
+      shadow: spec.choice.hover.shadow,
+      pattern: spec.choice.hover.pattern,
+    }),
+  );
+  assets.push(toGeneratedAsset("gui/button/choice_hover_background.png", "선택지 (호버)", chHoverCanvas, "choice_hover", chHoverBorders));
+
+  // 4. Quick & generic buttons
+  const qIdleBg = parseCssColorToRgba(spec.quickMenu.idleBg, { r: 0, g: 0, b: 0, a: 0 });
+  const qHoverBg = parseCssColorToRgba(spec.quickMenu.hoverBg, { r: 56, g: 189, b: 248, a: 0.3 });
+  assets.push(
+    toGeneratedAsset(
+      "gui/button/quick_idle_background.png",
+      "퀵 메뉴 (기본)",
+      renderSurfaceCanvas({
+        width: 100,
+        height: 30,
+        padX: 1,
+        padTop: 1,
+        padBottom: 1,
+        background: { mode: "solid", color: rgbaToCss({ ...qIdleBg, a: 1 }), gradientEnd: "#000000", gradientAngle: 90, opacity: qIdleBg.a },
+        borderWidth: 0,
+        borderStyle: "none",
+        borderColor: "#00000000",
+        borderRadius: spec.quickMenu.borderRadius,
+        shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
+        pattern: "none",
+      }),
+    ),
+  );
+  assets.push(
+    toGeneratedAsset(
+      "gui/button/quick_hover_background.png",
+      "퀵 메뉴 (호버)",
+      renderSurfaceCanvas({
+        width: 100,
+        height: 30,
+        padX: 1,
+        padTop: 1,
+        padBottom: 1,
+        background: { mode: "solid", color: rgbaToCss({ ...qHoverBg, a: 1 }), gradientEnd: "#000000", gradientAngle: 90, opacity: qHoverBg.a },
+        borderWidth: 0,
+        borderStyle: "none",
+        borderColor: "#00000000",
+        borderRadius: spec.quickMenu.borderRadius,
+        shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
+        pattern: "none",
+      }),
+    ),
+  );
+  assets.push(
+    toGeneratedAsset(
+      "gui/button/idle_background.png",
+      "기본 버튼 (기본)",
+      renderSurfaceCanvas({
+        width: 300,
+        height: 40,
+        padX: 2,
+        padTop: 2,
+        padBottom: 2,
+        background: { ...spec.choice.idle.background, opacity: Math.min(0.45, spec.choice.idle.background.opacity) },
+        borderWidth: 0,
+        borderStyle: "none",
+        borderColor: spec.palette.accent,
+        borderRadius: Math.min(10, spec.choice.idle.borderRadius),
+        shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
+        pattern: "none",
+      }),
+    ),
+  );
+  assets.push(
+    toGeneratedAsset(
+      "gui/button/hover_background.png",
+      "기본 버튼 (호버)",
+      renderSurfaceCanvas({
+        width: 300,
+        height: 40,
+        padX: 2,
+        padTop: 2,
+        padBottom: 2,
+        background: spec.choice.hover.background,
+        borderWidth: 1,
+        borderStyle: "solid",
+        borderColor: spec.palette.hover,
+        borderRadius: Math.min(10, spec.choice.hover.borderRadius),
+        shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
+        pattern: "none",
+      }),
+    ),
+  );
+
+  // 5. Save Slot Buttons
+  const slotBorders = getEffectiveSlotBorders(spec, "slot_idle");
+  const slotIdle = await getOverrideOr("slot_idle", 276, 206, () =>
+    renderSurfaceCanvas({
+      width: 276,
+      height: 206,
+      padX: 4,
+      padTop: 4,
+      padBottom: 4,
+      background: spec.frame.background,
+      borderWidth: Math.max(1, Math.min(3, spec.frame.borderWidth)),
+      borderStyle: spec.frame.borderStyle === "none" ? "solid" : spec.frame.borderStyle,
+      borderColor: hexWithOpacityToRgba(spec.palette.idle, 0.55),
+      borderRadius: Math.min(16, spec.frame.borderRadius),
+      shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
+      pattern: "none",
+    }),
+  );
+  assets.push(toGeneratedAsset("gui/button/slot_idle_background.png", "세이브 슬롯 (기본)", slotIdle, "slot_idle", slotBorders));
+
+  const slotHover = await getOverrideOr("slot_hover", 276, 206, () =>
+    renderSurfaceCanvas({
+      width: 276,
+      height: 206,
+      padX: 4,
+      padTop: 4,
+      padBottom: 4,
+      background: spec.choice.hover.background,
+      borderWidth: 2,
+      borderStyle: "solid",
+      borderColor: spec.palette.accent,
+      borderRadius: Math.min(16, spec.frame.borderRadius),
+      shadow: { enabled: true, x: 0, y: 0, blur: 8, color: hexWithOpacityToRgba(spec.palette.accent, 0.45) },
+      pattern: "glass",
+    }),
+  );
+  assets.push(toGeneratedAsset("gui/button/slot_hover_background.png", "세이브 슬롯 (호버)", slotHover, "slot_hover", slotBorders));
+
+  // 6. Frame, Notify, Skip
+  const frameBorders = getEffectiveSlotBorders(spec, "frame");
+  const frameCanvas = await getOverrideOr("frame", 600, 250, () =>
+    renderSurfaceCanvas({
+      width: 600,
+      height: 250,
+      padX: 10,
+      padTop: 8,
+      padBottom: 12,
+      background: spec.frame.background,
+      borderWidth: spec.frame.borderWidth,
+      borderStyle: spec.frame.borderStyle,
+      borderColor: spec.frame.borderColor,
+      borderRadius: spec.frame.borderRadius,
+      shadow: spec.frame.shadow,
+      pattern: spec.frame.pattern,
+    }),
+  );
+  assets.push(toGeneratedAsset("gui/frame.png", "확인/일반 프레임", frameCanvas, "frame", frameBorders));
+
+  const notifyBorders = getEffectiveSlotBorders(spec, "notify");
+  const notifyCanvas = await getOverrideOr("notify", 922, 48, () =>
+    renderSurfaceCanvas({
+      width: 922,
+      height: 48,
+      padX: 4,
+      padTop: 2,
+      padBottom: 4,
+      background: spec.notify.background,
+      borderWidth: spec.notify.borderWidth,
+      borderStyle: spec.notify.borderWidth > 0 ? "solid" : "none",
+      borderColor: spec.notify.borderColor,
+      borderRadius: spec.notify.borderRadius,
+      shadow: { enabled: true, x: 0, y: 2, blur: 6, color: "rgba(0,0,0,0.45)" },
+      pattern: "none",
+    }),
+  );
+  assets.push(toGeneratedAsset("gui/notify.png", "알림 토스트", notifyCanvas, "notify", notifyBorders));
+
+  const skipCanvas = renderSurfaceCanvas({
+    width: 240,
+    height: 44,
+    padX: 4,
+    padTop: 2,
+    padBottom: 4,
+    background: spec.notify.background,
+    borderWidth: spec.notify.borderWidth,
+    borderStyle: spec.notify.borderWidth > 0 ? "solid" : "none",
+    borderColor: spec.notify.borderColor,
+    borderRadius: spec.notify.borderRadius,
+    shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
+    pattern: "none",
+  });
+  assets.push(toGeneratedAsset("gui/skip.png", "스킵 표시기", skipCanvas));
+
+  // 7. Overlays (Main / Game / Confirm + Phone variants)
+  const mainOv = await getOverrideOr("main_menu_overlay", W, H, () =>
+    renderOverlayCanvas(W, H, spec.overlays.mainMenu, "main"),
+  );
+  assets.push(toGeneratedAsset("gui/overlay/main_menu.png", "메인 메뉴 오버레이", mainOv, "main_menu_overlay"));
+  assets.push(toGeneratedAsset("gui/phone/overlay/main_menu.png", "모바일 메인 메뉴", mainOv));
+
+  const gameOv = await getOverrideOr("game_menu_overlay", W, H, () =>
+    renderOverlayCanvas(W, H, spec.overlays.gameMenu, "game"),
+  );
+  assets.push(toGeneratedAsset("gui/overlay/game_menu.png", "게임 메뉴 오버레이", gameOv, "game_menu_overlay"));
+  assets.push(toGeneratedAsset("gui/phone/overlay/game_menu.png", "모바일 게임 메뉴", gameOv));
+
+  const confirmOv = makeCanvas(W, H);
+  confirmOv.ctx.fillStyle = spec.overlays.confirmColor;
+  confirmOv.ctx.fillRect(0, 0, W, H);
+  assets.push(toGeneratedAsset("gui/overlay/confirm.png", "확인 배경 딤", confirmOv.canvas));
+
+  // 8. Bars & Horizontal Sliders
+  assets.push(toGeneratedAsset("gui/bar/left.png", "게이지 채움", renderBarCanvas(350, 36, spec.palette.accent, 6)));
+  assets.push(toGeneratedAsset("gui/bar/right.png", "게이지 배경", renderBarCanvas(350, 36, spec.palette.muted, 6)));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_idle_bar.png", "슬라이더 바(기본)", renderBarCanvas(350, 30, spec.palette.muted, 6)));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_bar.png", "슬라이더 바(호버)", renderBarCanvas(350, 30, spec.palette.hoverMuted, 6)));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_idle_thumb.png", "슬라이더 핸들(기본)", renderThumbCanvas(16, 30, spec.palette.accent, "#ffffffaa")));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_thumb.png", "슬라이더 핸들(호버)", renderThumbCanvas(16, 30, spec.palette.hover, "#ffffff")));
+
+  return assets;
+}
+
+// ---------------------------------------------------------------------------
+// Blueprint Layout Guide PNGs & Design Kit ZIP
+// ---------------------------------------------------------------------------
+
+export interface BlueprintGuideAsset {
+  path: string;
+  label: string;
+  width: number;
+  height: number;
+  dataUrl: string;
+  bytes: Uint8Array;
+}
+
+function drawDashedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color: string,
+  fill: string,
+  label: string,
+): void {
+  ctx.save();
+  ctx.fillStyle = fill;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([8, 5]);
+  ctx.strokeRect(x, y, w, h);
+  ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  ctx.font = "bold 16px system-ui, sans-serif";
+  ctx.fillText(label, x + 10, Math.max(20, y + 22));
+  ctx.restore();
+}
+
+function drawGrid(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+  ctx.save();
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
+  ctx.lineWidth = 1;
+  for (let x = 0; x <= w; x += 100) {
+    ctx.beginPath();
+    ctx.moveTo(x + 0.5, 0);
+    ctx.lineTo(x + 0.5, h);
+    ctx.stroke();
+  }
+  for (let y = 0; y <= h; y += 100) {
+    ctx.beginPath();
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(w, y + 0.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function canvasToGuide(path: string, label: string, canvas: HTMLCanvasElement): BlueprintGuideAsset {
+  const dataUrl = canvas.toDataURL("image/png");
+  return {
+    path,
+    label,
+    width: canvas.width,
+    height: canvas.height,
+    dataUrl,
+    bytes: base64ToBytes(dataUrl),
+  };
+}
+
+export function renderBlueprintGuideAssets(spec: GuiThemeSpec): BlueprintGuideAsset[] {
+  const W = spec.resolution.width;
+  const H = spec.resolution.height;
+  const out: BlueprintGuideAsset[] = [];
+
+  // 00_FULL_STAGE_GUIDE.png
+  {
+    const { canvas, ctx } = makeCanvas(W, H);
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(0, 0, W, H);
+    drawGrid(ctx, W, H);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "bold 22px system-ui, sans-serif";
+    ctx.fillText(`Ren'Py Studio GUI Blueprint — ${W}x${H} (${spec.name})`, 28, 40);
+    ctx.font = "14px system-ui, sans-serif";
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText("포토샵/클립스튜디오/Figma에서 이 이미지를 밑그림 레이어로 올리고, 투명 배경 PNG로 내보내 재반입하세요.", 28, 64);
+
+    // Notify guide
+    drawDashedRect(ctx, 24, 90, 620, 48, "#fbbf24", "rgba(251,191,36,0.12)", "notify.png (922x48) 알림 영역");
+
+    // Choice guide
+    const chX = (W - spec.choice.width) / 2;
+    drawDashedRect(
+      ctx,
+      chX,
+      Math.round(H * 0.28),
+      spec.choice.width,
+      52,
+      "#c084fc",
+      "rgba(192,132,252,0.16)",
+      `choice_idle/hover (${spec.choice.width}x52)`,
+    );
+
+    // Textbox guide
+    const tbY = H - spec.textbox.height - spec.textbox.marginBottom;
+    const tbW = W - spec.textbox.marginX * 2;
+    drawDashedRect(
+      ctx,
+      spec.textbox.marginX,
+      tbY,
+      tbW,
+      spec.textbox.height,
+      "#38bdf8",
+      "rgba(56,189,248,0.16)",
+      `textbox.png (${W}x${spec.textbox.height + spec.textbox.marginBottom}) — 본체 여백 ${spec.textbox.marginX}px`,
+    );
+
+    // Namebox guide
+    drawDashedRect(
+      ctx,
+      spec.namebox.xOffset,
+      tbY + spec.namebox.yOffset,
+      300,
+      48,
+      "#f472b6",
+      "rgba(244,114,182,0.22)",
+      `namebox.png (x:${spec.namebox.xOffset}, y:${spec.namebox.yOffset})`,
+    );
+
+    // Dialogue safe area
+    const dlgX = spec.textbox.marginX + spec.textbox.paddingLeft;
+    const dlgW = Math.max(100, W - spec.textbox.marginX * 2 - spec.textbox.paddingLeft - spec.textbox.paddingRight);
+    drawDashedRect(
+      ctx,
+      dlgX,
+      tbY + spec.textbox.paddingTop,
+      dlgW,
+      Math.max(40, spec.textbox.height - spec.textbox.paddingTop - spec.textbox.paddingBottom),
+      "#4ade80",
+      "rgba(74,222,128,0.14)",
+      `대사 안전 영역 (x:${dlgX}, w:${dlgW})`,
+    );
+
+    // Quick menu guide
+    drawDashedRect(ctx, W * 0.28, H - 32, W * 0.44, 28, "#f8fafc", "rgba(255,255,255,0.08)", "Quick Menu");
+    out.push(canvasToGuide("00_FULL_STAGE_GUIDE.png", "전체 대사 화면 가이드", canvas));
+  }
+
+  // 01_MAIN_MENU_GUIDE.png
+  {
+    const { canvas, ctx } = makeCanvas(W, H);
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(0, 0, W, H);
+    drawGrid(ctx, W, H);
+    drawDashedRect(ctx, 0, 0, Math.round(W * 0.34), H, "#38bdf8", "rgba(56,189,248,0.14)", `main_menu overlay (${W}x${H})`);
+    drawDashedRect(
+      ctx,
+      spec.overlays.navigationXpos,
+      Math.round(H * 0.28),
+      260,
+      Math.round(H * 0.46),
+      "#f472b6",
+      "rgba(244,114,182,0.16)",
+      `Navigation (x:${spec.overlays.navigationXpos})`,
+    );
+    drawDashedRect(ctx, W - 460, H - 150, 420, 110, "#fbbf24", "rgba(251,191,36,0.12)", "Game Title & Version");
+    out.push(canvasToGuide("01_MAIN_MENU_GUIDE.png", "메인 메뉴 가이드", canvas));
+  }
+
+  // 02_GAME_MENU_GUIDE.png
+  {
+    const { canvas, ctx } = makeCanvas(W, H);
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(0, 0, W, H);
+    drawGrid(ctx, W, H);
+    drawDashedRect(ctx, spec.overlays.navigationXpos, 100, 260, H - 160, "#f472b6", "rgba(244,114,182,0.14)", "Game Menu Nav");
+    drawDashedRect(ctx, 340, 100, W - 380, H - 160, "#4ade80", "rgba(74,222,128,0.12)", "Save Slots / Prefs Content Area");
+    out.push(canvasToGuide("02_GAME_MENU_GUIDE.png", "게임 메뉴 가이드", canvas));
+  }
+
+  // Individual slot templates with 9-Slice cutlines
+  for (const meta of GUI_SLOT_META) {
+    if (meta.id === "main_menu_overlay" || meta.id === "game_menu_overlay") continue;
+    const sz = meta.getDefaultSize(spec);
+    const { canvas, ctx } = makeCanvas(sz.width, sz.height);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.25)";
+    ctx.fillRect(0, 0, sz.width, sz.height);
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, sz.width - 2, sz.height - 2);
+
+    if (meta.isNineSlice) {
+      const [bl, bt, br, bb] = getEffectiveSlotBorders(spec, meta.id);
+      ctx.strokeStyle = "#f472b6";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      // Vertical 9-slice guides
+      ctx.beginPath();
+      ctx.moveTo(bl + 0.5, 0);
+      ctx.lineTo(bl + 0.5, sz.height);
+      ctx.moveTo(sz.width - br - 0.5, 0);
+      ctx.lineTo(sz.width - br - 0.5, sz.height);
+      // Horizontal
+      ctx.moveTo(0, bt + 0.5);
+      ctx.lineTo(sz.width, bt + 0.5);
+      ctx.moveTo(0, sz.height - bb - 0.5);
+      ctx.lineTo(sz.width, sz.height - bb - 0.5);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 14px system-ui, sans-serif";
+    ctx.fillText(`${meta.label} — ${meta.relPath} (${sz.width}x${sz.height})`, 10, Math.min(sz.height - 8, 22));
+    out.push(canvasToGuide(meta.relPath, meta.label, canvas));
+  }
+
+  return out;
+}
+
+export function buildGuiDesignKitZip(spec: GuiThemeSpec, projectName: string): {
+  blob: Blob;
+  fileName: string;
+  fileCount: number;
+} {
+  const guides = renderBlueprintGuideAssets(spec);
+  const readme = [
+    `# Ren'Py Studio GUI 디자인 키트 (${projectName})`,
+    `해상도: ${spec.resolution.width} x ${spec.resolution.height}`,
+    `기준 프리셋: ${spec.name}`,
+    ``,
+    `## 사용 방법`,
+    `1. 포토샵 / 클립스튜디오 / Figma / Canva 등에서 가이드 PNG를 밑그림 레이어로 불러옵니다.`,
+    `2. 실제 디자인을 새 투명 레이어에 그린 뒤 밑그림 레이어를 끄고 PNG로 저장합니다.`,
+    `3. Ren'Py Studio [GUI 디자인] 탭 → [이미지 일괄 가져오기]로 파일을 한 번에 넣으면`,
+    `   파일명(textbox.png, namebox.png, choice_idle_background.png 등)에 따라 각 슬롯에 자동 배치됩니다.`,
+    `4. 마젠타 점선(9-Slice Borders)이 있는 슬롯은 스튜디오 안의 [9-Slice 분할선 에디터]에서`,
+    `   모서리가 찌그러지지 않게 경계선을 미세 조정할 수 있습니다.`,
+    ``,
+    `## 포함된 파일`,
+    ...guides.map((g) => `- ${g.path} (${g.width}x${g.height}) — ${g.label}`),
+    ``,
+  ].join("\n");
+
+  const entries = [
+    { path: "README_GUIDE.txt", content: readme },
+    ...guides.map((g) => ({ path: g.path, content: g.bytes })),
+  ];
+  const blob = buildZipBlob(entries);
+  const fileName = `${slugifyBuildName(projectName || "renpy_game")}-gui-design-kit.zip`;
+  return { blob, fileName, fileCount: entries.length };
+}
+
+export async function cropMockupToSlotImage(
+  mockupDataUrl: string,
+  rectNorm: { x: number; y: number; w: number; h: number },
+  targetW: number,
+  targetH: number,
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const img = await loadImage(mockupDataUrl);
+  const sx = Math.max(0, Math.round(rectNorm.x * img.naturalWidth));
+  const sy = Math.max(0, Math.round(rectNorm.y * img.naturalHeight));
+  const sw = Math.max(1, Math.min(img.naturalWidth - sx, Math.round(rectNorm.w * img.naturalWidth)));
+  const sh = Math.max(1, Math.min(img.naturalHeight - sy, Math.round(rectNorm.h * img.naturalHeight)));
+  const { canvas, ctx } = makeCanvas(targetW, targetH);
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  return { dataUrl: canvas.toDataURL("image/png"), width: canvas.width, height: canvas.height };
+}

@@ -17,12 +17,15 @@ import {
   parseScript,
 } from "./renpyParser";
 import type {
+  ApplyGuiDesignRequest,
+  ApplyGuiDesignResult,
   BlockEditPatch,
   EditorSettings,
   ExportArtifactEntry,
   ExportDoneEvent,
   ExportGameRequest,
   FlowGraph,
+  GuiDesignLoadResult,
   NewProjectOptions,
   ProjectBuildConfig,
   ProjectIndex,
@@ -519,3 +522,258 @@ export async function subscribeExportDone(
   if (!isTauri()) return null;
   return listen<ExportDoneEvent>("renpy-export-done", (e) => onDone(e.payload));
 }
+
+// ---------------------------------------------------------------------------
+// GUI Design Studio API (Tauri IPC + Browser Preview Fallbacks)
+// ---------------------------------------------------------------------------
+
+const BROWSER_GUI_BACKUP_KEY_PREFIX = "renpy-studio-gui-backup:";
+const BROWSER_GUI_DESIGN_KEY_PREFIX = "renpy-studio-gui-design:";
+const browserFontList = new Map<string, string[]>();
+
+interface BrowserGuiBackup {
+  guiRpy: string | null;
+  stylesRpy: string | null;
+  images: Record<string, string | null>;
+}
+
+function browserGuiKey(prefix: string, root: string): string {
+  return `${prefix}${root}`;
+}
+
+function extractGuiInitFromText(text: string): [number, number] {
+  const m = text.match(/gui\.init\(\s*(\d+)\s*,\s*(\d+)\s*\)/);
+  if (m) {
+    const w = Number(m[1]);
+    const h = Number(m[2]);
+    if (w >= 320 && h >= 240) return [w, h];
+  }
+  return [1280, 720];
+}
+
+function patchBrowserGuiRpyDefines(content: string, defines: { key: string; rhs: string }[]): string {
+  const lines = content.split("\n");
+  for (const d of defines) {
+    const prefix = `define ${d.key} =`;
+    let replaced = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      const trimmed = lines[i].trimEnd().trim();
+      if (!trimmed.startsWith("#") && trimmed.startsWith(prefix)) {
+        const indentLen = lines[i].length - lines[i].trimStart().length;
+        lines[i] = `${lines[i].slice(0, indentLen)}define ${d.key} = ${d.rhs}`;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      lines.push(`define ${d.key} = ${d.rhs}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+export async function readProjectGuiDesign(projectRoot: string): Promise<GuiDesignLoadResult> {
+  if (isTauri()) {
+    return invoke<GuiDesignLoadResult>("read_project_gui_design", { projectRoot });
+  }
+  const guiRpy = browserFiles.get("gui.rpy") ?? "";
+  const [w, h] = extractGuiInitFromText(guiRpy);
+  let savedDesignJson: string | null = null;
+  let hasBackup = false;
+  try {
+    savedDesignJson = localStorage.getItem(browserGuiKey(BROWSER_GUI_DESIGN_KEY_PREFIX, projectRoot));
+    hasBackup = Boolean(localStorage.getItem(browserGuiKey(BROWSER_GUI_BACKUP_KEY_PREFIX, projectRoot)));
+  } catch {
+    // ignore storage errors
+  }
+  const fonts = browserFontList.get(projectRoot) ?? [];
+  return {
+    project_root: projectRoot,
+    gui_rpy_content: guiRpy,
+    saved_design_json: savedDesignJson,
+    fonts,
+    has_backup: hasBackup,
+    resolution_width: w,
+    resolution_height: h,
+  };
+}
+
+export async function applyProjectGuiDesign(
+  projectRoot: string,
+  request: ApplyGuiDesignRequest,
+): Promise<ApplyGuiDesignResult> {
+  if (isTauri()) {
+    return invoke<ApplyGuiDesignResult>("apply_project_gui_design", { projectRoot, request });
+  }
+
+  let backupCreated = false;
+  const backupKey = browserGuiKey(BROWSER_GUI_BACKUP_KEY_PREFIX, projectRoot);
+  try {
+    if (!localStorage.getItem(backupKey)) {
+      const imgBackup: Record<string, string | null> = {};
+      if (browserIndex && request.write_png_assets) {
+        for (const p of request.png_assets) {
+          const existing = browserIndex.images.find((i) => i.rel_path === p.rel_path);
+          imgBackup[p.rel_path] = existing ? existing.abs_path : null;
+        }
+      }
+      const bak: BrowserGuiBackup = {
+        guiRpy: browserFiles.get("gui.rpy") ?? null,
+        stylesRpy: browserFiles.get("gui_studio_styles.rpy") ?? null,
+        images: imgBackup,
+      };
+      localStorage.setItem(backupKey, JSON.stringify(bak));
+      backupCreated = true;
+    }
+    localStorage.setItem(browserGuiKey(BROWSER_GUI_DESIGN_KEY_PREFIX, projectRoot), request.design_json);
+  } catch {
+    // QuotaExceededError can occur if large PNGs are stored; keep in-memory state working.
+  }
+
+  const updatedFiles: string[] = [];
+  if (request.patch_gui_rpy && browserFiles.has("gui.rpy")) {
+    const nextGui = patchBrowserGuiRpyDefines(browserFiles.get("gui.rpy") ?? "", request.gui_rpy_defines);
+    browserFiles.set("gui.rpy", nextGui);
+    updatedFiles.push("game/gui.rpy");
+  }
+  if (request.write_styles_rpy && request.styles_rpy_content) {
+    browserFiles.set("gui_studio_styles.rpy", request.styles_rpy_content);
+    updatedFiles.push("game/gui_studio_styles.rpy");
+  }
+
+  let pngCount = 0;
+  if (request.write_png_assets && browserIndex) {
+    const nextImages = [...browserIndex.images];
+    for (const asset of request.png_assets) {
+      const dataUrl = asset.base64_png.startsWith("data:")
+        ? asset.base64_png
+        : `data:image/png;base64,${asset.base64_png}`;
+      const existingIdx = nextImages.findIndex((i) => i.rel_path === asset.rel_path);
+      if (existingIdx >= 0) {
+        nextImages[existingIdx] = { ...nextImages[existingIdx], abs_path: dataUrl };
+      } else {
+        const { spec, tag, attrs } = deriveImageSpec(asset.rel_path);
+        nextImages.push({
+          rel_path: asset.rel_path,
+          abs_path: dataUrl,
+          spec,
+          tag,
+          attrs,
+          explicit_def: false,
+          is_gui: true,
+        });
+      }
+      updatedFiles.push(`game/${asset.rel_path}`);
+      pngCount += 1;
+    }
+    browserIndex = { ...browserIndex, images: nextImages };
+  }
+  refreshBrowserIndex();
+  return {
+    backup_created: backupCreated,
+    updated_files: updatedFiles,
+    png_count: pngCount,
+    warnings: [],
+  };
+}
+
+export async function restoreProjectGuiBackup(projectRoot: string): Promise<string[]> {
+  if (isTauri()) {
+    return invoke<string[]>("restore_project_gui_backup", { projectRoot });
+  }
+  const backupKey = browserGuiKey(BROWSER_GUI_BACKUP_KEY_PREFIX, projectRoot);
+  const raw = localStorage.getItem(backupKey);
+  if (!raw) throw new Error("복원할 원본 GUI 백업이 없습니다.");
+  const bak = JSON.parse(raw) as BrowserGuiBackup;
+  const restored: string[] = [];
+  if (bak.guiRpy !== null) {
+    browserFiles.set("gui.rpy", bak.guiRpy);
+    restored.push("game/gui.rpy");
+  }
+  if (bak.stylesRpy !== null) {
+    browserFiles.set("gui_studio_styles.rpy", bak.stylesRpy);
+    restored.push("game/gui_studio_styles.rpy");
+  } else if (browserFiles.delete("gui_studio_styles.rpy")) {
+    restored.push("game/gui_studio_styles.rpy (삭제)");
+  }
+  if (browserIndex) {
+    let nextImages = [...browserIndex.images];
+    for (const [rel, origUrl] of Object.entries(bak.images)) {
+      if (origUrl === null) {
+        nextImages = nextImages.filter((i) => i.rel_path !== rel);
+      } else {
+        const idx = nextImages.findIndex((i) => i.rel_path === rel);
+        if (idx >= 0) nextImages[idx] = { ...nextImages[idx], abs_path: origUrl };
+      }
+      restored.push(`game/${rel}`);
+    }
+    browserIndex = { ...browserIndex, images: nextImages };
+  }
+  localStorage.removeItem(backupKey);
+  localStorage.removeItem(browserGuiKey(BROWSER_GUI_DESIGN_KEY_PREFIX, projectRoot));
+  refreshBrowserIndex();
+  return restored;
+}
+
+export async function importProjectFont(projectRoot: string, sourcePath: string): Promise<string> {
+  if (isTauri()) {
+    return invoke<string>("import_project_font", { projectRoot, sourcePath });
+  }
+  const rel = `fonts/${sourcePath.split(/[\\/]/).pop() || "custom.ttf"}`;
+  const list = browserFontList.get(projectRoot) ?? [];
+  if (!list.includes(rel)) browserFontList.set(projectRoot, [...list, rel]);
+  return rel;
+}
+
+export async function pickImageOrSvgFiles(multiple = true): Promise<string[]> {
+  if (!isTauri()) return [];
+  const selected = await openDialog({
+    directory: false,
+    multiple,
+    title: "GUI 이미지 / SVG 파일 선택",
+    filters: [{ name: "이미지 / SVG", extensions: ["png", "jpg", "jpeg", "webp", "svg"] }],
+  });
+  if (!selected) return [];
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function writeBinaryFile(destPath: string, base64Data: string): Promise<number> {
+  if (isTauri()) {
+    return invoke<number>("write_binary_file", { destPath, base64Data });
+  }
+  return 0;
+}
+
+export async function downloadBlobOrSave(
+  blob: Blob,
+  defaultFileName: string,
+  filterName: string,
+  extensions: string[],
+): Promise<string | null> {
+  if (isTauri()) {
+    const dest = await saveDialog({
+      title: `${filterName} 저장`,
+      defaultPath: defaultFileName,
+      filters: [{ name: filterName, extensions }],
+    });
+    if (!dest) return null;
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < buf.length; i += chunk) {
+      bin += String.fromCharCode(...buf.subarray(i, i + chunk));
+    }
+    await writeBinaryFile(dest, btoa(bin));
+    return dest;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = defaultFileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1200);
+  return defaultFileName;
+}
+

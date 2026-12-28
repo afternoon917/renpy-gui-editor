@@ -637,7 +637,7 @@ pub fn scaffold_new_project(
     scan_project(&target)
 }
 
-fn unquote_py_str(raw: &str) -> String {
+pub(crate) fn unquote_py_str(raw: &str) -> String {
     let mut s = raw.trim();
     if let Some(inner) = s.strip_prefix("_(").and_then(|x| x.strip_suffix(')')) {
         s = inner.trim();
@@ -660,7 +660,7 @@ fn unquote_py_str(raw: &str) -> String {
     s.to_string()
 }
 
-fn extract_define_rhs(content: &str, key: &str) -> Option<String> {
+pub(crate) fn extract_define_rhs(content: &str, key: &str) -> Option<String> {
     let target_prefix = format!("define {key} =");
     let lines: Vec<&str> = content.split('\n').collect();
     for (idx, raw) in lines.iter().enumerate() {
@@ -698,7 +698,7 @@ fn extract_define_rhs(content: &str, key: &str) -> Option<String> {
     None
 }
 
-fn extract_gui_init_size(gui_content: &str) -> (u32, u32) {
+pub(crate) fn extract_gui_init_size(gui_content: &str) -> (u32, u32) {
     for raw in gui_content.split('\n') {
         let trimmed = raw.trim_end_matches('\r').trim();
         if trimmed.starts_with('#') {
@@ -830,7 +830,7 @@ pub fn read_project_build_config(project_root: &Path) -> Result<ProjectBuildConf
     })
 }
 
-fn upsert_define(content: &str, key: &str, new_rhs: &str) -> String {
+pub(crate) fn upsert_define(content: &str, key: &str, new_rhs: &str) -> String {
     let target_prefix = format!("define {key} =");
     let nl = if content.contains("\r\n") { "\r\n" } else { "\n" };
     let raw_lines: Vec<&str> = content.split('\n').collect();
