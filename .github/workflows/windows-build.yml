@@ -48,7 +48,7 @@ jobs:
           pnpm build
 
       - name: Build Windows Tauri v2 app (NSIS & MSI)
-        run: pnpm tauri build --bundles nsis,msi
+        run: pnpm exec tauri build --bundles nsis msi
 
       - name: Package Windows artifacts
         shell: pwsh
