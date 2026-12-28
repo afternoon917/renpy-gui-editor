@@ -1,6 +1,6 @@
 export type UiThemeId =
-  | "blades-light"
-  | "blades-dark"
+  | "primer-light"
+  | "primer-dark"
   | "spectrum"
   | "win7"
   | "win98"
@@ -26,30 +26,30 @@ export const THEME_STORAGE_KEY = "renpy-studio-theme-v1";
 
 export const UI_THEMES: UiThemeMeta[] = [
   {
-    id: "blades-light",
-    name: "Blades CSS (라이트)",
-    shortName: "Blades Light",
+    id: "primer-light",
+    name: "Primer CSS (라이트)",
+    shortName: "Primer Light",
     badge: "기본 테마",
     isDark: false,
     isDefault: true,
-    description: "Pico CSS 기반의 깔끔하고 선명한 모던 라이트 IDE 테마입니다.",
-    library: "@sveti/blades",
+    description: "GitHub Primer 디자인 시스템 기반의 정갈하고 명료한 기본 라이트 IDE 테마입니다.",
+    library: "Primer CSS (@primer/primitives)",
     license: "MIT",
-    sourceUrl: "https://github.com/open-sveti/blades",
-    swatches: ["#f3f5f8", "#ffffff", "#0172ad"],
+    sourceUrl: "https://github.com/primer/css",
+    swatches: ["#f6f8fa", "#ffffff", "#0969da"],
   },
   {
-    id: "blades-dark",
-    name: "Blades CSS (다크)",
-    shortName: "Blades Dark",
+    id: "primer-dark",
+    name: "Primer CSS (다크)",
+    shortName: "Primer Dark",
     badge: "기본 다크",
     isDark: true,
     isDefault: true,
-    description: "장시간 스크립트 편집에 편안한 모던 다크 IDE 테마입니다.",
-    library: "@sveti/blades",
+    description: "GitHub Primer Dark(#0d1117) 팔레트 기반의 눈이 편안한 기본 다크 IDE 테마입니다.",
+    library: "Primer CSS (@primer/primitives)",
     license: "MIT",
-    sourceUrl: "https://github.com/open-sveti/blades",
-    swatches: ["#0e1218", "#161b24", "#01aaff"],
+    sourceUrl: "https://github.com/primer/css",
+    swatches: ["#0d1117", "#151b23", "#4493f8"],
   },
   {
     id: "spectrum",
@@ -132,15 +132,17 @@ export function isValidThemeId(raw: string | null | undefined): raw is UiThemeId
 export function getDefaultThemeId(): UiThemeId {
   if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
     return window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "blades-dark"
-      : "blades-light";
+      ? "primer-dark"
+      : "primer-light";
   }
-  return "blades-light";
+  return "primer-light";
 }
 
 export function loadSavedThemeId(): UiThemeId {
   try {
     const raw = localStorage.getItem(THEME_STORAGE_KEY);
+    if (raw === "blades-light") return "primer-light";
+    if (raw === "blades-dark") return "primer-dark";
     if (isValidThemeId(raw)) return raw;
   } catch {
     // ignore storage access failures

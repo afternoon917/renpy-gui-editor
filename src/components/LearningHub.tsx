@@ -700,9 +700,9 @@ export function LearningHub() {
                     <span>오픈소스 디자인 · 샘플 출처</span>
                   </legend>
                   <ul className="text-[11px] ui-muted space-y-1 list-disc pl-4 leading-relaxed">
-                    <li><b>@sveti/blades</b> (MIT) — 기본 라이트/다크 테마</li>
+                    <li><b>GitHub Primer CSS (@primer/primitives)</b> (MIT) — 기본 라이트/다크 테마</li>
                     <li><b>@spectrum-web-components/styles</b> (Apache-2.0) — Adobe Spectrum 라이트</li>
-                    <li><b>Google Material Symbols</b> (Apache-2.0) — Blades · Spectrum 아이콘</li>
+                    <li><b>Google Material Symbols</b> (Apache-2.0) — Primer · Spectrum 아이콘</li>
                     <li><b>7.css</b> (MIT) · <b>98.css</b> (MIT) — Windows 7 / 98 테마</li>
                     <li><b>PSone.css</b> (MIT) · <b>papercss</b> (ISC) · <b>@spiritov/ds.css</b> (ISC)</li>
                     <li>아이콘 (레트로 테마): <b>FAMFAMFAM Silk Icons</b> (CC BY 2.5, Mark James)</li>
@@ -718,7 +718,7 @@ export function LearningHub() {
             <span className="flex items-center gap-1.5">
               <SilkIcon name="information" size={12} />
               <span>
-                테마: <b>Blades</b> · <b>Spectrum</b> · <b>7.css</b> · <b>98.css</b> · <b>PSone.css</b> · <b>PaperCSS</b> · <b>ds.css</b> · 아이콘: <b>Material Symbols</b> · <b>famfamfam-silk</b> (CC BY 2.5) · 샘플: <b>The Question</b>
+                테마: <b>Primer</b> · <b>Spectrum</b> · <b>7.css</b> · <b>98.css</b> · <b>PSone.css</b> · <b>PaperCSS</b> · <b>ds.css</b> · 아이콘: <b>Material Symbols</b> · <b>famfamfam-silk</b> (CC BY 2.5) · 샘플: <b>The Question</b>
               </span>
             </span>
             <span>Ren&apos;Py Studio</span>

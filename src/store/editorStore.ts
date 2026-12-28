@@ -695,7 +695,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({ uiTheme: theme, statusMessage: `테마 변경됨: ${meta.name}` });
   },
   toggleLightDark: () => {
-    const next: UiThemeId = get().uiTheme === "blades-dark" ? "blades-light" : "blades-dark";
+    const next: UiThemeId = get().uiTheme === "primer-dark" ? "primer-light" : "primer-dark";
     applyUiTheme(next);
     const meta = getThemeMeta(next);
     set({ uiTheme: next, statusMessage: `테마 변경됨: ${meta.name}` });

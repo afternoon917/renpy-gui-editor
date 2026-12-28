@@ -188,7 +188,7 @@ export function SettingsModal() {
 
           {settingsTab === "theme" && (
             <div id="settings-panel-theme" role="tabpanel" aria-labelledby="settings-tab-theme" className="space-y-3">
-              <p className="ui-muted">처음 실행하면 시스템 설정에 맞춰 Blades 라이트 또는 다크를 사용합니다.</p>
+              <p className="ui-muted">처음 실행하면 시스템 설정에 맞춰 Primer 라이트 또는 다크를 사용합니다.</p>
               <div role="radiogroup" aria-label="UI 디자인 테마 목록" className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {UI_THEMES.map((t, idx) => {
                   const selected = uiTheme === t.id;

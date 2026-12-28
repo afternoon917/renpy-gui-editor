@@ -41,15 +41,15 @@ importers:
       '@material-symbols/svg-400':
         specifier: ^0.51.0
         version: 0.51.0
+      '@primer/primitives':
+        specifier: ^11.10.1
+        version: 11.10.1
       '@spectrum-web-components/styles':
         specifier: 1.12.6
         version: 1.12.6
       '@spiritov/ds.css':
         specifier: ^2.7.4
         version: 2.7.4
-      '@sveti/blades':
-        specifier: ^3.1.6
-        version: 3.1.6
       '@tauri-apps/api':
         specifier: ^2.4.0
         version: 2.13.0
@@ -440,6 +440,9 @@ packages:
     resolution: {integrity: sha512-oGB+UxlgWcgQkgwo8GcEGwemoTFt3FIO9ababBmaGwXIoBKZ+GTy0pP185beGg7Llih/NSHSV2XAs1lnznocSg==}
     engines: {node: '>= 8'}
 
+  '@primer/primitives@11.10.1':
+    resolution: {integrity: sha512-JY18zbxWucJx0xbUlVjYl1fER2jRadMhZPkbHada2fbNicnjdkEWtuoilIPbEYE7qFc+kqWpO8mGoYPyexVbvw==}
+
   '@rolldown/pluginutils@1.0.0-beta.27':
     resolution: {integrity: sha512-+d0F4MKMCbeVUJwG96uQ4SgAznZNSq93I3V+9NHA4OpvqG8mRCpGdKmK8l/dl02h2CCDHwW2FqilnTyDcAnqjA==}
 
@@ -594,9 +597,6 @@ packages:
 
   '@spiritov/ds.css@2.7.4':
     resolution: {integrity: sha512-R3jKswE1pLoc8iI2wez5hdCJ4hf8ZSynkuyI4fKimMR20pYZdLLGaYFnrfIBWIsDz21683SAg4qnCNPFF5wS+w==}
-
-  '@sveti/blades@3.1.6':
-    resolution: {integrity: sha512-o3Wo1NmobV+nb5Civ26ciMt9I/o+XJReduV6puWznaHtVSB3BQQSSpo96zdYSxAPChDwZPvY6TZ7hmYuoS8pxg==}
 
   '@tauri-apps/api@2.13.0':
     resolution: {integrity: sha512-O0uLpOZcFxbHMtkSv8sE6WNTuoUu4pOHtKQn0R6GPAFNJaOgaFa+LrR3emw1jRWA9ebVC8PZUS3Q2p881yFNrA==}
@@ -1727,6 +1727,8 @@ snapshots:
       '@nodelib/fs.scandir': 2.1.5
       fastq: 1.20.5
 
+  '@primer/primitives@11.10.1': {}
+
   '@rolldown/pluginutils@1.0.0-beta.27': {}
 
   '@rollup/rollup-android-arm-eabi@4.71.1':
@@ -1817,8 +1819,6 @@ snapshots:
       lit: 3.3.3
 
   '@spiritov/ds.css@2.7.4': {}
-
-  '@sveti/blades@3.1.6': {}
 
   '@tauri-apps/api@2.13.0': {}
 

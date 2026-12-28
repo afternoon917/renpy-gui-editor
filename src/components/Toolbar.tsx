@@ -513,7 +513,7 @@ export function Toolbar() {
             type="button"
             className="win98-btn-compact !min-h-[24px] !px-1.5"
             onClick={toggleLightDark}
-            aria-label="Blades 라이트 및 다크 전환"
+            aria-label="Primer 라이트 및 다크 전환"
             title={`라이트/다크 전환 (현재: ${themeMeta.shortName})`}
           >
             <SilkIcon name="contrast" size={13} />

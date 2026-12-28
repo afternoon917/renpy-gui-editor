@@ -1,7 +1,7 @@
 /* ============================================================================
    Ren'Py Studio — Multi-Theme Skins
-   1. blades-light  (@sveti/blades, MIT) — Default Light
-   2. blades-dark   (@sveti/blades, MIT) — Default Dark
+   1. primer-light  (GitHub Primer CSS / @primer/primitives, MIT) — Default Light
+   2. primer-dark   (GitHub Primer CSS / @primer/primitives, MIT) — Default Dark
    3. win7          (7.css, MIT)
    4. win98         (98.css, MIT)
    5. psone         (PSone.css, MIT — offline styling)
@@ -10,130 +10,209 @@
    8. spectrum      (@spectrum-web-components/styles, Apache-2.0)
    ============================================================================ */
 
-/* 1. Blades CSS — Light (Default) */
-:root[data-ui-theme="blades-light"] {
-  --ui-bg: #eef1f5;
-  --ui-surface: #f8fafc;
-  --ui-surface-alt: #ffffff;
-  --ui-inset-bg: #ffffff;
-  --ui-well-bg: #e7ecf2;
-  --ui-text: var(--pico-color, #23262c);
-  --ui-text-muted: var(--pico-muted-color, #5c6574);
-  --ui-border: var(--pico-muted-border-color, #d8dee9);
-  --ui-border-strong: #b4bece;
-  --ui-accent: var(--pico-primary-background, #0172ad);
-  --ui-accent-hover: #015887;
-  --ui-accent-text: #ffffff;
-  --ui-selection-bg: #0172ad;
-  --ui-selection-text: #ffffff;
-  --ui-titlebar-bg: linear-gradient(90deg, #0172ad, #0284c7);
-  --ui-titlebar-text: #ffffff;
-  --ui-subbar-bg: #e6ebf2;
-  --ui-subbar-text: #1f2937;
-  --ui-tip-bg: #fef9c3;
-  --ui-tip-text: #423600;
-  --ui-tip-border: #d9be52;
-  --ui-hover-bg: #e6eef7;
-  --ui-radius: 6px;
-  --ui-radius-sm: 4px;
-  --ui-font: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
-  --ui-code-bg: #ffffff;
-  --ui-code-text: #1e293b;
-  --ui-code-gutter-bg: #f1f5f9;
-  --ui-code-gutter-text: #64748b;
-  --ui-code-active-line: #e8f4fd;
-  --ui-code-active-gutter: #d3ebfb;
-  --ui-code-selection: #0172ad2e;
-  --ui-btn-bg: #ffffff;
-  --ui-btn-hover-bg: #e8f3fb;
-  --ui-btn-active-bg: #d4e8f7;
-  --ui-btn-text: #1e293b;
-  --ui-btn-border: #c6d0de;
-  --ui-badge-bg: #eff3f8;
-  --ui-badge-border: #cbd5e1;
-  --ui-graph-bg: #edf1f6;
-  --ui-graph-dot: #cbd5e1;
-  --ui-graph-minimap-bg: #f8fafc;
-  --ui-graph-minimap-mask: rgba(1, 114, 173, 0.14);
+/* 1. GitHub Primer CSS — Light (Default) */
+:root[data-ui-theme="primer-light"] {
+  --ui-bg: var(--bgColor-muted, #f6f8fa);
+  --ui-surface: var(--bgColor-default, #ffffff);
+  --ui-surface-alt: var(--bgColor-muted, #f6f8fa);
+  --ui-inset-bg: var(--bgColor-default, #ffffff);
+  --ui-well-bg: var(--bgColor-neutral-muted, #eff2f5);
+  --ui-text: var(--fgColor-default, #1f2328);
+  --ui-text-muted: var(--fgColor-muted, #59636e);
+  --ui-border: var(--borderColor-default, #d1d9e0);
+  --ui-border-strong: var(--borderColor-emphasis, #818b98);
+  --ui-accent: var(--fgColor-accent, #0969da);
+  --ui-accent-hover: var(--bgColor-accent-emphasis, #0969da);
+  --ui-accent-text: var(--fgColor-onEmphasis, #ffffff);
+  --ui-focus-ring: var(--focus-outlineColor, #0969da);
+  --ui-selection-bg: var(--bgColor-accent-emphasis, #0969da);
+  --ui-selection-text: var(--fgColor-onEmphasis, #ffffff);
+  --ui-titlebar-bg: var(--bgColor-muted, #f6f8fa);
+  --ui-titlebar-text: var(--fgColor-default, #1f2328);
+  --ui-subbar-bg: var(--bgColor-muted, #f6f8fa);
+  --ui-subbar-text: var(--fgColor-default, #1f2328);
+  --ui-tip-bg: var(--bgColor-attention-muted, #fff8c5);
+  --ui-tip-text: var(--fgColor-default, #1f2328);
+  --ui-tip-border: var(--borderColor-attention-muted, #d4a72c66);
+  --ui-hover-bg: var(--bgColor-neutral-muted, #eff2f5);
+  --ui-radius: var(--borderRadius-medium, 6px);
+  --ui-radius-sm: var(--borderRadius-medium, 6px);
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", "Malgun Gothic", Helvetica, Arial, sans-serif;
+  --ui-danger: var(--fgColor-danger, #d1242f);
+  --ui-success: var(--fgColor-success, #1a7f37);
+  --ui-warning: var(--fgColor-attention, #9a6700);
+  --ui-code-bg: var(--codeMirror-bgColor, #ffffff);
+  --ui-code-text: var(--codeMirror-fgColor, #1f2328);
+  --ui-code-gutter-bg: var(--codeMirror-gutters-bgColor, #ffffff);
+  --ui-code-gutter-text: var(--codeMirror-lineNumber-fgColor, #59636e);
+  --ui-code-active-line: var(--codeMirror-activeline-bgColor, #f6f8fa);
+  --ui-code-active-gutter: var(--bgColor-accent-muted, #ddf4ff);
+  --ui-code-selection: var(--codeMirror-selection-bgColor, #54aeff66);
+  --ui-panel-shadow: none;
+  --ui-raised-shadow: none;
+  --ui-inset-shadow: none;
+  --ui-modal-shadow: var(--shadow-floating-large, 0 8px 24px rgba(140, 149, 159, 0.25));
+  --ui-btn-bg: var(--button-default-bgColor-rest, #f6f8fa);
+  --ui-btn-hover-bg: var(--button-default-bgColor-hover, #eff2f5);
+  --ui-btn-active-bg: var(--button-default-bgColor-active, #e6eaef);
+  --ui-btn-text: var(--button-default-fgColor-rest, #25292e);
+  --ui-btn-border: var(--button-default-borderColor-rest, #d1d9e0);
+  --ui-btn-shadow: var(--button-default-shadow-resting, 0 1px 0 rgba(31, 35, 40, 0.04));
+  --ui-badge-bg: var(--bgColor-neutral-muted, #eff2f5);
+  --ui-badge-border: var(--borderColor-default, #d1d9e0);
+  --ui-graph-bg: var(--bgColor-muted, #f6f8fa);
+  --ui-graph-dot: var(--borderColor-default, #d1d9e0);
+  --ui-graph-minimap-bg: var(--bgColor-default, #ffffff);
+  --ui-graph-minimap-mask: rgba(9, 105, 218, 0.12);
+  --ui-kbd-bg: var(--bgColor-muted, #f6f8fa);
+  --ui-kbd-text: var(--fgColor-default, #1f2328);
 }
 
-/* 2. Blades CSS — Dark (Default Dark) */
-:root[data-ui-theme="blades-dark"] {
-  --ui-bg: #0c1017;
-  --ui-surface: #141923;
-  --ui-surface-alt: #1b2230;
-  --ui-inset-bg: #10151e;
-  --ui-well-bg: #1d2534;
-  --ui-text: #e2e8f0;
-  --ui-text-muted: #8b96a8;
-  --ui-border: #283244;
-  --ui-border-strong: #3b4962;
-  --ui-accent: #01aaff;
-  --ui-accent-hover: #38bdf8;
-  --ui-accent-text: #04131c;
-  --ui-focus-ring: #38bdf8;
-  --ui-selection-bg: #0172ad;
-  --ui-selection-text: #ffffff;
-  --ui-titlebar-bg: linear-gradient(90deg, #0d2236, #015f92);
-  --ui-titlebar-text: #f1f5f9;
-  --ui-subbar-bg: #1b2331;
-  --ui-subbar-text: #cbd5e1;
-  --ui-tip-bg: #232a38;
-  --ui-tip-text: #fde68a;
-  --ui-tip-border: #4a5568;
-  --ui-hover-bg: #222d40;
-  --ui-radius: 6px;
-  --ui-radius-sm: 4px;
-  --ui-font: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
-  --ui-danger: #f87171;
-  --ui-success: #4ade80;
-  --ui-warning: #fbbf24;
-  --ui-code-bg: #0f141d;
-  --ui-code-text: #e2e8f0;
-  --ui-code-gutter-bg: #151b26;
-  --ui-code-gutter-text: #64748b;
-  --ui-code-active-line: #1a2738;
-  --ui-code-active-gutter: #20344d;
-  --ui-code-selection: #01aaff40;
-  --ui-panel-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-  --ui-raised-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  --ui-inset-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.45);
-  --ui-modal-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
-  --ui-btn-bg: #1c2433;
-  --ui-btn-hover-bg: #253349;
-  --ui-btn-active-bg: #0d4b73;
-  --ui-btn-text: #e2e8f0;
-  --ui-btn-border: #334155;
-  --ui-btn-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --ui-badge-purple: #d8b4fe;
-  --ui-badge-green: #86efac;
-  --ui-badge-blue: #93c5fd;
-  --ui-badge-amber: #fde047;
-  --ui-badge-pink: #f9a8d4;
-  --ui-badge-orange: #fdba74;
-  --ui-badge-red: #fca5a5;
-  --ui-badge-teal: #5eead4;
-  --ui-badge-bg: #1e2636;
-  --ui-badge-border: #334155;
-  --ui-graph-bg: #0f141d;
-  --ui-graph-dot: #263144;
-  --ui-graph-minimap-bg: #151c27;
-  --ui-graph-minimap-mask: rgba(1, 170, 255, 0.14);
-  --ui-checker-a: #1e2430;
-  --ui-checker-b: #2c3545;
-  --ui-kbd-bg: #1f2937;
-  --ui-kbd-text: #fde68a;
+/* 2. GitHub Primer CSS — Dark (Default Dark) */
+:root[data-ui-theme="primer-dark"] {
+  --ui-bg: var(--bgColor-inset, #010409);
+  --ui-surface: var(--bgColor-default, #0d1117);
+  --ui-surface-alt: var(--bgColor-muted, #151b23);
+  --ui-inset-bg: var(--bgColor-default, #0d1117);
+  --ui-well-bg: var(--bgColor-muted, #151b23);
+  --ui-text: var(--fgColor-default, #f0f6fc);
+  --ui-text-muted: var(--fgColor-muted, #9198a1);
+  --ui-border: var(--borderColor-default, #3d444d);
+  --ui-border-strong: var(--borderColor-emphasis, #656c76);
+  --ui-accent: var(--fgColor-accent, #4493f8);
+  --ui-accent-hover: #6cb6ff;
+  --ui-accent-text: var(--fgColor-onEmphasis, #ffffff);
+  --ui-focus-ring: var(--focus-outlineColor, #1f6feb);
+  --ui-selection-bg: var(--bgColor-accent-emphasis, #1f6feb);
+  --ui-selection-text: var(--fgColor-onEmphasis, #ffffff);
+  --ui-titlebar-bg: var(--bgColor-muted, #151b23);
+  --ui-titlebar-text: var(--fgColor-default, #f0f6fc);
+  --ui-subbar-bg: var(--bgColor-muted, #151b23);
+  --ui-subbar-text: var(--fgColor-default, #f0f6fc);
+  --ui-tip-bg: var(--bgColor-attention-muted, #bb800926);
+  --ui-tip-text: #f0c674;
+  --ui-tip-border: var(--borderColor-attention-muted, #bb800966);
+  --ui-hover-bg: var(--bgColor-neutral-muted, #656c7633);
+  --ui-radius: var(--borderRadius-medium, 6px);
+  --ui-radius-sm: var(--borderRadius-medium, 6px);
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", "Malgun Gothic", Helvetica, Arial, sans-serif;
+  --ui-danger: var(--fgColor-danger, #f85149);
+  --ui-success: var(--fgColor-success, #3fb950);
+  --ui-warning: var(--fgColor-attention, #d29922);
+  --ui-code-bg: var(--codeMirror-bgColor, #0d1117);
+  --ui-code-text: var(--codeMirror-fgColor, #f0f6fc);
+  --ui-code-gutter-bg: var(--codeMirror-gutters-bgColor, #0d1117);
+  --ui-code-gutter-text: var(--codeMirror-lineNumber-fgColor, #9198a1);
+  --ui-code-active-line: var(--codeMirror-activeline-bgColor, #151b23);
+  --ui-code-active-gutter: var(--bgColor-accent-muted, #388bfd1a);
+  --ui-code-selection: var(--codeMirror-selection-bgColor, #388bfd55);
+  --ui-panel-shadow: none;
+  --ui-raised-shadow: none;
+  --ui-inset-shadow: none;
+  --ui-modal-shadow: var(--shadow-floating-large, 0 16px 32px rgba(1, 4, 9, 0.85));
+  --ui-btn-bg: var(--button-default-bgColor-rest, #212830);
+  --ui-btn-hover-bg: var(--button-default-bgColor-hover, #262c36);
+  --ui-btn-active-bg: var(--button-default-bgColor-active, #2a313c);
+  --ui-btn-text: var(--button-default-fgColor-rest, #f0f6fc);
+  --ui-btn-border: var(--button-default-borderColor-rest, #3d444d);
+  --ui-btn-shadow: none;
+  --ui-badge-purple: #d2a8ff;
+  --ui-badge-green: #56d364;
+  --ui-badge-blue: #79c0ff;
+  --ui-badge-amber: #e3b341;
+  --ui-badge-pink: #ff9bce;
+  --ui-badge-orange: #ffa657;
+  --ui-badge-red: #ff7b72;
+  --ui-badge-teal: #56d4dd;
+  --ui-badge-bg: var(--bgColor-muted, #151b23);
+  --ui-badge-border: var(--borderColor-default, #3d444d);
+  --ui-graph-bg: var(--bgColor-default, #0d1117);
+  --ui-graph-dot: var(--borderColor-muted, #3d444db3);
+  --ui-graph-minimap-bg: var(--bgColor-muted, #151b23);
+  --ui-graph-minimap-mask: rgba(68, 147, 248, 0.16);
+  --ui-checker-a: #151b23;
+  --ui-checker-b: #212830;
+  --ui-kbd-bg: var(--bgColor-muted, #151b23);
+  --ui-kbd-text: var(--fgColor-default, #f0f6fc);
 }
 
-:root[data-ui-theme="blades-dark"] button.win98-btn-primary {
-  background: #0172ad;
-  color: #ffffff;
-  border-color: #01aaff;
+/* Primer Signature Box, Primary Button, Active Pane & UnderlineNav Tabs */
+:root[data-ui-theme^="primer-"] :is(.win98-panel, .win98-raised, .win98-inset, .ui-pane-frame) {
+  box-shadow: none;
 }
 
-:root[data-ui-theme="blades-dark"] button.win98-btn-primary:hover:not(:disabled) {
-  background: #0284c7;
-  border-color: #7dd3fc;
+:root[data-ui-theme^="primer-"] .title-bar {
+  background: var(--ui-titlebar-bg);
+  color: var(--ui-titlebar-text);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+:root[data-ui-theme^="primer-"] .title-bar-controls button {
+  color: var(--ui-text-muted);
+  border-color: var(--ui-border);
+  background: transparent;
+}
+
+:root[data-ui-theme^="primer-"] .title-bar-controls button:hover {
+  color: var(--ui-text);
+  background: var(--ui-hover-bg);
+}
+
+:root[data-ui-theme^="primer-"] .ui-pane-frame.is-active-pane > .ui-pane-header {
+  background: var(--ui-titlebar-bg);
+  color: var(--ui-text);
+  box-shadow: inset 0 -2px 0 var(--ui-accent);
+}
+
+:root[data-ui-theme^="primer-"] .ui-pane-frame.is-active-pane > .ui-pane-header .ui-ms-icon {
+  color: var(--ui-accent) !important;
+}
+
+:root[data-ui-theme^="primer-"] button.win98-btn-primary {
+  background: var(--button-primary-bgColor-rest, #1f883d);
+  color: var(--button-primary-fgColor-rest, #ffffff);
+  border-color: var(--button-primary-borderColor-rest, rgba(31, 35, 40, 0.15));
+  font-weight: 600;
+}
+
+:root[data-ui-theme^="primer-"] button.win98-btn-primary:hover:not(:disabled) {
+  background: var(--button-primary-bgColor-hover, #1c8139);
+  border-color: var(--button-primary-borderColor-hover, rgba(31, 35, 40, 0.15));
+}
+
+:root[data-ui-theme="primer-dark"] button.win98-btn-primary {
+  background: var(--button-primary-bgColor-rest, #238636);
+  border-color: var(--button-primary-borderColor-rest, rgba(240, 246, 252, 0.1));
+}
+
+:root[data-ui-theme="primer-dark"] button.win98-btn-primary:hover:not(:disabled) {
+  background: var(--button-primary-bgColor-hover, #29903b);
+}
+
+:root[data-ui-theme^="primer-"] .studio-toolbar [role="tablist"] {
+  gap: 4px;
+}
+
+:root[data-ui-theme^="primer-"] .studio-toolbar [role="tab"] {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--ui-text-muted);
+  box-shadow: none;
+  position: relative;
+}
+
+:root[data-ui-theme^="primer-"] .studio-toolbar [role="tab"]:hover {
+  background: var(--ui-hover-bg);
+  color: var(--ui-text);
+}
+
+:root[data-ui-theme^="primer-"] .studio-toolbar [role="tab"][aria-selected="true"] {
+  background: transparent;
+  color: var(--ui-text);
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--underlineNav-borderColor-active, #fd8c73);
+  border-radius: 6px 6px 0 0;
 }
 
 /* 3. Windows 98 (98.css) */

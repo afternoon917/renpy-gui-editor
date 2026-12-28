@@ -202,14 +202,14 @@ describe("renpyParser lossless round-trip & analysis", () => {
   });
 });
 
-import { getThemeMeta, isValidThemeId, UI_THEMES } from "./themes";
+import { getThemeMeta, isValidThemeId, loadSavedThemeId, THEME_STORAGE_KEY, UI_THEMES } from "./themes";
 
 describe("UI theme registry", () => {
-  it("registers all 8 themes in gallery order with Blades Light/Dark as default", () => {
+  it("registers all 8 themes in gallery order with Primer Light/Dark as default", () => {
     const ids = UI_THEMES.map((t) => t.id);
     expect(ids).toEqual([
-      "blades-light",
-      "blades-dark",
+      "primer-light",
+      "primer-dark",
       "spectrum",
       "paper",
       "win7",
@@ -217,13 +217,36 @@ describe("UI theme registry", () => {
       "psone",
       "ds",
     ]);
-    expect(getThemeMeta("blades-light").isDefault).toBe(true);
-    expect(getThemeMeta("blades-dark").isDefault).toBe(true);
-    expect(getThemeMeta("blades-dark").isDark).toBe(true);
+    expect(getThemeMeta("primer-light").isDefault).toBe(true);
+    expect(getThemeMeta("primer-dark").isDefault).toBe(true);
+    expect(getThemeMeta("primer-dark").isDark).toBe(true);
     expect(getThemeMeta("psone").isDark).toBe(true);
     expect(isValidThemeId("spectrum")).toBe(true);
     expect(getThemeMeta("spectrum").isDark).toBe(false);
     expect(isValidThemeId("ds")).toBe(true);
+    expect(isValidThemeId("blades-light")).toBe(false);
+    expect(isValidThemeId("blades-dark")).toBe(false);
     expect(isValidThemeId("unknown")).toBe(false);
+  });
+
+  it("migrates legacy saved blades theme IDs to primer", () => {
+    const store = new Map<string, string>();
+    const prev = (globalThis as { localStorage?: Storage }).localStorage;
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v); },
+        removeItem: (k: string) => { store.delete(k); },
+      },
+    });
+    try {
+      store.set(THEME_STORAGE_KEY, "blades-light");
+      expect(loadSavedThemeId()).toBe("primer-light");
+      store.set(THEME_STORAGE_KEY, "blades-dark");
+      expect(loadSavedThemeId()).toBe("primer-dark");
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", { configurable: true, value: prev });
+    }
   });
 });

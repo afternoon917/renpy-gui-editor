@@ -3,73 +3,73 @@
 @tailwind utilities;
 
 :root {
-  /* Semantic default tokens (Blades Light fallback before JS applies saved theme) */
-  --ui-bg: #eef1f5;
-  --ui-surface: #f7f9fc;
-  --ui-surface-alt: #ffffff;
+  /* Semantic default tokens (Primer Light fallback before JS applies saved theme) */
+  --ui-bg: #f6f8fa;
+  --ui-surface: #ffffff;
+  --ui-surface-alt: #f6f8fa;
   --ui-inset-bg: #ffffff;
-  --ui-well-bg: #e7ebf1;
-  --ui-text: #23262c;
-  --ui-text-muted: #5a6270;
-  --ui-border: #cfd6e2;
-  --ui-border-strong: #9aa6b8;
-  --ui-accent: #0172ad;
-  --ui-accent-hover: #015887;
+  --ui-well-bg: #eff2f5;
+  --ui-text: #1f2328;
+  --ui-text-muted: #59636e;
+  --ui-border: #d1d9e0;
+  --ui-border-strong: #818b98;
+  --ui-accent: #0969da;
+  --ui-accent-hover: #0550ae;
   --ui-accent-text: #ffffff;
-  --ui-focus-ring: #0172ad;
-  --ui-selection-bg: #0172ad;
+  --ui-focus-ring: #0969da;
+  --ui-selection-bg: #0969da;
   --ui-selection-text: #ffffff;
-  --ui-titlebar-bg: linear-gradient(90deg, #0172ad, #0284c7);
-  --ui-titlebar-text: #ffffff;
-  --ui-subbar-bg: #e5eaf2;
-  --ui-subbar-text: #1f2937;
-  --ui-tip-bg: #fef9c3;
-  --ui-tip-text: #3f3600;
-  --ui-tip-border: #d4b94c;
-  --ui-hover-bg: #e6ecf5;
-  --ui-radius: 5px;
-  --ui-radius-sm: 4px;
-  --ui-font: system-ui, -apple-system, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  --ui-titlebar-bg: #f6f8fa;
+  --ui-titlebar-text: #1f2328;
+  --ui-subbar-bg: #f6f8fa;
+  --ui-subbar-text: #1f2328;
+  --ui-tip-bg: #fff8c5;
+  --ui-tip-text: #1f2328;
+  --ui-tip-border: #d4a72c66;
+  --ui-hover-bg: #eff2f5;
+  --ui-radius: 6px;
+  --ui-radius-sm: 6px;
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", "Malgun Gothic", Helvetica, Arial, sans-serif;
   --ui-font-mono: ui-monospace, "Cascadia Mono", "Consolas", "D2Coding", monospace;
-  --ui-danger: #c62828;
-  --ui-success: #15803d;
-  --ui-warning: #b45309;
+  --ui-danger: #d1242f;
+  --ui-success: #1a7f37;
+  --ui-warning: #9a6700;
   --ui-code-bg: #ffffff;
-  --ui-code-text: #1f2937;
-  --ui-code-gutter-bg: #f3f5f8;
-  --ui-code-gutter-text: #64748b;
-  --ui-code-active-line: #e8f3ff;
-  --ui-code-active-gutter: #d6e9ff;
-  --ui-code-selection: #0172ad33;
-  --ui-panel-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
-  --ui-raised-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
-  --ui-inset-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
-  --ui-modal-shadow: 0 16px 40px rgba(15, 23, 42, 0.25);
-  --ui-btn-bg: #ffffff;
-  --ui-btn-hover-bg: #eaf2fb;
-  --ui-btn-active-bg: #dce8f5;
-  --ui-btn-text: #1e2430;
-  --ui-btn-border: #c5cedb;
-  --ui-btn-shadow: 0 1px 1px rgba(15, 23, 42, 0.05);
+  --ui-code-text: #1f2328;
+  --ui-code-gutter-bg: #ffffff;
+  --ui-code-gutter-text: #59636e;
+  --ui-code-active-line: #f6f8fa;
+  --ui-code-active-gutter: #ddf4ff;
+  --ui-code-selection: #54aeff66;
+  --ui-panel-shadow: none;
+  --ui-raised-shadow: none;
+  --ui-inset-shadow: none;
+  --ui-modal-shadow: 0 8px 24px rgba(140, 149, 159, 0.25);
+  --ui-btn-bg: #f6f8fa;
+  --ui-btn-hover-bg: #eff2f5;
+  --ui-btn-active-bg: #e6eaef;
+  --ui-btn-text: #25292e;
+  --ui-btn-border: #d1d9e0;
+  --ui-btn-shadow: 0 1px 0 rgba(31, 35, 40, 0.04);
   --ui-badge-purple: #6b21a8;
-  --ui-badge-green: #166534;
-  --ui-badge-blue: #1e40af;
-  --ui-badge-amber: #92400e;
+  --ui-badge-green: #1a7f37;
+  --ui-badge-blue: #0969da;
+  --ui-badge-amber: #9a6700;
   --ui-badge-pink: #9d174d;
   --ui-badge-orange: #9a3412;
-  --ui-badge-red: #991b1b;
+  --ui-badge-red: #d1242f;
   --ui-badge-teal: #115e59;
-  --ui-badge-bg: #eef2f6;
-  --ui-badge-border: #cbd5e1;
-  --ui-graph-bg: #eef2f6;
-  --ui-graph-dot: #cbd5e1;
-  --ui-graph-minimap-bg: #f8fafc;
-  --ui-graph-minimap-mask: rgba(1, 114, 173, 0.12);
-  --ui-preview-bg: #141720;
+  --ui-badge-bg: #eff2f5;
+  --ui-badge-border: #d1d9e0;
+  --ui-graph-bg: #f6f8fa;
+  --ui-graph-dot: #d1d9e0;
+  --ui-graph-minimap-bg: #ffffff;
+  --ui-graph-minimap-mask: rgba(9, 105, 218, 0.12);
+  --ui-preview-bg: #0d1117;
   --ui-checker-a: #ffffff;
   --ui-checker-b: #e2e8f0;
-  --ui-kbd-bg: #f1f5f9;
-  --ui-kbd-text: #1e293b;
+  --ui-kbd-bg: #f6f8fa;
+  --ui-kbd-text: #1f2328;
 }
 
 @layer base {
@@ -880,7 +880,7 @@ button.ui-dock-tab.is-active {
   box-shadow: var(--ui-modal-shadow);
 }
 
-/* Google Material Symbols inline SVG icons (Blades Light/Dark default themes) */
+/* Google Material Symbols inline SVG icons (Primer Light/Dark & Spectrum default themes) */
 .ui-ms-icon {
   display: inline-flex;
   align-items: center;
