@@ -3,6 +3,7 @@ import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { deriveImageSpec } from "../lib/renpyParser";
 import { useEditorStore } from "../store/editorStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
+import { SectionCard } from "./ui/SectionCard";
 
 type LearnTab = "structure" | "syntax" | "guide";
 
@@ -306,27 +307,20 @@ export function LearningHub() {
     <div
       data-pane-region="learn"
       aria-label="초보자 학습 가이드"
-      className="flex-1 flex flex-col min-h-0 bg-[var(--ui-bg)] text-[var(--ui-text)] overflow-hidden p-1.5 gap-1.5"
+      className="flex-1 flex flex-col min-h-0 bg-[var(--ui-canvas-bg)] text-[var(--ui-text)] overflow-hidden"
     >
-      {/* Header window strip */}
-      <div className="win98-panel shrink-0">
-        <div className="win98-titlebar-sm flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5">
-            <SilkIcon name="book_open" size={14} />
-            <span>초보자 학습 가이드 — Ren&apos;Py 구조 &amp; Studio 입문</span>
-          </span>
-          <span className="text-[10px] font-normal opacity-85">사용법 진도 {progressPct}% · The Question</span>
+      {/* Single-row opaque header bar */}
+      <div className="shrink-0 bg-[var(--ui-chrome-bg)] border-b border-[var(--ui-border)] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <SilkIcon name="book_open" size={16} />
+          <div className="min-w-0">
+            <h1 className="text-[12.5px] font-bold leading-tight truncate">학습 가이드</h1>
+            <p className="text-[10.5px] ui-muted leading-tight truncate">Ren&apos;Py 구조·문법·에디터 조작 실습</p>
+          </div>
         </div>
 
-        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-[11px]">
-            <SilkIcon name="help" size={16} />
-            <span>
-              코드를 몰라도 Ren&apos;Py 프로젝트 구조, 핵심 문법, <b>이미지 확대·드래그 추천 삽입·씬 타임라인·단축키</b>를 직접 눌러 보며 배울 수 있습니다.
-            </span>
-          </div>
-
-          <div role="tablist" aria-label="학습 섹션" className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div role="tablist" aria-label="학습 섹션" className="ui-segmented">
             {learnTabs.map(([id, label, icon], idx) => (
               <button
                 key={id}
@@ -351,37 +345,38 @@ export function LearningHub() {
                     tabRefs.current[nextId]?.focus();
                   }
                 }}
-                className={`win98-btn-compact text-[11px] ${tab === id ? "is-active" : ""}`}
+                className={`win98-btn-compact !min-h-[24px] !px-2.5 text-[11px] ${tab === id ? "is-active font-semibold" : ""}`}
               >
                 <SilkIcon name={icon} size={14} />
                 <span>{label}</span>
               </button>
             ))}
           </div>
+
+          <span className="ui-status-pill is-info tabular-nums" title="따라하기 체크리스트 진도 · The Question">
+            진도 {progressPct}%
+          </span>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 px-2">
-        <button type="button" className="win98-btn-compact" disabled={tab === "structure"} onClick={() => setTab(tab === "guide" ? "syntax" : "structure")}>← 이전 단계</button>
-        <progress className="flex-1" value={progressPct} max={100} aria-label="사용법 체크리스트 진도" />
-        <button type="button" className="win98-btn-compact" disabled={tab === "guide"} onClick={() => setTab(tab === "structure" ? "syntax" : "guide")}>다음 단계 →</button>
-      </div>
       <div
         ref={reader}
         id={`learn-panel-${tab}`}
         role="tabpanel"
         aria-labelledby={`learn-tab-${tab}`}
-        className="flex-1 overflow-y-auto win98-inset-gray p-3"
+        className="flex-1 overflow-y-auto bg-[var(--ui-canvas-bg)] p-4"
       >
-        <div className="max-w-6xl mx-auto space-y-3">
+        <div className="max-w-7xl mx-auto space-y-4">
           {tab === "structure" && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Interactive folder tree */}
-              <fieldset className="lg:col-span-5 p-2.5 space-y-2">
-                <legend className="flex items-center gap-1 font-bold text-[11px] px-1">
-                  <SilkIcon name="folder_explore" size={14} />
-                  <span>폴더 / 파일을 클릭 또는 방향키로 탐색</span>
-                </legend>
+              <SectionCard
+                title="프로젝트 폴더 탐색"
+                icon="folder_explore"
+                right={<span className="text-[10.5px] ui-muted">클릭 · 방향키</span>}
+                className="lg:col-span-5"
+                bodyClassName="p-2"
+              >
                 <div
                   role="listbox"
                   aria-label="Ren'Py 프로젝트 구조"
@@ -396,7 +391,7 @@ export function LearningHub() {
                       folderRefs.current[nextId]?.focus();
                     }
                   }}
-                  className="win98-inset bg-[var(--ui-inset-bg)] p-1.5 space-y-0.5"
+                  className="bg-[var(--ui-inset-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] p-1.5 space-y-0.5"
                 >
                   {FOLDER_ENTRIES.map((item) => {
                     const active = item.id === selectedFolderId;
@@ -412,7 +407,7 @@ export function LearningHub() {
                         tabIndex={active ? 0 : -1}
                         onClick={() => setSelectedFolderId(item.id)}
                         style={{ paddingLeft: `${8 + item.depth * 18}px` }}
-                        className={`win98-plain-btn w-full text-left pr-2 py-1 text-[11px] flex items-center justify-between gap-2 rounded-sm ui-focus-inset ${
+                        className={`win98-plain-btn w-full text-left pr-2 py-1.5 text-[11px] flex items-center justify-between gap-2 rounded-sm ui-focus-inset ${
                           active
                             ? "bg-[var(--ui-selection-bg)] text-[var(--ui-selection-text)]"
                             : "text-[var(--ui-text)] ui-row-hover"
@@ -422,182 +417,179 @@ export function LearningHub() {
                           <SilkIcon name={item.isDir ? "folder" : "script_code"} size={14} />
                           <span>{item.path}</span>
                         </span>
-                        <span className={`text-[10px] shrink-0 ${active ? "opacity-90" : "ui-muted"}`}>
+                        <span className={`text-[10.5px] shrink-0 break-keep ${active ? "opacity-90" : "ui-muted"}`}>
                           {item.title}
                         </span>
                       </button>
                     );
                   })}
                 </div>
-              </fieldset>
+              </SectionCard>
 
               {/* Detail panel + interactive image tag converter */}
-              <div className="lg:col-span-7 space-y-3">
-                <div className="win98-panel">
-                  <div className="win98-titlebar-sm flex items-center gap-1.5">
-                    <SilkIcon name={selectedFolder.isDir ? "folder" : "script_code"} size={14} />
-                    <span>
-                      {selectedFolder.path} — {selectedFolder.title}
-                    </span>
+              <div className="lg:col-span-7 space-y-4">
+                <SectionCard
+                  title={`${selectedFolder.path} — ${selectedFolder.title}`}
+                  icon={selectedFolder.isDir ? "folder" : "script_code"}
+                  bodyClassName="p-3 space-y-2.5 text-[11.5px]"
+                >
+                  <p className="leading-relaxed text-[var(--ui-text)] break-keep">{selectedFolder.role}</p>
+
+                  <div className="ui-tip p-2.5 flex items-start gap-2 text-[11px]">
+                    <SilkIcon name="lightbulb" size={14} className="mt-0.5 shrink-0" />
+                    <span className="leading-relaxed break-keep">{selectedFolder.tip}</span>
                   </div>
-                  <div className="p-3 space-y-2.5 text-[11px]">
-                    <p className="leading-relaxed text-[var(--ui-text)]">{selectedFolder.role}</p>
 
-                    <div className="ui-tip p-2 flex items-start gap-2">
-                      <SilkIcon name="lightbulb" size={14} className="mt-0.5" />
-                      <span className="leading-relaxed">{selectedFolder.tip}</span>
-                    </div>
-
-                    <div className="win98-inset bg-[var(--ui-code-bg)] p-2">
-                      <pre className="text-[11px] font-mono text-[var(--ui-accent)] overflow-x-auto leading-relaxed">
-                        {selectedFolder.example}
-                      </pre>
-                    </div>
+                  <div className="bg-[var(--ui-code-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] p-2.5">
+                    <pre className="text-[11px] font-mono text-[var(--ui-accent)] overflow-x-auto leading-relaxed">
+                      {selectedFolder.example}
+                    </pre>
                   </div>
-                </div>
+                </SectionCard>
 
-                <fieldset className="p-2.5 space-y-2">
-                  <legend className="flex items-center gap-1 font-bold text-[11px] px-1">
-                    <SilkIcon name="wand" size={14} />
-                    <span>자동 이미지 태그 변환 체험기</span>
-                  </legend>
-                  <p className="text-[11px] ui-muted">
-                    <code className="ui-code-chip">game/images/</code> 안의 파일 경로를 입력하면 Ren&apos;Py가 자동으로 만드는 이미지 태그와 호출 코드를 바로 확인할 수 있습니다.
+                <SectionCard
+                  title="자동 이미지 태그 변환 체험기"
+                  icon="wand"
+                  bodyClassName="p-3 space-y-2.5"
+                >
+                  <p className="text-[11px] ui-muted break-keep">
+                    <code className="ui-code-chip">game/images/</code> 하위 파일 경로를 입력하면 Ren&apos;Py 이미지 태그와 호출 코드를 바로 보여줍니다
                   </p>
                   <input
                     type="text"
                     value={samplePath}
                     onChange={(e) => setSamplePath(e.target.value)}
-                    className="w-full h-[24px] px-1.5 font-mono text-[11px]"
+                    className="w-full h-[28px] px-2 font-mono text-[11px]"
                     placeholder="images/bg lecturehall.jpg"
                   />
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                    <div className="win98-inset bg-[var(--ui-inset-bg)] p-2">
-                      <div className="text-[10px] ui-muted mb-1 flex items-center gap-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                    <div className="bg-[var(--ui-inset-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] p-2.5">
+                      <div className="text-[10.5px] ui-muted mb-1 flex items-center gap-1">
                         <SilkIcon name="picture" size={12} />
                         <span>배경으로 쓸 때</span>
                       </div>
                       <code className="text-[var(--ui-success)] font-mono font-bold">scene {convertedTag.spec}</code>
                     </div>
-                    <div className="win98-inset bg-[var(--ui-inset-bg)] p-2">
-                      <div className="text-[10px] ui-muted mb-1 flex items-center gap-1">
+                    <div className="bg-[var(--ui-inset-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] p-2.5">
+                      <div className="text-[10.5px] ui-muted mb-1 flex items-center gap-1">
                         <SilkIcon name="user" size={12} />
                         <span>캐릭터로 띄울 때</span>
                       </div>
                       <code className="text-[var(--ui-accent)] font-mono font-bold">show {convertedTag.spec} at center</code>
                     </div>
                   </div>
-                  <div className="text-[11px] ui-muted">
+                  <div className="text-[11px] ui-muted break-keep">
                     인식된 태그: <code className="font-bold text-[var(--ui-text)]">{convertedTag.tag}</code> · 속성:{" "}
                     <code className="font-bold text-[var(--ui-badge-purple)]">[{convertedTag.attrs.join(", ")}]</code>
                   </div>
-                </fieldset>
+                </SectionCard>
               </div>
             </div>
           )}
 
           {tab === "syntax" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {SYNTAX_LESSONS.map((lesson) => (
-                <article key={lesson.id} className="win98-panel flex flex-col">
-                  <div className="win98-titlebar-sm flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5">
-                      <SilkIcon name="page_code" size={14} />
-                      <span>
-                        {lesson.step}. {lesson.title}
-                      </span>
-                    </span>
-                    <span className="ui-tip px-1.5 py-0 text-[10px] font-normal">
-                      {lesson.previewBadge}
+                <SectionCard
+                  key={lesson.id}
+                  title={`${lesson.step}. ${lesson.title}`}
+                  icon="page_code"
+                  right={<span className="ui-status-pill is-neutral">{lesson.previewBadge}</span>}
+                  className="flex flex-col h-full"
+                  bodyClassName="p-3 flex-1 flex flex-col gap-2.5 text-[11px]"
+                >
+                  <p className="text-[var(--ui-text)] leading-relaxed break-keep">{lesson.desc}</p>
+
+                  <div className="bg-[var(--ui-code-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] p-2.5">
+                    <pre className="text-[11px] font-mono text-[var(--ui-accent)] overflow-x-auto leading-relaxed">
+                      {lesson.code}
+                    </pre>
+                  </div>
+
+                  <div className="ui-tip px-2.5 py-2 text-[11px] flex items-start gap-1.5">
+                    <SilkIcon name="accept" size={14} className="mt-0.5 shrink-0" />
+                    <span className="break-keep">
+                      <b>결과:</b> {lesson.previewText}
                     </span>
                   </div>
 
-                  <div className="p-2.5 flex-1 flex flex-col gap-2 text-[11px]">
-                    <p className="text-[var(--ui-text)] leading-relaxed">{lesson.desc}</p>
-
-                    <div className="win98-inset bg-[var(--ui-code-bg)] p-2">
-                      <pre className="text-[11px] font-mono text-[var(--ui-accent)] overflow-x-auto leading-relaxed">
-                        {lesson.code}
-                      </pre>
-                    </div>
-
-                    <div className="ui-tip px-2 py-1.5 text-[11px] flex items-start gap-1.5">
-                      <SilkIcon name="accept" size={14} className="mt-0.5" />
+                  <div className="mt-auto pt-1 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void openFile(lesson.sampleFile, lesson.sampleLine)}
+                      className="win98-btn-compact flex-1 text-[11px]"
+                    >
+                      <SilkIcon name="bullet_go" size={14} />
                       <span>
-                        <b>결과:</b> {lesson.previewText}
+                        샘플에서 보기 ({lesson.sampleFile}:{lesson.sampleLine})
                       </span>
-                    </div>
-
-                    <div className="mt-auto pt-1 flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void openFile(lesson.sampleFile, lesson.sampleLine)}
-                        className="win98-btn-compact flex-1 text-[11px]"
-                      >
-                        <SilkIcon name="bullet_go" size={14} />
-                        <span>
-                          샘플에서 보기 ({lesson.sampleFile}:{lesson.sampleLine})
-                        </span>
-                      </button>
-                      <button type="button" className="win98-btn-compact" onClick={() => void navigator.clipboard.writeText(lesson.code)
-                        .then(() => useEditorStore.getState().setStatus("예시 코드를 복사했습니다."))
-                        .catch(() => useEditorStore.getState().setStatus("복사할 수 없습니다."))}>코드 복사</button>
-                      <button
-                        type="button"
-                        disabled={!activeFile}
-                        onClick={() => {
-                          if (window.confirm(`${activeFile} L${cursorLine} 아래에 예시를 삽입할까요?`)) void insertSnippetAndFocus(lesson.code);
-                        }}
-                        className="win98-btn-compact win98-btn-primary flex-1 text-[11px]"
-                      >
-                        <SilkIcon name="control_play_blue" size={14} />
-                        <span>에디터에 예시 삽입</span>
-                      </button>
-                    </div>
+                    </button>
+                    <button
+                      type="button"
+                      className="win98-btn-compact text-[11px]"
+                      onClick={() =>
+                        void navigator.clipboard
+                          .writeText(lesson.code)
+                          .then(() => useEditorStore.getState().setStatus("예시 코드를 복사했습니다"))
+                          .catch(() => useEditorStore.getState().setStatus("복사할 수 없습니다"))
+                      }
+                    >
+                      코드 복사
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!activeFile}
+                      onClick={() => {
+                        if (window.confirm(`${activeFile} L${cursorLine} 아래에 예시를 삽입할까요?`))
+                          void insertSnippetAndFocus(lesson.code);
+                      }}
+                      className="win98-btn-compact win98-btn-primary flex-1 text-[11px]"
+                    >
+                      <SilkIcon name="control_play_blue" size={14} />
+                      <span>에디터에 예시 삽입</span>
+                    </button>
                   </div>
-                </article>
+                </SectionCard>
               ))}
             </div>
           )}
 
           {tab === "guide" && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               {/* Interactive checklist */}
-              <fieldset className="lg:col-span-7 p-2.5 space-y-2.5">
-                <legend className="flex items-center gap-1 font-bold text-[11px] px-1">
-                  <SilkIcon name="tick" size={14} />
-                  <span>따라하기 체크리스트</span>
-                </legend>
-
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="ui-muted">완료 상태는 브라우저/앱에 자동 저장됩니다.</span>
-                  <span className="font-bold text-[var(--ui-accent)]">
+              <SectionCard
+                title="따라하기 체크리스트"
+                icon="tick"
+                right={
+                  <span className="ui-status-pill is-info tabular-nums">
                     {completedChecklistIds.length} / {CHECKLIST_ITEMS.length} ({progressPct}%)
                   </span>
+                }
+                className="lg:col-span-7"
+                bodyClassName="p-3 space-y-2.5"
+              >
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="ui-muted break-keep">완료 상태는 자동으로 저장됩니다</span>
                 </div>
 
-                {/* Segmented progress bar */}
-                <div className="win98-inset h-[18px] bg-[var(--ui-inset-bg)] p-[2px] flex items-stretch overflow-hidden">
+                {/* Progress bar */}
+                <div className="h-[14px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] p-[2px] overflow-hidden">
                   <div
-                    className="h-full transition-all duration-200"
-                    style={{
-                      width: `${progressPct}%`,
-                      backgroundImage:
-                        "repeating-linear-gradient(90deg, var(--ui-accent) 0px, var(--ui-accent) 8px, transparent 8px, transparent 10px)",
-                    }}
+                    className="h-full rounded-[2px] transition-all duration-200 bg-[var(--ui-accent)]"
+                    style={{ width: `${progressPct}%` }}
                   />
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   {CHECKLIST_ITEMS.map((item) => {
                     const done = completedChecklistIds.includes(item.id);
                     return (
                       <div
                         key={item.id}
-                        className={`p-2 flex items-start gap-2 border rounded-sm ${
+                        className={`p-2.5 flex items-start gap-2.5 border rounded-[var(--ui-radius-sm)] ${
                           done
-                            ? "bg-[var(--ui-well-bg)] border-[var(--ui-border)] opacity-80"
-                            : "bg-[var(--ui-surface-alt)] border-[var(--ui-border)]"
+                            ? "bg-[var(--ui-canvas-bg)] border-[var(--ui-border)] opacity-75"
+                            : "bg-[var(--ui-inset-bg)] border-[var(--ui-border)]"
                         }`}
                       >
                         <div className="mt-0.5 shrink-0 flex items-center">
@@ -610,10 +602,10 @@ export function LearningHub() {
                           <label htmlFor={`chk-${item.id}`} className="!mr-0" aria-label={item.title} />
                         </div>
                         <div className="flex-1 min-w-0 cursor-pointer" onClick={() => toggleChecklistItem(item.id)}>
-                          <div className={`text-[11px] font-bold ${done ? "line-through ui-muted" : "text-[var(--ui-text)]"}`}>
+                          <div className={`text-[11.5px] font-semibold break-keep ${done ? "line-through ui-muted" : "text-[var(--ui-text)]"}`}>
                             {item.title}
                           </div>
-                          <p className="text-[11px] ui-muted mt-0.5 leading-relaxed">{item.detail}</p>
+                          <p className="text-[11px] ui-muted mt-0.5 leading-relaxed break-keep">{item.detail}</p>
                         </div>
                         <button
                           type="button"
@@ -627,62 +619,62 @@ export function LearningHub() {
                     );
                   })}
                 </div>
-              </fieldset>
+              </SectionCard>
 
               {/* Shortcuts & Rust loader guide */}
-              <div className="lg:col-span-5 space-y-3">
-                <fieldset className="p-2.5 space-y-2">
-                  <legend className="flex items-center gap-1 font-bold text-[11px] px-1">
-                    <SilkIcon name="keyboard" size={14} />
-                    <span>단축키 &amp; 클릭 조작</span>
-                  </legend>
-                  <div className="win98-inset bg-[var(--ui-inset-bg)] p-1.5 text-[11px]">
+              <div className="lg:col-span-5 space-y-4">
+                <SectionCard
+                  title="단축키 · 클릭 조작"
+                  icon="keyboard"
+                  bodyClassName="p-2"
+                >
+                  <div className="bg-[var(--ui-inset-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] px-2 py-1 text-[11px]">
                     <table className="w-full border-collapse">
                       <tbody>
                         {[
-                          ["우클릭 (모든 창 / 빈 곳)", "전용 컨텍스트 메뉴 (웹 기본 우클릭 비활성화)"],
-                          ["Ctrl + 마우스 휠 / +/-/0", "전체 UI 배율 조절 (75%–150%, 초기화)"],
-                          ["창 헤더 드래그", "상/하/좌/우 분할 · 중앙 탭 합치기 · Shift+중앙 맞바꾸기"],
-                          ["Ctrl + Shift + M / Esc", "현재 선택 창 최대화 / 원래 크기 복원"],
-                          ["Ctrl + K / Shift+P", "명령 검색 (파일 생성·에셋 추가·프리셋·배율·테마)"],
-                          ["Ctrl + P / G", "빠른 파일·라벨 이동 / 줄 번호 이동"],
-                          ["F6 / Shift + F6", "에디터 창 영역 순환 이동"],
-                          ["←/→ · Shift+←/→ (타임라인)", "이벤트(플래그) 이동 / 1줄 미세 이동"],
+                          ["우클릭 (창·빈 곳)", "전용 컨텍스트 메뉴 (웹 기본 우클릭 비활성화)"],
+                          ["Ctrl + 휠 / +/-/0", "전체 UI 배율 조절 (75%–150%, 초기화)"],
+                          ["창 헤더 드래그", "상·하·좌·우 분할, 중앙 탭 합치기, Shift 맞바꾸기"],
+                          ["Ctrl+Shift+M / Esc", "현재 선택 창 최대화 또는 복원"],
+                          ["Ctrl+K / Shift+P", "명령 검색 (파일 생성·에셋 추가·프리셋·테마)"],
+                          ["Ctrl+P / G", "빠른 파일·라벨 이동 / 줄 번호 이동"],
+                          ["F6 / Shift+F6", "에디터 창 영역 순환 이동"],
+                          ["←/→ · Shift+←/→ (타임라인)", "이벤트 플래그 이동 / 1줄 미세 이동"],
                           ["↑/↓ · S · V · Space (타임라인)", "시각 전환 이동 / 범위 / 필터 / 자동 재생"],
                           ["←/→ · Enter · Z · B (미리보기)", "장면 넘기기 / 대사 편집 / 확대 / 배경 줄"],
                           ["1~4 · / (탐색기)", "스크립트·이미지·오디오·캐릭터 탭 / 검색"],
-                          ["Alt + ↑ / ↓ · Ctrl+D (블록)", "순서 이동 / 복제 (Del 삭제 · Ins 추가)"],
-                          ["Ctrl+Enter · Alt+PgUp/PgDn (속성)", "즉시 반영 / 이전·다음 블록 연속 편집"],
-                          ["Ctrl + F / H / / / M (코드)", "찾기 / 바꾸기 / 주석 / Tab 포커스 모드"],
+                          ["Alt+↑/↓ · Ctrl+D (블록)", "순서 이동 / 복제 (Del 삭제 · Ins 추가)"],
+                          ["Ctrl+Enter · Alt+PgUp/PgDn", "속성 즉시 반영 / 이전·다음 블록 편집"],
+                          ["Ctrl+F / H / / / M (코드)", "찾기 / 바꾸기 / 주석 / Tab 포커스 모드"],
                           ["↑/↓ · Enter · Ctrl+L (콘솔)", "로그 탐색 / 오류 줄 이동 / 비우기"],
-                          ["Ctrl + B / Alt+B / Alt+P / J", "탐색기 / 속성 / 미리보기 / 콘솔 표시/숨기기"],
+                          ["Ctrl+B / Alt+B / Alt+P / J", "탐색기 / 속성 / 미리보기 / 콘솔 표시 토글"],
                           ["F5 / Shift+F5 / Ctrl+Shift+L", "게임 실행 / 중지 / 문법 검사 Lint"],
-                          ["Ctrl + ,", "앱 테마 / 작업 공간 배치 / 엔진 설정"],
+                          ["Ctrl+,", "앱 테마 / 작업 공간 배치 / 엔진 설정"],
                         ].map(([key, desc]) => (
-                          <tr key={key} className="border-b border-[var(--ui-border)] last:border-0">
-                            <td className="py-1 pr-2 whitespace-nowrap">
-                              <kbd className="ui-kbd px-1.5 py-0.5 font-mono text-[10px]">
+                          <tr key={key} className="border-b border-[var(--ui-border)] last:border-0 align-top">
+                            <td className="py-1.5 pr-2 whitespace-nowrap">
+                              <kbd className="ui-kbd font-mono text-[10px]">
                                 {key}
                               </kbd>
                             </td>
-                            <td className="py-1 text-[var(--ui-text)]">{desc}</td>
+                            <td className="py-1.5 text-[var(--ui-text)] leading-snug break-keep">{desc}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
-                </fieldset>
+                </SectionCard>
 
-                <fieldset className="p-2.5 space-y-2">
-                  <legend className="flex items-center gap-1 font-bold text-[11px] px-1">
-                    <SilkIcon name="lightning" size={14} />
-                    <span>Rust 가속 Ren&apos;Py 8.6.2 연결</span>
-                  </legend>
-                  <p className="text-[11px] text-[var(--ui-text)] leading-relaxed">
-                    앞서 제작한 <code className="ui-code-chip">afternoon917/renpy-rust-loader</code>를 상단 <b>엔진 설정</b>에서 지정하면, 게임 실행 시 이미지 바운딩 박스·알파 처리·폴더 스캔을 Rust SIMD로 가속할 수 있습니다.
+                <SectionCard
+                  title="Rust 가속 Ren'Py 8.6.2 연결"
+                  icon="lightning"
+                  bodyClassName="p-3 space-y-2.5"
+                >
+                  <p className="text-[11px] text-[var(--ui-text)] leading-relaxed break-keep">
+                    <code className="ui-code-chip">afternoon917/renpy-rust-loader</code>를 <b>엔진 설정</b>에서 지정하면 이미지 바운딩 박스·알파 처리·폴더 스캔을 Rust SIMD로 가속합니다
                   </p>
-                  <div className="ui-tip p-2 text-[11px]">
-                    툴바의 <b>Rust 가속 / 순정 모드</b> 버튼은 내부적으로 <code>RENPY_RUST_DISABLE</code> 환경 변수를 전환합니다.
+                  <div className="ui-tip p-2 text-[11px] break-keep">
+                    툴바의 <b>Rust 가속 / 순정 모드</b> 전환은 내부적으로 <code className="ui-code-chip">RENPY_RUST_DISABLE</code> 환경 변수를 제어합니다
                   </div>
                   <button
                     type="button"
@@ -692,36 +684,53 @@ export function LearningHub() {
                     <SilkIcon name="cog" size={14} />
                     <span>테마 / 엔진 설정 열기</span>
                   </button>
-                </fieldset>
+                </SectionCard>
 
-                <fieldset className="p-2.5 space-y-1.5">
-                  <legend className="flex items-center gap-1 font-bold text-[11px] px-1">
-                    <SilkIcon name="information" size={14} />
-                    <span>오픈소스 디자인 · 샘플 출처</span>
-                  </legend>
-                  <ul className="text-[11px] ui-muted space-y-1 list-disc pl-4 leading-relaxed">
+                <SectionCard
+                  title="오픈소스 디자인 · 샘플 출처"
+                  icon="information"
+                  bodyClassName="p-3"
+                >
+                  <ul className="text-[11px] ui-muted space-y-1 list-disc pl-4 leading-relaxed break-keep">
                     <li><b>GitHub Primer CSS (@primer/primitives)</b> (MIT) — 기본 라이트/다크 테마</li>
-                    <li><b>@spectrum-web-components/styles</b> (Apache-2.0) — Adobe Spectrum 라이트</li>
+                    <li><b>@spectrum-web-components/styles</b> (Apache-2.0) — Adobe Spectrum 라이트/다크</li>
                     <li><b>Google Material Symbols</b> (Apache-2.0) — Primer · Spectrum 아이콘</li>
-                    <li><b>7.css</b> (MIT) · <b>98.css</b> (MIT) — Windows 7 / 98 테마</li>
-                    <li><b>PSone.css</b> (MIT) · <b>papercss</b> (ISC) · <b>@spiritov/ds.css</b> (ISC)</li>
+                    <li><b>98.css</b> (MIT) — Windows 98 클래식 테마</li>
+                    <li><b>PSone.css</b> (MIT) · <b>papercss</b> (ISC)</li>
                     <li>아이콘 (레트로 테마): <b>FAMFAMFAM Silk Icons</b> (CC BY 2.5, Mark James)</li>
                     <li>기본 샘플: Ren&apos;Py 공식 예제 <b>The Question</b> (Ren&apos;Py 8.6.2)</li>
                   </ul>
-                </fieldset>
+                </SectionCard>
               </div>
             </div>
           )}
 
-          {/* Subtle footer credits visible across all learning tabs */}
-          <div className="win98-inset-gray px-2.5 py-1.5 text-[10px] ui-muted flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5">
+          {/* Bottom step navigation & credits bar */}
+          <div className="bg-[var(--ui-card-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius)] px-3 py-2 flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              className="win98-btn-compact !min-h-[26px] !px-3 text-[11px]"
+              disabled={tab === "structure"}
+              onClick={() => setTab(tab === "guide" ? "syntax" : "structure")}
+            >
+              ← 이전 단계
+            </button>
+
+            <span className="text-[10.5px] ui-muted flex items-center gap-1.5 min-w-0">
               <SilkIcon name="information" size={12} />
-              <span>
-                테마: <b>Primer</b> · <b>Spectrum</b> · <b>7.css</b> · <b>98.css</b> · <b>PSone.css</b> · <b>PaperCSS</b> · <b>ds.css</b> · 아이콘: <b>Material Symbols</b> · <b>famfamfam-silk</b> (CC BY 2.5) · 샘플: <b>The Question</b>
+              <span className="truncate">
+                Primer · Spectrum · Material Symbols · 98.css · PSone · PaperCSS · The Question
               </span>
             </span>
-            <span>Ren&apos;Py Studio</span>
+
+            <button
+              type="button"
+              className="win98-btn-compact win98-btn-primary !min-h-[26px] !px-3 text-[11px]"
+              disabled={tab === "guide"}
+              onClick={() => setTab(tab === "structure" ? "syntax" : "guide")}
+            >
+              다음 단계 →
+            </button>
           </div>
         </div>
       </div>

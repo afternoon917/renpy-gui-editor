@@ -10,6 +10,7 @@ import {
 } from "../lib/guiDesign";
 import { renderOverlayCanvas, motifBackground, base64ToBytes, cropMockupToSlotImage, renderAllGuiSkinPngs } from "../lib/guiSkinRenderer";
 import { useEditorStore } from "../store/editorStore";
+import { useBench } from "../store/workbench";
 import type {
   GeneratedGuiAsset,
   GuiBackgroundSpec,
@@ -359,10 +360,10 @@ export function GuiStagePreview({
   const activeSliceAsset = assets.find((a) => a.slotId === slicingSlot);
 
   return (
-    <div className="flex flex-col h-full min-h-0 bg-[var(--ui-bg)]">
-      {/* Top 5-screen tabs + controls */}
-      <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
-        <div role="tablist" aria-label="GUI 미리보기 화면" className="flex flex-wrap items-center gap-1">
+    <div className="flex flex-col h-full min-h-0 bg-[var(--ui-canvas-bg)]">
+      {/* Top 5-screen tabs + scene controls */}
+      <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-chrome-bg)]">
+        <div role="tablist" aria-label="GUI 미리보기 화면" className="ui-segmented">
           {screenTabs.map((t) => (
             <button
               key={t.id}
@@ -370,7 +371,7 @@ export function GuiStagePreview({
               role="tab"
               aria-selected={screen === t.id}
               onClick={() => onScreenChange(t.id)}
-              className={`win98-btn-compact !min-h-[24px] !px-2 text-[11px] ${screen === t.id ? "is-active text-[var(--ui-accent)] font-bold" : ""}`}
+              className="text-[11px]"
             >
               {t.label}
             </button>
@@ -378,28 +379,49 @@ export function GuiStagePreview({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 ml-auto text-[10.5px]">
-          {screen === "dialogue" && <span
-            className={`px-1.5 py-0.5 rounded font-mono border ${
-              contrast.grade === "AAA"
-                ? "border-emerald-500/50 text-emerald-600 dark:text-emerald-300 bg-emerald-500/10"
-                : contrast.grade === "AA"
-                  ? "border-sky-500/50 text-sky-600 dark:text-sky-300 bg-sky-500/10"
-                  : "border-amber-500/60 text-amber-700 dark:text-amber-300 bg-amber-500/15"
-            }`}
-            title="대사 텍스트와 대사창 배경 간 WCAG 2.1 명도 대비율"
-          >
-            대사 대비 {contrast.ratio}:1 ({contrast.grade})
-          </span>}
+          {screen === "dialogue" && (
+            <span
+              className={`ui-status-pill font-mono ${
+                contrast.grade === "AAA"
+                  ? "is-ok"
+                  : contrast.grade === "AA"
+                    ? "is-info"
+                    : "is-warn"
+              }`}
+              title="대사 텍스트와 대사창 배경 간 WCAG 2.1 명도 대비율"
+            >
+              대사 대비 {contrast.ratio}:1 · {contrast.grade}
+            </span>
+          )}
 
           {screen !== "assets" && (
             <>
-              {screen === "dialogue" && <button className="win98-btn-compact" aria-pressed={showToast} onClick={() => setShowToast(!showToast)}>{showToast ? "알림 숨기기" : "알림 보기"}</button>}
-              {screen === "choice" && <button className="win98-btn-compact" aria-pressed={focusChoice} onClick={() => setFocusChoice(!focusChoice)}>{focusChoice ? "기본 보기" : "강조 상태 보기"}</button>}
+              <span className="ui-divider-v" aria-hidden="true" />
+              {screen === "dialogue" && (
+                <button
+                  type="button"
+                  className={`win98-btn-compact ${showToast ? "is-active" : ""}`}
+                  aria-pressed={showToast}
+                  onClick={() => setShowToast(!showToast)}
+                >
+                  {showToast ? "알림 숨기기" : "알림 보기"}
+                </button>
+              )}
+              {screen === "choice" && (
+                <button
+                  type="button"
+                  className={`win98-btn-compact ${focusChoice ? "is-active" : ""}`}
+                  aria-pressed={focusChoice}
+                  onClick={() => setFocusChoice(!focusChoice)}
+                >
+                  {focusChoice ? "기본 보기" : "강조 상태 보기"}
+                </button>
+              )}
               <select
                 aria-label="미리보기 배경 모드"
                 value={bgMode}
                 onChange={(e) => setBgMode(e.target.value as GuiBgMode)}
-                className="px-1.5 py-0.5 text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
+                className="h-[24px] px-2 text-[11px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
               >
                 <option value="scene">현재 씬</option>
                 <option value="night">어두운 밤</option>
@@ -407,9 +429,6 @@ export function GuiStagePreview({
                 <option value="checker">투명 격자</option>
               </select>
 
-              <button className="win98-btn-compact" aria-label="축소" onClick={()=>{setZoom(Math.max(1,zoom-.25));setPan({x:0,y:0})}}>−</button>
-              <button className="win98-btn-compact" title="화면 맞춤" onClick={()=>{setZoom(1);setPan({x:0,y:0})}}>{zoom===1?"맞춤":Math.round(zoom*100)+"%"}</button>
-              <button className="win98-btn-compact" aria-label="확대" onClick={()=>setZoom(Math.min(4,zoom+.25))}>+</button>
               <input
                 ref={mockupInputRef}
                 type="file"
@@ -422,11 +441,11 @@ export function GuiStagePreview({
               />
               <button
                 type="button"
-                className="win98-btn-compact !min-h-[22px] !px-1.5 text-[10.5px]"
+                className="win98-btn-compact !min-h-[24px] !px-2 text-[11px]"
                 onClick={() => mockupInputRef.current?.click()}
-                title="외부 툴에서 그린 16:9 시안 PNG를 반투명 트레이싱 가이드로 겹쳐 봅니다"
+                title="외부 시안 PNG를 반투명 트레이싱 가이드로 겹쳐 봅니다"
               >
-                <SilkIcon name="image" size={11} />
+                <SilkIcon name="image" size={12} />
                 <span>참고 이미지</span>
               </button>
             </>
@@ -580,8 +599,37 @@ export function GuiStagePreview({
           </div>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-3 overflow-hidden" style={{containerType: "size"}}>
-          <div className="w-full space-y-1.5" style={{maxWidth: `max(180px, calc((100cqh - 40px) * ${W / H}))`}}>
+        <div
+          className="relative flex-1 min-h-0 flex flex-col items-center justify-center pt-12 pb-12 px-4 overflow-hidden bg-[var(--ui-canvas-bg)]"
+          style={{ containerType: "size" }}
+        >
+          {/* Floating opaque top-left canvas tool selector */}
+          <div className="absolute top-2.5 left-2.5 z-30 ui-hud-pill !p-1">
+            <div role="group" aria-label="캔버스 조작 모드" className="ui-segmented !border-0">
+              <button
+                type="button"
+                className="!min-h-[24px] !px-2.5 text-[11px]"
+                aria-pressed={!dragEnabled}
+                onClick={() => useBench.setState({ editing: false })}
+                title="탐색: 요소를 클릭해 속성 확인 · 확대 시 드래그로 화면 이동"
+              >
+                <SilkIcon name="pointer" size={13} />
+                <span>탐색</span>
+              </button>
+              <button
+                type="button"
+                className="!min-h-[24px] !px-2.5 text-[11px]"
+                aria-pressed={dragEnabled}
+                onClick={() => useBench.setState({ editing: true })}
+                title="편집: 캔버스에서 직접 드래그·방향키로 위치 조정"
+              >
+                <SilkIcon name="move" size={13} />
+                <span>편집</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="w-full" style={{ maxWidth: `max(180px, calc((100cqh - 104px) * ${W / H}))` }}>
             <div
               ref={stageRef}
               onPointerMove={onStagePointerMove}
@@ -601,7 +649,7 @@ export function GuiStagePreview({
                 onUpdateSpec(()=>result.next)
               }}
               style={{aspectRatio: W / H, touchAction: dragEnabled||zoom>1 ? "none" : "auto", transform:"translate("+pan.x+"px,"+pan.y+"px) scale("+zoom+")",cursor:zoom>1?"grab":undefined}}
-              className="relative w-full overflow-hidden shadow-xl border border-[var(--ui-border-strong)] select-none"
+              className="relative w-full overflow-hidden shadow-[0_10px_28px_rgba(15,23,42,0.28)] border border-[var(--ui-border-strong)] select-none"
             >
               {renderStageBg()}
               {dragInfo&&<div className="absolute inset-0 z-40 pointer-events-none border border-dashed border-cyan-300"><i className="absolute inset-y-0 left-1/2 border-l border-dashed border-cyan-300"/><i className="absolute inset-x-0 top-1/2 border-t border-dashed border-cyan-300"/></div>}
@@ -977,16 +1025,54 @@ export function GuiStagePreview({
 
               {/* Drag coordinate readout */}
               {dragInfo && (
-                <div className="absolute top-2 right-2 px-2 py-1 rounded bg-black/80 text-cyan-200 font-mono text-[11px] z-50 border border-cyan-400/50">
+                <div className="absolute top-2.5 right-2.5 z-40 ui-hud-pill px-2.5 py-1 font-mono text-[11px] tabular-nums text-[var(--ui-accent)]">
                   {dragInfo}
                 </div>
               )}
             </div>
+          </div>
 
-            <div className="flex items-center justify-between text-[10.5px] ui-muted px-0.5">
-              <span>
-                {zoom>1?"빈 곳을 끌어 화면을 이동하세요.":"요소를 누르면 속성이 열립니다."} {dragEnabled && "드래그 또는 방향키로 조정 · Shift 10px · Esc 취소"}
-              </span>
+          {/* Floating opaque bottom HUD row */}
+          <div className="absolute inset-x-3 bottom-2.5 z-30 flex items-center justify-between gap-2 pointer-events-none">
+            <span className="pointer-events-auto ui-hud-pill px-2.5 py-1 text-[11px] text-[var(--ui-text-muted)] truncate max-w-[70%]">
+              {zoom > 1
+                ? "빈 곳을 끌어 화면 이동"
+                : dragEnabled
+                  ? "드래그·방향키로 위치 조정 · Shift 10px · Esc 취소"
+                  : "요소를 클릭해 속성 확인"}
+            </span>
+
+            <div className="pointer-events-auto ui-hud-pill p-0.5 gap-0.5 shrink-0">
+              <button
+                type="button"
+                className="win98-btn-compact !min-h-[22px] !min-w-[24px] !px-1.5 text-[12px]"
+                aria-label="축소"
+                onClick={() => {
+                  setZoom(Math.max(1, zoom - 0.25));
+                  setPan({ x: 0, y: 0 });
+                }}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                className="win98-btn-compact !min-h-[22px] !px-2 text-[11px] font-mono tabular-nums"
+                title="화면 맞춤"
+                onClick={() => {
+                  setZoom(1);
+                  setPan({ x: 0, y: 0 });
+                }}
+              >
+                {zoom === 1 ? "맞춤" : `${Math.round(zoom * 100)}%`}
+              </button>
+              <button
+                type="button"
+                className="win98-btn-compact !min-h-[22px] !min-w-[24px] !px-1.5 text-[12px]"
+                aria-label="확대"
+                onClick={() => setZoom(Math.min(4, zoom + 0.25))}
+              >
+                +
+              </button>
             </div>
           </div>
         </div>

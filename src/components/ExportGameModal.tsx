@@ -16,6 +16,7 @@ import type {
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
+import { SectionCard } from "./ui/SectionCard";
 
 const DESKTOP_TARGETS = [
   { id: "pc", label: "Windows + Linux (pc)", desc: "표준 PC 통합 .zip (권장)" },
@@ -380,32 +381,17 @@ export function ExportGameModal() {
               )}
 
               {/* SDK Detection */}
-              <fieldset className="p-2.5 space-y-2 border border-[var(--ui-border)] rounded-sm">
-                <legend className="px-1 font-bold text-[var(--ui-accent)]">배포용 Ren&apos;Py SDK 상태</legend>
+              <SectionCard title="배포용 Ren'Py SDK 상태" icon="cog" bodyClassName="p-2.5 space-y-2">
                 <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
-                  <span
-                    className={`px-1.5 py-0.5 rounded-sm font-bold ${
-                      sdkCaps?.can_distribute_desktop
-                        ? "bg-[var(--ui-success)] text-white"
-                        : "bg-[var(--ui-surface-alt)] border border-[var(--ui-border)] ui-muted"
-                    }`}
-                  >
+                  <span className={`ui-status-pill ${sdkCaps?.can_distribute_desktop ? "is-ok" : "is-neutral"}`}>
                     데스크톱 {sdkCaps?.can_distribute_desktop ? "준비됨" : "미감지"}
                   </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded-sm font-bold ${
-                      sdkCaps?.has_web_support
-                        ? "bg-[var(--ui-success)] text-white"
-                        : "bg-[var(--ui-surface-alt)] border border-[var(--ui-border)] ui-muted"
-                    }`}
-                  >
+                  <span className={`ui-status-pill ${sdkCaps?.has_web_support ? "is-ok" : "is-neutral"}`}>
                     Web(HTML5) {sdkCaps?.has_web_support ? "준비됨" : "미설치"}
                   </span>
                   <span
-                    className={`px-1.5 py-0.5 rounded-sm font-bold ${
-                      sdkCaps?.has_android_support && config?.has_android_config
-                        ? "bg-[var(--ui-success)] text-white"
-                        : "bg-[var(--ui-surface-alt)] border border-[var(--ui-border)] ui-muted"
+                    className={`ui-status-pill ${
+                      sdkCaps?.has_android_support && config?.has_android_config ? "is-ok" : "is-neutral"
                     }`}
                   >
                     Android {sdkCaps?.has_android_support && config?.has_android_config ? "준비됨" : "미준비"}
@@ -430,11 +416,10 @@ export function ExportGameModal() {
                     </button>
                   </div>
                 )}
-              </fieldset>
+              </SectionCard>
 
               {/* Platform Targets */}
-              <fieldset className="p-2.5 space-y-2 border border-[var(--ui-border)] rounded-sm">
-                <legend className="px-1 font-bold text-[var(--ui-accent)]">배포 타겟 선택</legend>
+              <SectionCard title="배포 타겟 선택" icon="layout" bodyClassName="p-2.5 space-y-2">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {DESKTOP_TARGETS.map((tgt) => {
                     const checked = packages.includes(tgt.id);
@@ -444,7 +429,7 @@ export function ExportGameModal() {
                         className={`flex items-start gap-1.5 p-1.5 rounded-sm border cursor-pointer ${
                           checked
                             ? "border-[var(--ui-accent)] bg-[var(--ui-hover-bg)]"
-                            : "border-[var(--ui-border)] bg-[var(--ui-surface-alt)]"
+                            : "border-[var(--ui-border)] bg-[var(--ui-inset-bg)]"
                         }`}
                       >
                         <input
@@ -468,7 +453,7 @@ export function ExportGameModal() {
                   <label
                     className={`flex items-start gap-1.5 p-1.5 rounded-sm border ${
                       canWeb ? "cursor-pointer" : "opacity-65 cursor-not-allowed"
-                    } ${buildWeb ? "border-[var(--ui-accent)] bg-[var(--ui-hover-bg)]" : "border-[var(--ui-border)] bg-[var(--ui-surface-alt)]"}`}
+                    } ${buildWeb ? "border-[var(--ui-accent)] bg-[var(--ui-hover-bg)]" : "border-[var(--ui-border)] bg-[var(--ui-inset-bg)]"}`}
                   >
                     <input
                       type="checkbox"
@@ -492,7 +477,7 @@ export function ExportGameModal() {
                   <div
                     className={`p-1.5 rounded-sm border space-y-1 ${
                       canAndroid ? "" : "opacity-65"
-                    } ${buildAndroid ? "border-[var(--ui-accent)] bg-[var(--ui-hover-bg)]" : "border-[var(--ui-border)] bg-[var(--ui-surface-alt)]"}`}
+                    } ${buildAndroid ? "border-[var(--ui-accent)] bg-[var(--ui-hover-bg)]" : "border-[var(--ui-border)] bg-[var(--ui-inset-bg)]"}`}
                   >
                     <label className={`flex items-start gap-1.5 ${canAndroid ? "cursor-pointer" : "cursor-not-allowed"}`}>
                       <input
@@ -533,11 +518,10 @@ export function ExportGameModal() {
                     )}
                   </div>
                 </div>
-              </fieldset>
+              </SectionCard>
 
               {/* Build options & Output path */}
-              <fieldset className="p-2.5 space-y-2 border border-[var(--ui-border)] rounded-sm">
-                <legend className="px-1 font-bold text-[var(--ui-accent)]">사전 점검 및 출력 위치</legend>
+              <SectionCard title="사전 점검 및 출력 위치" icon="folder_go" bodyClassName="p-2.5 space-y-2">
                 <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10.5px]">
                   <label className="inline-flex items-center gap-1">
                     <input type="checkbox" checked={autoSave} onChange={(e) => setAutoSave(e.target.checked)} />
@@ -577,7 +561,7 @@ export function ExportGameModal() {
                     )}
                   </div>
                 </label>
-              </fieldset>
+              </SectionCard>
 
               {exportErr && (
                 <p role="alert" className="px-2.5 py-1.5 border border-[var(--ui-danger)] text-[var(--ui-danger)] rounded-sm">
@@ -587,10 +571,11 @@ export function ExportGameModal() {
 
               {/* Live Build Log */}
               {(exportRunning || exportLogs.length > 0 || exportLastResult) && (
-                <fieldset className="p-2 space-y-1.5 border border-[var(--ui-border)] rounded-sm">
-                  <legend className="px-1 font-bold text-[var(--ui-accent)]">
-                    빌드 로그 {exportRunning ? "(진행 중…)" : ""}
-                  </legend>
+                <SectionCard
+                  title={`빌드 로그 ${exportRunning ? "(진행 중…)" : ""}`}
+                  icon="application_xp_terminal"
+                  bodyClassName="p-2 space-y-1.5"
+                >
                   <div
                     ref={logBoxRef}
                     role="log"
@@ -646,7 +631,7 @@ export function ExportGameModal() {
                       )}
                     </div>
                   )}
-                </fieldset>
+                </SectionCard>
               )}
 
               <div className="flex items-center justify-end gap-1.5 pt-1">
@@ -768,8 +753,7 @@ export function ExportGameModal() {
                 />
               </label>
 
-              <fieldset className="p-2.5 border border-[var(--ui-border)] rounded-sm space-y-1.5">
-                <legend className="px-1 font-bold text-[var(--ui-accent)]">오디오 믹서</legend>
+              <SectionCard title="오디오 믹서" icon="sound" bodyClassName="p-2.5">
                 <div className="flex flex-wrap gap-4">
                   <label className="inline-flex items-center gap-1">
                     <input
@@ -796,10 +780,9 @@ export function ExportGameModal() {
                     보이스 (has_voice)
                   </label>
                 </div>
-              </fieldset>
+              </SectionCard>
 
-              <fieldset className="p-2.5 border border-[var(--ui-border)] rounded-sm space-y-1.5">
-                <legend className="px-1 font-bold text-[var(--ui-accent)]">.rpa 아카이브 패키징 규칙 (build.classify)</legend>
+              <SectionCard title=".rpa 아카이브 패키징 규칙 (build.classify)" icon="disk" bodyClassName="p-2.5 space-y-1.5">
                 <div className="flex flex-wrap gap-4">
                   <label className="inline-flex items-center gap-1">
                     <input
@@ -827,9 +810,9 @@ export function ExportGameModal() {
                   </label>
                 </div>
                 <p className="text-[10px] ui-muted">
-                  기존 <code>options.rpy</code>의 주석과 사용자 코드는 유지한 채 관리 블록만 안전하게 업데이트합니다.
+                  기존 <code className="ui-code-chip">options.rpy</code>의 주석과 사용자 코드는 유지한 채 관리 블록만 안전하게 업데이트합니다
                 </p>
-              </fieldset>
+              </SectionCard>
 
               {configErr && <p role="alert" className="text-[var(--ui-danger)]">{configErr}</p>}
               {configMsg && <p role="status" className="text-[var(--ui-success)] font-semibold">{configMsg}</p>}

@@ -2,11 +2,10 @@ export type UiThemeId =
   | "primer-light"
   | "primer-dark"
   | "spectrum"
-  | "win7"
+  | "spectrum-dark"
   | "win98"
   | "psone"
-  | "paper"
-  | "ds";
+  | "paper";
 
 export interface UiThemeMeta {
   id: UiThemeId;
@@ -53,8 +52,8 @@ export const UI_THEMES: UiThemeMeta[] = [
   },
   {
     id: "spectrum",
-    name: "Spectrum",
-    shortName: "Spectrum",
+    name: "Spectrum (라이트)",
+    shortName: "Spectrum Light",
     badge: "Adobe",
     isDark: false,
     description: "Adobe Spectrum의 밝은 회색 작업 영역과 파란색 강조선으로 선택과 포커스를 구분합니다.",
@@ -62,6 +61,18 @@ export const UI_THEMES: UiThemeMeta[] = [
     license: "Apache-2.0",
     sourceUrl: "https://github.com/adobe/spectrum-web-components",
     swatches: ["#f8f8f8", "#e6e6e6", "#0265dc"],
+  },
+  {
+    id: "spectrum-dark",
+    name: "Spectrum (다크)",
+    shortName: "Spectrum Dark",
+    badge: "Adobe 다크",
+    isDark: true,
+    description: "Adobe Spectrum Dark(#1d1d1d/#323232) 기반의 차분한 다크 크리에이티브 스튜디오 테마입니다.",
+    library: "@spectrum-web-components/styles",
+    license: "Apache-2.0",
+    sourceUrl: "https://github.com/adobe/spectrum-web-components",
+    swatches: ["#1d1d1d", "#323232", "#54a3f6"],
   },
   {
     id: "paper",
@@ -74,18 +85,6 @@ export const UI_THEMES: UiThemeMeta[] = [
     license: "ISC",
     sourceUrl: "https://github.com/papercss/papercss",
     swatches: ["#f6f2e7", "#41403e", "#0b74d5"],
-  },
-  {
-    id: "win7",
-    name: "Windows 7 Aero",
-    shortName: "7.css",
-    badge: "Aero Glass",
-    isDark: false,
-    description: "유광 블루 에어로 글래스와 그라디언트 버튼의 Windows 7 UI입니다.",
-    library: "7.css",
-    license: "MIT",
-    sourceUrl: "https://github.com/khang-nd/7.css",
-    swatches: ["#eef3fa", "#4580c4", "#bee6fd"],
   },
   {
     id: "win98",
@@ -110,18 +109,6 @@ export const UI_THEMES: UiThemeMeta[] = [
     license: "MIT",
     sourceUrl: "https://github.com/micah5/PSone.css",
     swatches: ["#0D2289", "#06093B", "#C6C843"],
-  },
-  {
-    id: "ds",
-    name: "Nintendo DS Lite",
-    shortName: "ds.css",
-    badge: "픽셀 격자",
-    isDark: false,
-    description: "모눈 격자 터치스크린, 다크 상단 바, 각진 픽셀 모서리의 DS UI입니다.",
-    library: "@spiritov/ds.css",
-    license: "ISC",
-    sourceUrl: "https://github.com/spiritov/ds.css",
-    swatches: ["#e3e3e3", "#282828", "#e36100"],
   },
 ];
 

@@ -3,6 +3,7 @@ import { isImeComposing, useFocusTrap } from "../lib/a11y";
 import { assetUrl } from "../lib/api";
 import { useEditorStore } from "../store/editorStore";
 import { SilkIcon } from "./SilkIcon";
+import { SectionCard } from "./ui/SectionCard";
 
 export function ImageLightboxModal() {
   const {
@@ -289,20 +290,23 @@ export function ImageLightboxModal() {
               )}
             </div>
 
-            <div className="md:col-span-4 flex flex-col gap-2 min-h-[220px]">
-              <fieldset className="p-2 text-[11px] space-y-1">
-                <legend>이미지 정보</legend>
+            <div className="md:col-span-4 flex flex-col gap-2.5 min-h-[220px]">
+              <SectionCard title="이미지 정보" icon="information" bodyClassName="text-[11px] space-y-1">
                 <div><b>태그:</b> <code className="font-mono text-[var(--ui-accent)]">{lightboxImage.spec}</code></div>
                 <div><b>파일:</b> <span className="font-mono break-all">{lightboxImage.rel_path}</span></div>
-                <div><b>해상도:</b> {naturalSize ? `${naturalSize.w} × ${naturalSize.h} px` : "로딩 중..."}</div>
+                <div><b>해상도:</b> {naturalSize ? `${naturalSize.w} × ${naturalSize.h} px` : "로딩 중…"}</div>
                 <div><b>분류:</b> {lightboxImage.is_gui ? "GUI 리소스" : "게임 이미지"}</div>
-              </fieldset>
+              </SectionCard>
 
-              <fieldset className="p-2 flex-1 min-h-0 flex flex-col gap-1">
-                <legend>사용된 스크립트 위치 ({usages.length})</legend>
+              <SectionCard
+                title={`사용된 스크립트 위치 (${usages.length})`}
+                icon="script_code"
+                className="flex-1 min-h-0 flex flex-col"
+                bodyClassName="flex-1 min-h-0 flex flex-col p-1.5"
+              >
                 <div className="win98-inset flex-1 overflow-y-auto p-1 space-y-1 text-[11px]">
                   {usages.length === 0 ? (
-                    <div className="p-2 ui-muted">아직 스크립트에서 참조되지 않았습니다.</div>
+                    <div className="p-2 ui-muted">아직 스크립트에서 참조되지 않았습니다</div>
                   ) : (
                     usages.map((u, i) => (
                       <button
@@ -322,7 +326,7 @@ export function ImageLightboxModal() {
                     ))
                   )}
                 </div>
-              </fieldset>
+              </SectionCard>
             </div>
           </div>
         </div>

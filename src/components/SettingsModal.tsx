@@ -10,6 +10,7 @@ import { type SettingsTab, useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
+import { SectionCard } from "./ui/SectionCard";
 
 function LayoutDiagram({ node }: { node: DockNode }) {
   if (node.type !== "split") return <span className="block w-full h-full rounded-sm bg-[var(--ui-accent)] opacity-60" />;
@@ -235,12 +236,9 @@ export function SettingsModal() {
           )}
 
           {settingsTab === "layout" && (
-            <div id="settings-panel-layout" role="tabpanel" aria-labelledby="settings-tab-layout" className="space-y-3">
+            <div id="settings-panel-layout" role="tabpanel" aria-labelledby="settings-tab-layout" className="space-y-3 bg-[var(--ui-canvas-bg)] -mx-3 -mb-3 p-3">
               {/* UI Scale Controls */}
-              <fieldset className="p-2.5 space-y-2">
-                <legend className="flex items-center gap-1">
-                  <SilkIcon name="zoom" size={12} /> UI 스케일 (배율)
-                </legend>
+              <SectionCard title="UI 스케일 (배율)" icon="zoom" bodyClassName="space-y-2">
                 <div className="flex items-center gap-3">
                   <input
                     type="range"
@@ -252,7 +250,7 @@ export function SettingsModal() {
                     onChange={(e) => setUiScale(Number(e.target.value) / 100)}
                     className="flex-1"
                   />
-                  <span className="w-[46px] text-right font-mono font-bold text-[12px] text-[var(--ui-accent)]">
+                  <span className="w-[46px] text-right font-mono font-bold text-[12px] text-[var(--ui-accent)] tabular-nums">
                     {formatScalePct(uiScale)}
                   </span>
                   <button type="button" className="win98-btn-compact !min-h-[22px]" onClick={resetUiScale}>
@@ -277,13 +275,10 @@ export function SettingsModal() {
                     Ctrl + 마우스 휠 (±5%) · Ctrl + + / - / 0
                   </span>
                 </div>
-              </fieldset>
+              </SectionCard>
 
               {/* Built-in Layout Presets */}
-              <fieldset className="p-2.5 space-y-2">
-                <legend className="flex items-center gap-1">
-                  <SilkIcon name="layout" size={12} /> 내장 레이아웃 프리셋 ({BUILTIN_PRESETS.length}종)
-                </legend>
+              <SectionCard title={`내장 레이아웃 프리셋 (${BUILTIN_PRESETS.length}종)`} icon="layout" bodyClassName="space-y-2">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {BUILTIN_PRESETS.map((p) => {
                     const active = activePresetId === p.id;
@@ -313,11 +308,10 @@ export function SettingsModal() {
                     );
                   })}
                 </div>
-              </fieldset>
+              </SectionCard>
 
               {/* Custom Presets */}
-              <fieldset className="p-2.5 space-y-2">
-                <legend>내 커스텀 프리셋 저장 / 불러오기</legend>
+              <SectionCard title="내 커스텀 프리셋 저장 / 불러오기" icon="disk" bodyClassName="space-y-2">
                 <div className="flex gap-1.5">
                   <input
                     type="text"
@@ -343,7 +337,7 @@ export function SettingsModal() {
                 </div>
                 {customPresets.length === 0 ? (
                   <div className="text-[10px] ui-muted py-1">
-                    창 헤더를 드래그해 자유롭게 배치한 뒤 이름을 입력하여 저장할 수 있습니다.
+                    창 헤더를 드래그해 자유롭게 배치한 뒤 이름을 입력해 저장할 수 있습니다
                   </div>
                 ) : (
                   <div className="space-y-1 max-h-[140px] overflow-y-auto">
@@ -388,11 +382,10 @@ export function SettingsModal() {
                     })}
                   </div>
                 )}
-              </fieldset>
+              </SectionCard>
 
               {/* Visible Panes */}
-              <fieldset className="p-2.5 space-y-2">
-                <legend>표시할 창 블록 (7종)</legend>
+              <SectionCard title="표시할 창 블록 (7종)" icon="application_split" bodyClassName="space-y-2">
                 <div className="flex flex-wrap gap-x-4 gap-y-1.5">
                   {ALL_DOCK_PANES.map((paneId) => {
                     const checked = hasPane(dockTree, paneId);
@@ -417,7 +410,7 @@ export function SettingsModal() {
                     <SilkIcon name="arrow_refresh" size={12} /> 기본 레이아웃 복원
                   </button>
                 </div>
-              </fieldset>
+              </SectionCard>
 
               <div className="flex justify-end pt-1">
                 <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => setSettingsOpen(false)}>
@@ -428,17 +421,16 @@ export function SettingsModal() {
           )}
 
           {settingsTab === "engine" && (
-            <div id="settings-panel-engine" role="tabpanel" aria-labelledby="settings-tab-engine" className="space-y-3">
+            <div id="settings-panel-engine" role="tabpanel" aria-labelledby="settings-tab-engine" className="space-y-3 bg-[var(--ui-canvas-bg)] -mx-3 -mb-3 p-3">
               {runtimeCaps.is_mobile && (
                 <div className="win98-inset px-2.5 py-2 text-[10.5px] ui-tip space-y-0.5">
                   <div className="font-bold">Android 태블릿 실행 환경 안내</div>
                   <p>
-                    스크립트 파싱·장면 미리보기·분기·화면 디자인 변환은 태블릿 내장 <b>Rust 코어 엔진</b>으로 네이티브 실행됩니다. 실제 Ren&apos;Py 게임 실행(F5), Lint 검사 및 배포판 빌드는 ZIP으로 백업 후 Windows PC에서 실행해 주세요.
+                    스크립트 파싱·장면 미리보기·분기·화면 디자인 변환은 태블릿 내장 <b>Rust 코어 엔진</b>으로 네이티브 실행됩니다. 실제 Ren&apos;Py 게임 실행(F5), Lint 검사 및 배포판 빌드는 ZIP으로 백업 후 Windows PC에서 실행해 주세요
                   </p>
                 </div>
               )}
-              <fieldset className="p-2.5 space-y-2">
-                <legend>실행 엔진 모드</legend>
+              <SectionCard title="실행 엔진 모드" icon="cog" bodyClassName="space-y-2">
                 <div className="field-row">
                   <input
                     id="mode-rust"
@@ -457,11 +449,10 @@ export function SettingsModal() {
                   />
                   <label htmlFor="mode-sdk"><b>일반 Ren&apos;Py SDK</b> (renpy.exe 직접 지정)</label>
                 </div>
-              </fieldset>
+              </SectionCard>
 
               {draft.engine_mode === "rust_loader" ? (
-                <fieldset className="p-2.5 space-y-2">
-                  <legend>renpy-rust-loader 옵션</legend>
+                <SectionCard title="renpy-rust-loader 옵션" icon="lightning" bodyClassName="space-y-2">
                   <label className="block space-y-0.5">
                     <span>폴더 경로 (renpy.py 위치)</span>
                     <input
@@ -498,10 +489,9 @@ export function SettingsModal() {
                     />
                     <label htmlFor="chk-rpyc-prefetch">병렬 .rpyc 프리페치 (RENPY_RUST_RPYC_PREFETCH=1)</label>
                   </div>
-                </fieldset>
+                </SectionCard>
               ) : (
-                <fieldset className="p-2.5 space-y-2">
-                  <legend>Ren&apos;Py SDK 실행 파일</legend>
+                <SectionCard title="Ren'Py SDK 실행 파일" icon="controller" bodyClassName="space-y-2">
                   <label className="block space-y-0.5">
                     <span>경로 (폴더를 입력하면 renpy.exe를 자동으로 찾습니다)</span>
                     <input
@@ -511,7 +501,7 @@ export function SettingsModal() {
                       className="w-full h-[24px] px-1.5 font-mono"
                     />
                   </label>
-                </fieldset>
+                </SectionCard>
               )}
 
               <div className="flex items-center gap-2 flex-wrap">

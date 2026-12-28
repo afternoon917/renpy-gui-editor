@@ -32,6 +32,7 @@ import { GuiPresets, GuiDialog } from "./GuiDialogs";
 import { MenuButton } from "./ui/MenuButton";
 import { GuiStagePreview, type InspectorSection, type GuiPreviewScreen } from "./GuiStagePreview";
 import { SilkIcon } from "./SilkIcon";
+import { SectionCard } from "./ui/SectionCard";
 
 type RightCodeTab = "css" | "gui_rpy" | "styles_rpy";
 
@@ -46,20 +47,20 @@ function ColorRow({
 }) {
   const safeHex = /^#[0-9a-f]{6}$/i.test(value.slice(0, 7)) ? value.slice(0, 7) : "#38bdf8";
   return (
-    <label className="flex items-center justify-between gap-2 text-[11px]">
+    <label className="flex items-center justify-between gap-2 text-[11px] min-w-0">
       <span className="truncate">{label}</span>
-      <span className="flex items-center gap-1 shrink-0">
+      <span className="flex items-center gap-1.5 shrink-0">
         <input
           type="color"
           value={safeHex}
           onChange={(e) => onChange(e.target.value)}
-          className="w-6 h-5 p-0 border border-[var(--ui-border-strong)] bg-transparent cursor-pointer"
+          className="w-6 h-[22px] p-0 border border-[var(--ui-border-strong)] rounded-sm bg-[var(--ui-inset-bg)] cursor-pointer"
         />
         <input
           type="text"
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          className="w-[74px] px-1 py-0.5 text-[10.5px] font-mono bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
+          className="w-[74px] h-[22px] px-1.5 text-[10.5px] font-mono tabular-nums bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
         />
       </span>
     </label>
@@ -84,10 +85,10 @@ function RangeRow({
   onChange: (v: number) => void;
 }) {
   return (
-    <label className="block space-y-0.5 text-[10.5px]">
-      <div className="flex justify-between">
-        <span>{label}</span>
-        <span className="font-mono ui-muted">
+    <label className="block space-y-1 text-[11px] min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate">{label}</span>
+        <span className="font-mono tabular-nums text-[10.5px] px-1.5 py-0.5 rounded bg-[var(--ui-chrome-bg)] border border-[var(--ui-border)] text-[var(--ui-text)] shrink-0 leading-none">
           {value}
           {unit}
         </span>
@@ -108,25 +109,29 @@ function RangeRow({
 function BackgroundControls({
   bg,
   onChange,
+  title = "배경 채우기",
 }: {
   bg: GuiBackgroundSpec;
   onChange: (next: GuiBackgroundSpec) => void;
+  title?: string;
 }) {
   return (
-    <div className="space-y-1.5 p-2 rounded border border-[var(--ui-border)] bg-[var(--ui-well-bg)]">
-      <div className="flex items-center justify-between text-[10.5px]">
-        <span className="font-semibold">배경 채우기</span>
-        <div className="inline-flex gap-1">
+    <div className="space-y-2 pt-2 border-t border-[var(--ui-border)]">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="font-semibold">{title}</span>
+        <div className="ui-segmented">
           <button
             type="button"
-            className={`win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] ${bg.mode === "solid" ? "is-active" : ""}`}
+            className="!min-h-[20px] !px-2 text-[10px]"
+            aria-pressed={bg.mode === "solid"}
             onClick={() => onChange({ ...bg, mode: "solid" })}
           >
             단색
           </button>
           <button
             type="button"
-            className={`win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] ${bg.mode === "gradient" ? "is-active" : ""}`}
+            className="!min-h-[20px] !px-2 text-[10px]"
+            aria-pressed={bg.mode === "gradient"}
             onClick={() => onChange({ ...bg, mode: "gradient" })}
           >
             그라디언트
@@ -499,13 +504,21 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
 
       {/* 3-Column Studio Body */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Visual Inspector */}
-        <aside style={{display: inspectOpen ? undefined : "none"}} className="w-[272px] shrink-0 flex flex-col border-r border-[var(--ui-border)] bg-[var(--ui-surface)] min-h-0">
-          <div className="flex items-center gap-2 p-2 border-b border-[var(--ui-border)]">
-            <strong>{editing?"속성":"읽기 전용"}</strong>
-            <select aria-label="편집할 요소" className="flex-1 p-1" value={section} onChange={e=>openSection(e.target.value as InspectorSection)}>
+        {/* Right Visual Inspector */}
+        <aside style={{display: inspectOpen ? undefined : "none"}} className="w-[272px] shrink-0 flex flex-col bg-[var(--ui-canvas-bg)] min-h-0">
+          <div className="shrink-0 flex items-center gap-2 px-2.5 py-2 bg-[var(--ui-chrome-bg)] border-b border-[var(--ui-border)]">
+            <select aria-label="편집할 요소" className="flex-1 min-w-0 h-[26px] px-1.5 text-[11px] font-semibold" value={section} onChange={e=>openSection(e.target.value as InspectorSection)}>
               {sectionTabs.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
             </select>
+            <button
+              type="button"
+              onClick={() => useBench.setState({ editing: !editing })}
+              title={editing ? "클릭해 탐색(읽기 전용) 모드로 전환" : "클릭해 편집 모드로 전환"}
+              aria-pressed={editing}
+              className={`ui-status-pill cursor-pointer shrink-0 ${editing ? "is-info" : "is-neutral"}`}
+            >
+              {editing ? "편집 중" : "읽기 전용"}
+            </button>
           </div>
           <div ref={inspector}
             onPointerDownCapture={() => { rangeGesture.current = false; }}
@@ -516,84 +529,89 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
             onPointerUpCapture={() => { rangeGesture.current = false; }}
             onPointerCancelCapture={() => { rangeGesture.current = false; }}
             onKeyDownCapture={() => { rangeGesture.current = false; }}
-            className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5 text-[11px]">
-            <fieldset disabled={!editing} className="space-y-2.5 min-w-0 border-0 p-0">
+            className="flex-1 min-h-0 overflow-y-auto p-2.5 pr-3 text-[11px]">
+            <fieldset disabled={!editing} className="space-y-2.5 min-w-0 border-0 p-0 bg-transparent">
             {section === "colors" && (
-              <>
-                <div className="space-y-1.5">
-                  <ColorRow label="강조" value={spec.palette.accent} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, accent: c } }))} />
-                  <ColorRow label="마우스를 올렸을 때" value={spec.palette.hover} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, hover: c } }))} />
-                  <ColorRow label="대사 텍스트" value={spec.palette.text} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, text: c } }))} />
-                  <ColorRow label="UI 텍스트" value={spec.palette.interfaceText} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, interfaceText: c } }))} />
-                  <ColorRow label="메인 메뉴 글자" value={spec.palette.mainMenuText} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, mainMenuText: c } }))} />
-                  <ColorRow label="게이지 배경" value={spec.palette.muted} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, muted: c } }))} />
-                </div>
-              </>
+              <SectionCard title="색상 팔레트" icon="color_wheel" bodyClassName="space-y-2">
+                <ColorRow label="강조" value={spec.palette.accent} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, accent: c } }))} />
+                <ColorRow label="마우스를 올렸을 때" value={spec.palette.hover} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, hover: c } }))} />
+                <ColorRow label="대사 텍스트" value={spec.palette.text} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, text: c } }))} />
+                <ColorRow label="UI 텍스트" value={spec.palette.interfaceText} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, interfaceText: c } }))} />
+                <ColorRow label="메인 메뉴 글자" value={spec.palette.mainMenuText} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, mainMenuText: c } }))} />
+                <ColorRow label="게이지 배경" value={spec.palette.muted} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, muted: c } }))} />
+              </SectionCard>
             )}
 
             {section === "textbox" && (
               <>
-                <strong>위치와 크기</strong>
-                <RangeRow label="세로 위치" value={Math.round((spec.resolution.height-spec.textbox.height-spec.textbox.marginBottom)*spec.textbox.yalign)} min={0} max={Math.max(0,spec.resolution.height-spec.textbox.height-spec.textbox.marginBottom)} onChange={v=>updateSpec(s=>({...s,textbox:{...s.textbox,yalign:v/Math.max(1,s.resolution.height-s.textbox.height-s.textbox.marginBottom)}}))}/>
-                <RangeRow label="대사창 높이" value={spec.textbox.height} min={100} max={Math.max(100,spec.resolution.height-spec.textbox.marginBottom)} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, height: v } }))} />
-                <RangeRow label="좌우 바깥 여백" value={spec.textbox.marginX} min={0} max={240} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, marginX: v } }))} />
-                <RangeRow label="하단 여백" value={spec.textbox.marginBottom} min={0} max={100} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, marginBottom: v } }))} />
-                <RangeRow label="안쪽 여백 (위)" value={spec.textbox.paddingTop} min={8} max={140} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingTop: v } }))} />
-                <RangeRow label="안쪽 여백 (좌)" value={spec.textbox.paddingLeft} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingLeft: v } }))} />
-                <RangeRow label="안쪽 여백 (우)" value={spec.textbox.paddingRight} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingRight: v } }))} />
-                <BackgroundControls bg={spec.textbox.background} onChange={(bg) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, background: bg } }))} />
-                <details><summary className="cursor-pointer py-2 font-bold">테두리와 그림자</summary>
-                <RangeRow label="모서리 둥글기" value={spec.textbox.borderRadius} min={0} max={48} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderRadius: v } }))} />
-                <RangeRow label="테두리 두께" value={spec.textbox.borderWidth} min={0} max={12} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderWidth: v } }))} />
-                <label className="flex items-center justify-between gap-2">
-                  <span>테두리 종류</span>
-                  <select
-                    value={spec.textbox.borderStyle}
-                    onChange={(e) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderStyle: e.target.value as GuiBorderStyle } }))}
-                    className="px-1.5 py-0.5 text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
-                  >
-                    {BORDER_STYLE_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-                  </select>
-                </label>
-                <ColorRow label="테두리 색상" value={spec.textbox.borderColor} onChange={(c) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderColor: c } }))} />
-                <label className="flex items-center justify-between gap-2">
-                  <span>표면 패턴</span>
-                  <select
-                    value={spec.textbox.pattern}
-                    onChange={(e) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, pattern: e.target.value as GuiPatternKind } }))}
-                    className="px-1.5 py-0.5 text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
-                  >
-                    {PATTERN_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
-                  </select>
-                </label>
-                <label className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1">
-                    <input type="checkbox" checked={spec.textbox.shadow.enabled} onChange={(e) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, shadow: { ...s.textbox.shadow, enabled: e.target.checked } } }))} />
-                    그림자
-                  </span>
-                  {spec.textbox.shadow.enabled && (
-                    <input type="number" min={0} max={36} value={spec.textbox.shadow.blur} onChange={(e) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, shadow: { ...s.textbox.shadow, blur: Number(e.target.value) || 0 } } }))} className="w-16 px-1 py-0.5 font-mono text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]" />
-                  )}
-                </label>
+                <SectionCard title="위치와 크기" icon="layout" bodyClassName="space-y-2.5">
+                  <RangeRow label="세로 위치" value={Math.round((spec.resolution.height-spec.textbox.height-spec.textbox.marginBottom)*spec.textbox.yalign)} min={0} max={Math.max(0,spec.resolution.height-spec.textbox.height-spec.textbox.marginBottom)} onChange={v=>updateSpec(s=>({...s,textbox:{...s.textbox,yalign:v/Math.max(1,s.resolution.height-s.textbox.height-s.textbox.marginBottom)}}))}/>
+                  <RangeRow label="대사창 높이" value={spec.textbox.height} min={100} max={Math.max(100,spec.resolution.height-spec.textbox.marginBottom)} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, height: v } }))} />
+                  <RangeRow label="좌우 바깥 여백" value={spec.textbox.marginX} min={0} max={240} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, marginX: v } }))} />
+                  <RangeRow label="하단 여백" value={spec.textbox.marginBottom} min={0} max={100} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, marginBottom: v } }))} />
+                  <RangeRow label="안쪽 여백 (위)" value={spec.textbox.paddingTop} min={8} max={140} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingTop: v } }))} />
+                  <RangeRow label="안쪽 여백 (좌)" value={spec.textbox.paddingLeft} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingLeft: v } }))} />
+                  <RangeRow label="안쪽 여백 (우)" value={spec.textbox.paddingRight} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingRight: v } }))} />
+                </SectionCard>
+                <SectionCard title="배경 채우기" icon="color_wheel" bodyClassName="space-y-2 [&>div:first-child]:pt-0 [&>div:first-child]:border-t-0">
+                  <BackgroundControls title="채우기 방식" bg={spec.textbox.background} onChange={(bg) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, background: bg } }))} />
+                </SectionCard>
+                <details className="ui-section-card">
+                  <summary className="ui-section-header cursor-pointer">테두리와 그림자</summary>
+                  <div className="ui-section-body space-y-2.5">
+                    <RangeRow label="모서리 둥글기" value={spec.textbox.borderRadius} min={0} max={48} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderRadius: v } }))} />
+                    <RangeRow label="테두리 두께" value={spec.textbox.borderWidth} min={0} max={12} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderWidth: v } }))} />
+                    <label className="flex items-center justify-between gap-2">
+                      <span>테두리 종류</span>
+                      <select
+                        value={spec.textbox.borderStyle}
+                        onChange={(e) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderStyle: e.target.value as GuiBorderStyle } }))}
+                        className="h-[24px] px-1.5 text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
+                      >
+                        {BORDER_STYLE_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                      </select>
+                    </label>
+                    <ColorRow label="테두리 색상" value={spec.textbox.borderColor} onChange={(c) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderColor: c } }))} />
+                    <label className="flex items-center justify-between gap-2">
+                      <span>표면 패턴</span>
+                      <select
+                        value={spec.textbox.pattern}
+                        onChange={(e) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, pattern: e.target.value as GuiPatternKind } }))}
+                        className="h-[24px] px-1.5 text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
+                      >
+                        {PATTERN_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5">
+                        <input type="checkbox" checked={spec.textbox.shadow.enabled} onChange={(e) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, shadow: { ...s.textbox.shadow, enabled: e.target.checked } } }))} />
+                        그림자
+                      </span>
+                      {spec.textbox.shadow.enabled && (
+                        <input type="number" min={0} max={36} value={spec.textbox.shadow.blur} onChange={(e) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, shadow: { ...s.textbox.shadow, blur: Number(e.target.value) || 0 } } }))} className="w-16 h-[22px] px-1.5 font-mono tabular-nums text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]" />
+                      )}
+                    </label>
+                  </div>
                 </details>
               </>
             )}
 
             {section === "namebox" && (
-              <>
+              <SectionCard title="이름표 위치와 스타일" icon="tag_blue" bodyClassName="space-y-2.5">
                 <RangeRow label="이름표 가로 위치" value={spec.namebox.xOffset} min={0} max={spec.resolution.width-100} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, xOffset: v } }))} />
                 <RangeRow label="이름표 세로 위치" value={spec.namebox.yOffset} min={-spec.resolution.height} max={spec.resolution.height} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, yOffset: v } }))} />
                 <ColorRow label="이름 글자색" value={spec.namebox.color} onChange={(c) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, color: c } }))} />
-                <BackgroundControls bg={spec.namebox.background} onChange={(bg) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, background: bg } }))} />
                 <RangeRow label="모서리 둥글기" value={spec.namebox.borderRadius} min={0} max={36} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, borderRadius: v } }))} />
-              </>
+                <BackgroundControls bg={spec.namebox.background} onChange={(bg) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, background: bg } }))} />
+              </SectionCard>
             )}
 
             {section === "font" && (
-              <>
-                <div className="space-y-1.5 pt-2 border-t border-[var(--ui-border)]">
-                  <div className="flex items-center justify-between">
-                    <strong className="text-[10.5px] ui-muted">글꼴 파일</strong>
+              <SectionCard
+                title="글꼴과 타이포그래피"
+                icon="page_code"
+                right={
+                  <>
                     <input
                       ref={fontInputRef}
                       type="file"
@@ -632,103 +650,115 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
                         });
                       }}
                     >
-                      + 글꼴 추가
+                      + 추가
                     </button>
-                  </div>
-                  <label className="block space-y-0.5">
-                    <span>공통 글꼴 (대사·이름·메뉴)</span>
-                    <input
-                      list="gui-project-fonts"
-                      value={spec.typography.textFont}
-                      onChange={(e) => updateSpec((s) => ({ ...s, typography: { ...s.typography, textFont: e.target.value, nameFont: e.target.value, interfaceFont: e.target.value } }))}
-                      className="w-full px-1.5 py-0.5 font-mono text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
-                    />
-                    <datalist id="gui-project-fonts">
-                      <option value="DejaVuSans.ttf" />
-                      <option value="SourceHanSansLite.ttf" />
-                      {projectFonts.map((f) => <option key={f} value={f} />)}
-                    </datalist>
-                  </label>
-                  <RangeRow label="대사 글자 크기" value={spec.typography.textSize} min={14} max={44} onChange={(v) => updateSpec((s) => ({ ...s, typography: { ...s.typography, textSize: v } }))} />
-                  <RangeRow label="이름 글자 크기" value={spec.typography.nameSize} min={14} max={48} onChange={(v) => updateSpec((s) => ({ ...s, typography: { ...s.typography, nameSize: v } }))} />
-                  <RangeRow label="줄간격 배율" value={spec.typography.lineHeight} min={1} max={2.2} step={0.05} unit="×" onChange={(v) => updateSpec((s) => ({ ...s, typography: { ...s.typography, lineHeight: v } }))} />
-                  <label className="flex items-center gap-1.5">
-                    <input type="checkbox" checked={spec.typography.textShadow.enabled} onChange={(e) => updateSpec((s) => ({ ...s, typography: { ...s.typography, textShadow: { ...s.typography.textShadow, enabled: e.target.checked } } }))} />
-                    <span>텍스트 그림자 / 외곽선</span>
-                  </label>
-                </div>
-              </>
+                  </>
+                }
+                bodyClassName="space-y-2.5"
+              >
+                <label className="block space-y-1">
+                  <span>공통 글꼴 (대사·이름·메뉴)</span>
+                  <input
+                    list="gui-project-fonts"
+                    value={spec.typography.textFont}
+                    onChange={(e) => updateSpec((s) => ({ ...s, typography: { ...s.typography, textFont: e.target.value, nameFont: e.target.value, interfaceFont: e.target.value } }))}
+                    className="w-full h-[24px] px-1.5 font-mono text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
+                  />
+                  <datalist id="gui-project-fonts">
+                    <option value="DejaVuSans.ttf" />
+                    <option value="SourceHanSansLite.ttf" />
+                    {projectFonts.map((f) => <option key={f} value={f} />)}
+                  </datalist>
+                </label>
+                <RangeRow label="대사 글자 크기" value={spec.typography.textSize} min={14} max={44} onChange={(v) => updateSpec((s) => ({ ...s, typography: { ...s.typography, textSize: v } }))} />
+                <RangeRow label="이름 글자 크기" value={spec.typography.nameSize} min={14} max={48} onChange={(v) => updateSpec((s) => ({ ...s, typography: { ...s.typography, nameSize: v } }))} />
+                <RangeRow label="줄간격 배율" value={spec.typography.lineHeight} min={1} max={2.2} step={0.05} unit="×" onChange={(v) => updateSpec((s) => ({ ...s, typography: { ...s.typography, lineHeight: v } }))} />
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={spec.typography.textShadow.enabled} onChange={(e) => updateSpec((s) => ({ ...s, typography: { ...s.typography, textShadow: { ...s.typography.textShadow, enabled: e.target.checked } } }))} />
+                  <span>텍스트 그림자 / 외곽선</span>
+                </label>
+              </SectionCard>
             )}
 
             {section === "choice" && (
               <>
-                <RangeRow label="가로 위치" value={spec.choice.x??spec.resolution.width/2} min={0} max={spec.resolution.width} onChange={v=>updateSpec(s=>({...s,choice:{...s.choice,x:v}}))}/>
-                <RangeRow label="세로 위치" value={spec.choice.y??spec.resolution.height/2} min={0} max={spec.resolution.height} onChange={v=>updateSpec(s=>({...s,choice:{...s.choice,y:v}}))}/>
-                <RangeRow label="선택지 너비" value={spec.choice.width} min={300} max={spec.resolution.width - 80} onChange={(v) => updateSpec((s) => ({ ...s, choice: { ...s.choice, width: v } }))} />
-                <RangeRow label="선택지 간격" value={spec.choice.spacing} min={0} max={48} onChange={(v) => updateSpec((s) => ({ ...s, choice: { ...s.choice, spacing: v } }))} />
-                <div className="font-semibold pt-1">기본 상태</div>
-                <BackgroundControls bg={spec.choice.idle.background} onChange={(bg) => updateSpec((s) => ({ ...s, choice: { ...s.choice, idle: { ...s.choice.idle, background: bg } } }))} />
-                <ColorRow label="글자색" value={spec.choice.idle.textColor} onChange={(c) => updateSpec((s) => ({ ...s, choice: { ...s.choice, idle: { ...s.choice.idle, textColor: c } } }))} />
-                <div className="font-semibold pt-1">마우스를 올렸을 때</div>
-                <BackgroundControls bg={spec.choice.hover.background} onChange={(bg) => updateSpec((s) => ({ ...s, choice: { ...s.choice, hover: { ...s.choice.hover, background: bg } } }))} />
-                <ColorRow label="글자색" value={spec.choice.hover.textColor} onChange={(c) => updateSpec((s) => ({ ...s, choice: { ...s.choice, hover: { ...s.choice.hover, textColor: c } } }))} />
+                <SectionCard title="위치와 크기" icon="layout" bodyClassName="space-y-2.5">
+                  <RangeRow label="가로 위치" value={spec.choice.x??spec.resolution.width/2} min={0} max={spec.resolution.width} onChange={v=>updateSpec(s=>({...s,choice:{...s.choice,x:v}}))}/>
+                  <RangeRow label="세로 위치" value={spec.choice.y??spec.resolution.height/2} min={0} max={spec.resolution.height} onChange={v=>updateSpec(s=>({...s,choice:{...s.choice,y:v}}))}/>
+                  <RangeRow label="선택지 너비" value={spec.choice.width} min={300} max={spec.resolution.width - 80} onChange={(v) => updateSpec((s) => ({ ...s, choice: { ...s.choice, width: v } }))} />
+                  <RangeRow label="선택지 간격" value={spec.choice.spacing} min={0} max={48} onChange={(v) => updateSpec((s) => ({ ...s, choice: { ...s.choice, spacing: v } }))} />
+                </SectionCard>
+                <SectionCard title="기본 상태" icon="color_wheel" bodyClassName="space-y-2 [&>div:nth-child(2)]:pt-2">
+                  <ColorRow label="글자색" value={spec.choice.idle.textColor} onChange={(c) => updateSpec((s) => ({ ...s, choice: { ...s.choice, idle: { ...s.choice.idle, textColor: c } } }))} />
+                  <BackgroundControls bg={spec.choice.idle.background} onChange={(bg) => updateSpec((s) => ({ ...s, choice: { ...s.choice, idle: { ...s.choice.idle, background: bg } } }))} />
+                </SectionCard>
+                <SectionCard title="강조(호버) 상태" icon="wand" bodyClassName="space-y-2">
+                  <ColorRow label="글자색" value={spec.choice.hover.textColor} onChange={(c) => updateSpec((s) => ({ ...s, choice: { ...s.choice, hover: { ...s.choice.hover, textColor: c } } }))} />
+                  <BackgroundControls bg={spec.choice.hover.background} onChange={(bg) => updateSpec((s) => ({ ...s, choice: { ...s.choice, hover: { ...s.choice.hover, background: bg } } }))} />
+                </SectionCard>
               </>
             )}
 
             {section === "quick" && (
-              <>
+              <SectionCard title="하단 빠른 메뉴" icon="application_view_columns" bodyClassName="space-y-2.5">
                 <RangeRow label="글자 크기" value={spec.quickMenu.fontSize} min={10} max={36} onChange={v=>updateSpec(s=>({...s,quickMenu:{...s.quickMenu,fontSize:v}}))} />
                 <ColorRow label="기본 글자색" value={spec.quickMenu.idleColor} onChange={v=>updateSpec(s=>({...s,quickMenu:{...s.quickMenu,idleColor:v}}))} />
                 <ColorRow label="선택한 글자색" value={spec.quickMenu.selectedColor} onChange={v=>updateSpec(s=>({...s,quickMenu:{...s.quickMenu,selectedColor:v}}))} />
                 <RangeRow label="모서리 둥글기" value={spec.quickMenu.borderRadius} min={0} max={24} onChange={v=>updateSpec(s=>({...s,quickMenu:{...s.quickMenu,borderRadius:v}}))} />
-              </>
+              </SectionCard>
             )}
 
             {section === "notify" && (
-              <>
+              <SectionCard title="알림 토스트" icon="information" bodyClassName="space-y-2.5">
                 <RangeRow label="가로 위치" value={spec.notify.x??18} min={0} max={spec.resolution.width} onChange={v=>updateSpec(s=>({...s,notify:{...s.notify,x:v}}))}/>
                 <RangeRow label="세로 위치" value={spec.notify.y??45} min={0} max={spec.resolution.height} onChange={v=>updateSpec(s=>({...s,notify:{...s.notify,y:v}}))}/>
-                  <BackgroundControls bg={spec.notify.background} onChange={(bg) => updateSpec((s) => ({...s, notify: {...s.notify, background: bg}}))} />
-                  <ColorRow label="알림 글자색" value={spec.notify.textColor} onChange={(c) => updateSpec((s) => ({ ...s, notify: { ...s.notify, textColor: c } }))} />
-              </>
+                <ColorRow label="알림 글자색" value={spec.notify.textColor} onChange={(c) => updateSpec((s) => ({ ...s, notify: { ...s.notify, textColor: c } }))} />
+                <BackgroundControls bg={spec.notify.background} onChange={(bg) => updateSpec((s) => ({...s, notify: {...s.notify, background: bg}}))} />
+              </SectionCard>
             )}
 
             {section === "menu" && (
               <>
-                <RangeRow label="메뉴 가로 위치" value={spec.overlays.navigationXpos} min={0} max={spec.resolution.width-160} onChange={v=>updateSpec(s=>({...s,overlays:{...s.overlays,navigationXpos:v}}))} />
-                <RangeRow label="항목 간격" value={spec.overlays.navigationSpacing} min={0} max={60} onChange={v=>updateSpec(s=>({...s,overlays:{...s.overlays,navigationSpacing:v}}))} />
-                <div>
-                  <strong>{screen === "game_menu" ? "게임 메뉴 배경" : "메인 메뉴 배경"}</strong>
-                  <BackgroundControls bg={screen === "game_menu" ? spec.overlays.gameMenu : spec.overlays.mainMenu} onChange={bg=>updateSpec(s=>({...s,overlays:{...s.overlays,[screen==="game_menu"?"gameMenu":"mainMenu"]:bg}}))}/>
-                </div>
-                {screen === "game_menu" && <div>
-                  <strong>내용 영역</strong>
-                  <BackgroundControls bg={spec.frame.background} onChange={(bg) => updateSpec((s) => ({ ...s, frame: { ...s.frame, background: bg } }))} />
-                </div>}
+                <SectionCard title="메뉴 배치" icon="layout" bodyClassName="space-y-2.5">
+                  <RangeRow label="메뉴 가로 위치" value={spec.overlays.navigationXpos} min={0} max={spec.resolution.width-160} onChange={v=>updateSpec(s=>({...s,overlays:{...s.overlays,navigationXpos:v}}))} />
+                  <RangeRow label="항목 간격" value={spec.overlays.navigationSpacing} min={0} max={60} onChange={v=>updateSpec(s=>({...s,overlays:{...s.overlays,navigationSpacing:v}}))} />
+                </SectionCard>
+                <SectionCard
+                  title={screen === "game_menu" ? "게임 메뉴 배경" : "메인 메뉴 배경"}
+                  icon="color_wheel"
+                  bodyClassName="[&>div:first-child]:pt-0 [&>div:first-child]:border-t-0"
+                >
+                  <BackgroundControls title="배경 채우기" bg={screen === "game_menu" ? spec.overlays.gameMenu : spec.overlays.mainMenu} onChange={bg=>updateSpec(s=>({...s,overlays:{...s.overlays,[screen==="game_menu"?"gameMenu":"mainMenu"]:bg}}))}/>
+                </SectionCard>
+                {screen === "game_menu" && (
+                  <SectionCard title="내용 영역 프레임" icon="images" bodyClassName="[&>div:first-child]:pt-0 [&>div:first-child]:border-t-0">
+                    <BackgroundControls title="프레임 채우기" bg={spec.frame.background} onChange={(bg) => updateSpec((s) => ({ ...s, frame: { ...s.frame, background: bg } }))} />
+                  </SectionCard>
+                )}
               </>
             )}
 
             {section === "slots" && (
-              <div className="space-y-2">
+              <SectionCard title="이미지 / SVG 슬롯" icon="images" bodyClassName="space-y-2.5">
                 <p className="text-[10.5px] ui-muted leading-snug">
-                  화면 요소마다 CSS, 이미지 파일 또는 SVG 코드를 사용할 수 있습니다.
+                  요소마다 CSS, 이미지 파일 또는 SVG 코드를 지정합니다
                 </p>
                 <button
                   type="button"
-                  className="win98-btn-compact !min-h-[24px] !px-2 text-[11px]"
+                  className="win98-btn-compact w-full justify-center !min-h-[24px] !px-2 text-[11px]"
                   onClick={() => batchInputRef.current?.click()}
-                  title="textbox.png, namebox.png 등 여러 파일을 한 번에 불러와 파일명에 맞춰 화면 요소에 자동 배치"
+                  title="textbox.png, namebox.png 등 여러 파일을 파일명에 맞춰 자동 배치"
                 >
                   <SilkIcon name="add_photo" size={12} />
-                  <span>이미지 일괄 가져오기</span>
+                  <span>이미지 일괄 가져오기…</span>
                 </button>
 
-                <label className="block space-y-0.5">
+                <label className="block space-y-1">
                   <span className="font-semibold">화면 요소</span>
                   <select
                     value={selectedSlot}
                     onChange={(e) => setSelectedSlot(e.target.value as GuiSlotId)}
-                    className="w-full px-1.5 py-1 text-[11px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
+                    className="w-full h-[26px] px-1.5 text-[11px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
                   >
                     {GUI_SLOT_META.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -738,9 +768,11 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
                   </select>
                 </label>
 
-                <div className="text-[10px] ui-muted font-mono">{selectedSlotMeta.relPath}</div>
+                <div className="text-[10px] ui-muted font-mono px-1.5 py-1 rounded bg-[var(--ui-chrome-bg)] border border-[var(--ui-border)]">
+                  {selectedSlotMeta.relPath}
+                </div>
 
-                <div className="grid grid-cols-3 gap-1">
+                <div className="ui-segmented w-full">
                   {(
                     [
                       ["css", "CSS 생성"],
@@ -751,7 +783,8 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
                     <button
                       key={mode}
                       type="button"
-                      className={`win98-btn-compact !min-h-[22px] !px-1 text-[10px] justify-center ${selectedSlotOv.mode === mode ? "is-active text-[var(--ui-accent)] font-bold" : ""}`}
+                      className="flex-1 text-[10px] !px-1"
+                      aria-pressed={selectedSlotOv.mode === mode}
                       onClick={() => {
                         updateSpec((prev) => ({
                           ...prev,
@@ -776,7 +809,7 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
                 </div>
 
                 {selectedSlotOv.mode === "image" && (
-                  <div className="space-y-1.5 p-2 rounded border border-[var(--ui-border)] bg-[var(--ui-well-bg)]">
+                  <div className="space-y-1.5 p-2 rounded border border-[var(--ui-border)] bg-[var(--ui-chrome-bg)]">
                     <input
                       ref={slotInputRef}
                       type="file"
@@ -794,7 +827,7 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
                       onClick={() => slotInputRef.current?.click()}
                     >
                       <SilkIcon name="add_photo" size={12} />
-                      <span>이미지 파일 선택...</span>
+                      <span>이미지 파일 선택…</span>
                     </button>
                     {selectedSlotOv.imageDataUrl && (
                       <div className="space-y-1">
@@ -814,7 +847,7 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
                         <button
                           key={tpl.id}
                           type="button"
-                          className="win98-plain-btn px-1.5 py-0.5 text-[9.5px] border border-[var(--ui-border)] rounded bg-[var(--ui-well-bg)] hover:bg-[var(--ui-hover-bg)]"
+                          className="win98-plain-btn px-1.5 py-0.5 text-[9.5px] border border-[var(--ui-border)] rounded bg-[var(--ui-chrome-bg)] hover:bg-[var(--ui-hover-bg)]"
                           onClick={() => {
                             updateSpec((prev) => ({
                               ...prev,
@@ -864,7 +897,7 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
                     <span>이미지 분할선 편집</span>
                   </button>
                 )}
-              </div>
+              </SectionCard>
             )}
 
             </fieldset>

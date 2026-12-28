@@ -5,6 +5,7 @@ import { formatFileSize, slugifyBuildName } from "../lib/projectHelpers";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
+import { SectionCard } from "./ui/SectionCard";
 
 function formatUpdatedDate(epochSec: number): string {
   if (!epochSec) return "";
@@ -235,19 +236,14 @@ export function ProjectHubModal() {
           )}
 
           {/* Managed Projects List */}
-          <fieldset className="p-2.5 space-y-2 border border-[var(--ui-border)] rounded-sm">
-            <legend className="px-1 font-bold text-[var(--ui-accent)] flex items-center gap-1">
-              <SilkIcon name="folder" size={12} />
-              <span>내장 보관함 프로젝트 ({managedProjects.length}개)</span>
-            </legend>
-
+          <SectionCard title={`내장 보관함 프로젝트 (${managedProjects.length}개)`} icon="folder" bodyClassName="space-y-2">
             {managedProjects.length === 0 ? (
               <div className="win98-inset p-4 space-y-2 text-[11px] leading-relaxed">
-                <div className="font-bold text-[var(--ui-text)]">아직 보관함에 저장된 프로젝트가 없습니다.</div>
+                <div className="font-bold text-[var(--ui-text)]">아직 보관함에 저장된 프로젝트가 없습니다</div>
                 <ol className="list-decimal list-inside space-y-1 ui-muted">
-                  <li>Windows PC의 Ren&apos;Py Studio에서 <b>내보내기 → 소스 ZIP 내보내기</b>로 프로젝트를 압축합니다.</li>
-                  <li>클라우드 드라이브나 케이블로 태블릿에 옮긴 뒤, 위 <b>PC 프로젝트 .zip 가져오기</b>를 누르세요.</li>
-                  <li>또는 <b>새 프로젝트 만들기</b>로 태블릿에서 바로 비주얼 노벨을 시작할 수 있습니다.</li>
+                  <li>Windows PC의 Ren&apos;Py Studio에서 <b>내보내기 → 소스 ZIP 내보내기</b>로 프로젝트를 압축합니다</li>
+                  <li>클라우드 드라이브나 케이블로 태블릿에 옮긴 뒤 위 <b>PC 프로젝트 .zip 가져오기</b>를 누르세요</li>
+                  <li>또는 <b>새 프로젝트 만들기</b>로 태블릿에서 바로 시작할 수 있습니다</li>
                 </ol>
               </div>
             ) : (
@@ -268,7 +264,7 @@ export function ProjectHubModal() {
                           <SilkIcon name="script_code" size={13} />
                           <span className="truncate">{item.name}</span>
                           {isActive && (
-                            <span className="px-1.5 py-0 text-[9px] rounded-sm bg-[var(--ui-accent)] text-white shrink-0">
+                            <span className="ui-status-pill is-info shrink-0">
                               현재 열림
                             </span>
                           )}
@@ -320,7 +316,7 @@ export function ProjectHubModal() {
                 })}
               </div>
             )}
-          </fieldset>
+          </SectionCard>
         </div>
 
         <div className="shrink-0 border-t border-[var(--ui-border)] px-3 py-2 flex items-center justify-between gap-2 bg-[var(--ui-surface-alt)] text-[10.5px]">

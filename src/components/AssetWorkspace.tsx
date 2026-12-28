@@ -49,7 +49,7 @@ function Divider({
   onChange: (w: number) => void;
 }) {
   const start = useRef(0);
-  const clamp = (v: number) => onChange(Math.min(430, Math.max(side === "left" ? 176 : 252, v)));
+  const clamp = (v: number) => onChange(Math.min(440, Math.max(side === "left" ? 176 : 268, v)));
   const sign = side === "left" ? 1 : -1;
   return (
     <div
@@ -81,7 +81,7 @@ export function AssetWorkspace() {
   );
   const [right, inspect] = useLayoutPreference("props", true);
   const [lw, setLeft] = useLayoutPreference("left", 222);
-  const [rw, setRight] = useLayoutPreference("right", 288);
+  const [rw, setRight] = useLayoutPreference("right", 304);
   const [q, search] = useState("");
   const [link, relink] = useState(false);
   const input = useRef<HTMLInputElement>(null);
@@ -179,9 +179,10 @@ export function AssetWorkspace() {
       {!w.rename && message}
       <div className="aw-bar">
         <button aria-expanded={left} className="win98-btn-compact" onClick={() => toggle(!left)}>
-          <SilkIcon name="folder" size={14} />
+          <SilkIcon name="folder" size={13} />
           목록
         </button>
+        <span className="ui-divider-v" aria-hidden="true" />
         <MenuButton
           label={gui ? current.name : "시안 열기"}
           ariaLabel="시안 관리"
@@ -214,43 +215,35 @@ export function AssetWorkspace() {
           ]}
         />
         {!gui && (
-          <strong className="truncate max-w-[24vw]" title={data.path}>
+          <strong className="truncate max-w-[24vw] font-mono text-[11px]" title={data.path}>
             {data.path}
           </strong>
         )}
-        <span role="status" className="ui-muted">
-          {w.busy ? "저장 중…" : w.dirty ? "수정 중" : w.savedAt ? "✓ 저장됨" : gui ? "기본 시안" : "원본"} ·{" "}
+        <span
+          role="status"
+          className={`ui-status-pill ${w.busy || w.dirty ? "is-warn" : w.savedAt ? "is-ok" : "is-neutral"}`}
+        >
+          {w.busy ? "저장 중…" : w.dirty ? "수정 중" : w.savedAt ? "저장됨" : gui ? "기본 시안" : "원본"} ·{" "}
           {gui ? appliedLabel(w) : "원본 보호"}
-          {!isTauri() ? " · 이 브라우저" : ""}
+          {!isTauri() ? " · 브라우저" : ""}
         </span>
-        {gui ? (
-          <div className="flex gap-1">
-            {["탐색", "편집"].map((m, i) => (
-              <button
-                key={m}
-                className="win98-btn-compact"
-                aria-pressed={w.editing === !!i}
-                onClick={() => useBench.setState({ editing: !!i })}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-        ) : (
+        {!gui && (
           <button className="win98-btn-compact" onClick={() => relink(true)}>
             원본 다시 연결
           </button>
         )}
-        <div ref={host} className="flex ml-auto items-center gap-1" />
+        <div ref={host} className="flex ml-auto items-center gap-1.5" />
+        <span className="ui-divider-v" aria-hidden="true" />
         <button className="win98-btn-compact" aria-expanded={right} onClick={() => inspect(!right)}>
-          속성 {right ? "접기" : "열기"}
+          <SilkIcon name={right ? "application_side_contract" : "application_side_expand"} size={13} />
+          <span>속성 {right ? "접기" : "열기"}</span>
         </button>
       </div>
       <div className="flex flex-1 min-h-0 relative">
         {left && (
           <>
             <div className="aw-list">
-              <div className="flex items-center gap-1 p-2">
+              <div className="aw-list-search flex items-center gap-1.5 p-2">
                 <input
                   type="search"
                   aria-label="에셋 검색"

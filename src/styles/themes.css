@@ -2,12 +2,11 @@
    Ren'Py Studio — Multi-Theme Skins
    1. primer-light  (GitHub Primer CSS / @primer/primitives, MIT) — Default Light
    2. primer-dark   (GitHub Primer CSS / @primer/primitives, MIT) — Default Dark
-   3. win7          (7.css, MIT)
-   4. win98         (98.css, MIT)
-   5. psone         (PSone.css, MIT — offline styling)
-   6. paper         (papercss, ISC — offline styling)
-   7. ds            (@spiritov/ds.css, ISC — bundled nitrods font)
-   8. spectrum      (@spectrum-web-components/styles, Apache-2.0)
+   3. win98         (98.css, MIT)
+   4. psone         (PSone.css, MIT — offline styling)
+   5. paper         (papercss, ISC — offline styling)
+   6. spectrum      (@spectrum-web-components/styles, Apache-2.0 — Light)
+   7. spectrum-dark (@spectrum-web-components/styles, Apache-2.0 — Dark)
    ============================================================================ */
 
 /* 1. GitHub Primer CSS — Light (Default) */
@@ -66,6 +65,27 @@
   --ui-graph-minimap-mask: rgba(9, 105, 218, 0.12);
   --ui-kbd-bg: var(--bgColor-muted, #f6f8fa);
   --ui-kbd-text: var(--fgColor-default, #1f2328);
+  --ui-canvas-bg: #dde3ea;
+  --ui-chrome-bg: #f0f3f6;
+  --ui-card-bg: #ffffff;
+  --ui-card-header-bg: #f3f6f9;
+  --ui-card-shadow: 0 1px 2px rgba(31, 35, 40, 0.06);
+  --ui-overlay-bg: #ffffff;
+  --ui-overlay-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+  --ui-segmented-bg: #e4e9ef;
+  --ui-segmented-active-bg: #ffffff;
+  --ui-status-ok-bg: #dafbe1;
+  --ui-status-ok-fg: #116329;
+  --ui-status-ok-border: #4ac26b;
+  --ui-status-info-bg: #ddf4ff;
+  --ui-status-info-fg: #0550ae;
+  --ui-status-info-border: #54aeff;
+  --ui-status-warn-bg: #fff8c5;
+  --ui-status-warn-fg: #7d4e00;
+  --ui-status-warn-border: #d4a72c;
+  --ui-status-neutral-bg: #eaeef2;
+  --ui-status-neutral-fg: #3b434b;
+  --ui-status-neutral-border: #c5ced8;
 }
 
 /* 2. GitHub Primer CSS — Dark (Default Dark) */
@@ -134,11 +154,42 @@
   --ui-checker-b: #212830;
   --ui-kbd-bg: var(--bgColor-muted, #151b23);
   --ui-kbd-text: var(--fgColor-default, #f0f6fc);
+  --ui-canvas-bg: #06090f;
+  --ui-chrome-bg: #161b22;
+  --ui-card-bg: #0d1117;
+  --ui-card-header-bg: #161b22;
+  --ui-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  --ui-overlay-bg: #161b22;
+  --ui-overlay-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+  --ui-segmented-bg: #0b0f15;
+  --ui-segmented-active-bg: #212830;
+  --ui-status-ok-bg: #122e1d;
+  --ui-status-ok-fg: #56d364;
+  --ui-status-ok-border: #2ea043;
+  --ui-status-info-bg: #10263f;
+  --ui-status-info-fg: #79c0ff;
+  --ui-status-info-border: #388bfd;
+  --ui-status-warn-bg: #332508;
+  --ui-status-warn-fg: #e3b341;
+  --ui-status-warn-border: #bb8009;
+  --ui-status-neutral-bg: #212830;
+  --ui-status-neutral-fg: #c9d1d9;
+  --ui-status-neutral-border: #3d444d;
 }
 
 /* Primer Signature Box, Primary Button, Active Pane & UnderlineNav Tabs */
 :root[data-ui-theme^="primer-"] :is(.win98-panel, .win98-raised, .win98-inset, .ui-pane-frame) {
   box-shadow: none;
+}
+
+:root[data-ui-theme^="primer-"] .studio-toolbar {
+  background: var(--ui-chrome-bg);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+:root[data-ui-theme^="primer-"] .ui-pane-header {
+  background: var(--ui-card-header-bg);
+  border-bottom: 1px solid var(--ui-border);
 }
 
 :root[data-ui-theme^="primer-"] .title-bar {
@@ -159,7 +210,7 @@
 }
 
 :root[data-ui-theme^="primer-"] .ui-pane-frame.is-active-pane > .ui-pane-header {
-  background: var(--ui-titlebar-bg);
+  background: var(--ui-card-header-bg);
   color: var(--ui-text);
   box-shadow: inset 0 -2px 0 var(--ui-accent);
 }
@@ -190,13 +241,14 @@
 }
 
 :root[data-ui-theme^="primer-"] .studio-toolbar [role="tablist"] {
-  gap: 4px;
+  gap: 2px;
+  padding: 2px;
 }
 
 :root[data-ui-theme^="primer-"] .studio-toolbar [role="tab"] {
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: calc(var(--ui-radius-sm) - 2px);
   color: var(--ui-text-muted);
   box-shadow: none;
   position: relative;
@@ -208,11 +260,12 @@
 }
 
 :root[data-ui-theme^="primer-"] .studio-toolbar [role="tab"][aria-selected="true"] {
-  background: transparent;
+  background: var(--ui-segmented-active-bg);
   color: var(--ui-text);
+  border-color: var(--ui-border);
   font-weight: 700;
-  box-shadow: inset 0 -2px 0 var(--underlineNav-borderColor-active, #fd8c73);
-  border-radius: 6px 6px 0 0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+  border-radius: calc(var(--ui-radius-sm) - 2px);
 }
 
 /* 3. Windows 98 (98.css) */
@@ -339,146 +392,7 @@
   box-shadow: inset -1px -1px #0a0a0a, inset 1px 1px #ffffff, inset -2px -2px #808080, inset 2px 2px #dfdfdf !important;
 }
 
-/* 4. Windows 7 Aero (7.css) */
-:root[data-ui-theme="win7"] {
-  --ui-bg: #dce6f2;
-  --ui-surface: #eef2f7;
-  --ui-surface-alt: #f7f9fc;
-  --ui-inset-bg: #ffffff;
-  --ui-well-bg: #e5ebf3;
-  --ui-text: #0f172a;
-  --ui-text-muted: #4b5563;
-  --ui-border: #b8c6d8;
-  --ui-border-strong: #6b88a8;
-  --ui-accent: #1d6ca8;
-  --ui-accent-hover: #2c88cc;
-  --ui-accent-text: #ffffff;
-  --ui-focus-ring: #2c628b;
-  --ui-selection-bg: #3399ff;
-  --ui-selection-text: #ffffff;
-  --ui-titlebar-bg: linear-gradient(180deg, #b8d3ee 0%, #6ba1d6 45%, #3d7bbd 50%, #5b9ad6 100%);
-  --ui-titlebar-text: #0a1b2e;
-  --ui-subbar-bg: linear-gradient(180deg, #f7fbff, #dde8f5);
-  --ui-subbar-text: #1e3a5f;
-  --ui-tip-bg: #fffde1;
-  --ui-tip-text: #111111;
-  --ui-tip-border: #767676;
-  --ui-hover-bg: #dff0fd;
-  --ui-radius: 6px;
-  --ui-radius-sm: 3px;
-  --ui-font: "Segoe UI", "Malgun Gothic", "Noto Sans KR", Arial, sans-serif;
-  --ui-code-bg: #ffffff;
-  --ui-code-text: #000000;
-  --ui-code-gutter-bg: #f0f4f9;
-  --ui-code-gutter-text: #556677;
-  --ui-code-active-line: #e4f2fe;
-  --ui-code-active-gutter: #cde6fb;
-  --ui-code-selection: #3399ff40;
-  --ui-btn-bg: linear-gradient(180deg, #f2f2f2 45%, #ebebeb 45%, #cfcfcf);
-  --ui-btn-hover-bg: linear-gradient(180deg, #eaf6fd 45%, #bee6fd 45%, #a7d9f5);
-  --ui-btn-active-bg: linear-gradient(180deg, #e5f4fc, #c4e5f6 30% 50%, #98d1ef 50%, #68b3db);
-  --ui-btn-text: #000000;
-  --ui-btn-border: #8e8f8f;
-  --ui-badge-bg: #e9f1f9;
-  --ui-badge-border: #9fc0df;
-  --ui-graph-bg: #e7eef6;
-  --ui-graph-dot: #b6c8dc;
-  --ui-graph-minimap-bg: #f5f9fd;
-  --ui-graph-minimap-mask: rgba(69, 128, 196, 0.16);
-}
-
-:root[data-ui-theme="win7"] .win98-panel {
-  border: 1px solid #9ab0c7;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75);
-}
-
-:root[data-ui-theme="win7"] .win98-raised {
-  border: 1px solid #b5c4d6;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.85), 0 1px 2px rgba(0, 0, 0, 0.08);
-}
-
-:root[data-ui-theme="win7"] .win98-titlebar-sm {
-  text-shadow: 0 0 6px rgba(255, 255, 255, 0.9);
-  border-bottom: 1px solid #3c6ea2;
-}
-
-:root[data-ui-theme="win7"] .title-bar {
-  text-shadow: 0 0 8px rgba(255, 255, 255, 0.95);
-  border-bottom: 1px solid #386ca0;
-}
-
-:root[data-ui-theme="win7"] button.win98-btn-compact {
-  background: var(--w7-el-grad, linear-gradient(#f2f2f2 45%, #ebebeb 45%, #cfcfcf));
-  border: 1px solid #8e8f8f;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.8);
-  border-radius: 3px;
-  color: #000000;
-}
-
-:root[data-ui-theme="win7"] button.win98-btn-compact:hover:not(:disabled) {
-  background: var(--w7-el-grad-h, linear-gradient(#eaf6fd 45%, #bee6fd 45%, #a7d9f5));
-  border-color: #3c7fb1;
-}
-
-:root[data-ui-theme="win7"] button.win98-btn-compact.is-active,
-:root[data-ui-theme="win7"] button.win98-btn-compact:active:not(:disabled) {
-  background: var(--w7-el-grad-a, linear-gradient(#e5f4fc, #c4e5f6 30% 50%, #98d1ef 50%, #68b3db));
-  border-color: #2c628b;
-  box-shadow: inset 1px 1px 0 rgba(0, 0, 0, 0.2);
-}
-
-:root[data-ui-theme="win7"] button.win98-btn-primary {
-  border-color: #3c7fb1;
-  background: linear-gradient(180deg, #dcf1fd 45%, #9bd5fa 45%, #4ea5e0);
-  color: #07223a;
-  box-shadow: inset 0 0 0 1px #bce4fc;
-}
-
-:root[data-ui-theme="win7"] .window {
-  background: linear-gradient(135deg, #c2daf0, #6fa3d4);
-  border: 1px solid rgba(0, 0, 0, 0.65);
-  border-radius: 6px;
-  padding: 5px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.7);
-}
-
-:root[data-ui-theme="win7"] .window-body {
-  background: #f0f0f0;
-  border: 1px solid rgba(0, 0, 0, 0.55);
-  border-radius: 2px;
-}
-
-/* Neutralize 7.css `.window[role=dialog]` (which hides dialogs unless matched by :target) */
-:root[data-ui-theme="win7"] .window[role="dialog"] {
-  position: relative;
-  left: auto;
-  top: auto;
-  transform: none;
-  opacity: 1;
-  visibility: visible;
-  z-index: auto;
-  transition: none;
-}
-
-/* Neutralize 7.css `.group` form-stack rule so Tailwind `group` markers never turn rows vertical */
-:root[data-ui-theme="win7"] .group {
-  flex-direction: row;
-  gap: 0;
-}
-
-:root[data-ui-theme="win7"] .group.gap-1\.5 {
-  gap: 0.375rem;
-}
-
-:root[data-ui-theme="win7"] .group.block {
-  display: block;
-}
-
-:root[data-ui-theme="win7"] .group + .group {
-  margin-top: 0;
-}
-
-/* 5. PlayStation 1 (PSone.css — offline FF7 BIOS aesthetic) */
+/* 4. PlayStation 1 (PSone.css — offline FF7 BIOS aesthetic) */
 :root[data-ui-theme="psone"] {
   --ui-bg: #050712;
   --ui-surface: #0a1760;
@@ -586,7 +500,7 @@
   opacity: 0.8;
 }
 
-/* 6. PaperCSS (papercss — offline hand-drawn notebook) */
+/* 5. PaperCSS (papercss — offline hand-drawn notebook) */
 :root[data-ui-theme="paper"] {
   --ui-bg: #f6f2e7;
   --ui-surface: #fffdf7;
@@ -671,109 +585,7 @@
   border: 1.5px solid #41403e;
 }
 
-/* 7. Nintendo DS Lite (@spiritov/ds.css — PictoChat grid) */
-:root[data-ui-theme="ds"] {
-  --ui-bg: #e3e3e3;
-  --ui-surface: #ececec;
-  --ui-surface-alt: #f8f8f8;
-  --ui-inset-bg: #ffffff;
-  --ui-well-bg: #d9d9d9;
-  --ui-text: #1c1c1c;
-  --ui-text-muted: #505050;
-  --ui-border: #606060;
-  --ui-border-strong: #1c1c1c;
-  --ui-accent: #e36100;
-  --ui-accent-hover: #fb9200;
-  --ui-accent-text: #ffffff;
-  --ui-focus-ring: #e36100;
-  --ui-selection-bg: #0059f3;
-  --ui-selection-text: #ffffff;
-  --ui-titlebar-bg: #282828;
-  --ui-titlebar-text: #fbd300;
-  --ui-subbar-bg: #61829a;
-  --ui-subbar-text: #ffffff;
-  --ui-tip-bg: #fff8c4;
-  --ui-tip-text: #1c1c1c;
-  --ui-tip-border: #e36100;
-  --ui-hover-bg: #d7e5f2;
-  --ui-radius: 0px;
-  --ui-radius-sm: 0px;
-  --ui-font: "DS System", "Malgun Gothic", "Dotum", system-ui, sans-serif;
-  --ui-font-mono: "DS System", "Consolas", "D2Coding", ui-monospace, monospace;
-  --ui-danger: #c60015;
-  --ui-success: #00802c;
-  --ui-warning: #b84c00;
-  --ui-code-bg: #ffffff;
-  --ui-code-text: #1c1c1c;
-  --ui-code-gutter-bg: #e3e3e3;
-  --ui-code-gutter-text: #494949;
-  --ui-code-active-line: #fff0d6;
-  --ui-code-active-gutter: #fbd30066;
-  --ui-code-selection: #0059f333;
-  --ui-btn-bg: #efefef;
-  --ui-btn-hover-bg: #fff0d6;
-  --ui-btn-active-bg: #fbd300;
-  --ui-btn-text: #1c1c1c;
-  --ui-btn-border: #282828;
-  --ui-btn-shadow: inset 0 -2px 0 #a2a2a2, inset 0 2px 0 #ffffff;
-  --ui-badge-bg: #e3e3e3;
-  --ui-badge-border: #494949;
-  --ui-graph-bg: #e3e3e3;
-  --ui-graph-dot: #b5b5b5;
-  --ui-graph-minimap-bg: #f4f4f4;
-  --ui-graph-minimap-mask: rgba(227, 97, 0, 0.16);
-  --ui-checker-a: #ffffff;
-  --ui-checker-b: #d0d0d0;
-  --ui-kbd-bg: #282828;
-  --ui-kbd-text: #fbd300;
-}
-
-:root[data-ui-theme="ds"] body,
-:root[data-ui-theme="ds"] main {
-  background-color: #e3e3e3;
-  background-image:
-    linear-gradient(to right, #c3c3c3 1px, transparent 1px),
-    linear-gradient(to bottom, #c3c3c3 1px, transparent 1px);
-  background-size: 16px 16px;
-}
-
-:root[data-ui-theme="ds"] .win98-panel {
-  border: 2px solid #282828;
-  box-shadow: none;
-}
-
-:root[data-ui-theme="ds"] .win98-raised,
-:root[data-ui-theme="ds"] button.win98-btn-compact {
-  border: 2px solid #282828;
-  clip-path: polygon(
-    2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px), 0 2px, 2px 2px, 2px 0,
-    calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px),
-    calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%
-  );
-}
-
-:root[data-ui-theme="ds"] .win98-inset {
-  border: 2px solid #494949;
-}
-
-:root[data-ui-theme="ds"] .window {
-  border: 3px solid #282828;
-  box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.25);
-}
-
-:root[data-ui-theme="ds"] button.win98-btn-primary {
-  background: #e36100;
-  border-color: #282828;
-  color: #ffffff;
-  box-shadow: inset 0 -2px 0 #9c4000, inset 0 2px 0 #ffb06b;
-}
-
-:root[data-ui-theme="ds"] .title-bar,
-:root[data-ui-theme="ds"] .win98-titlebar-sm {
-  border-bottom: 2px solid #e36100;
-}
-
-/* Spectrum Light. Adobe's bundled medium scale and light palette are injected by themeEngine. */
+/* 6. Spectrum Light. Adobe's bundled medium scale and light palette are injected by themeEngine. */
 :root[data-ui-theme="spectrum"] {
   --ui-bg: var(--spectrum-global-color-gray-200);
   --ui-surface: var(--spectrum-global-color-gray-100);
@@ -819,32 +631,161 @@
   --ui-badge-bg: var(--ui-surface);
   --ui-badge-border: var(--ui-border);
   --ui-graph-bg: var(--ui-surface);
+  --ui-canvas-bg: #d5d9df;
+  --ui-chrome-bg: #eceff3;
+  --ui-card-bg: #ffffff;
+  --ui-card-header-bg: #f4f6f8;
+  --ui-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+  --ui-overlay-bg: #ffffff;
+  --ui-overlay-shadow: 0 4px 14px rgba(15, 23, 42, 0.16);
+  --ui-segmented-bg: #dfe3e8;
+  --ui-segmented-active-bg: #ffffff;
+  --ui-status-ok-bg: #dcfce7;
+  --ui-status-ok-fg: #14532d;
+  --ui-status-ok-border: #4ade80;
+  --ui-status-info-bg: #dbeafe;
+  --ui-status-info-fg: #1e40af;
+  --ui-status-info-border: #60a5fa;
+  --ui-status-warn-bg: #fef3c7;
+  --ui-status-warn-fg: #78350f;
+  --ui-status-warn-border: #f59e0b;
+  --ui-status-neutral-bg: #e8ecf0;
+  --ui-status-neutral-fg: #334155;
+  --ui-status-neutral-border: #cbd5e1;
 }
-:root[data-ui-theme="spectrum"] :is(.win98-panel,.win98-raised,.win98-inset,.ui-pane-frame) {
+
+/* 7. Spectrum Dark. Adobe's bundled medium scale and dark palette are injected by themeEngine. */
+:root[data-ui-theme="spectrum-dark"] {
+  --ui-bg: var(--spectrum-global-color-gray-50, #1d1d1d);
+  --ui-surface: var(--spectrum-global-color-gray-100, #323232);
+  --ui-surface-alt: var(--spectrum-global-color-gray-75, #262626);
+  --ui-inset-bg: var(--spectrum-global-color-gray-50, #1d1d1d);
+  --ui-well-bg: var(--spectrum-global-color-gray-75, #262626);
+  --ui-text: var(--spectrum-global-color-gray-800, #ebebeb);
+  --ui-text-muted: var(--spectrum-global-color-gray-600, #b2b2b2);
+  --ui-border: var(--spectrum-global-color-gray-300, #545454);
+  --ui-border-strong: var(--spectrum-global-color-gray-400, #707070);
+  --ui-accent: var(--spectrum-global-color-blue-500, #54a3f6);
+  --ui-accent-hover: var(--spectrum-global-color-blue-600, #72b7f9);
+  --ui-accent-text: #ffffff;
+  --ui-focus-ring: var(--spectrum-global-color-blue-400, #348ff4);
+  --ui-selection-bg: #1473e6;
+  --ui-selection-text: #ffffff;
+  --ui-titlebar-bg: var(--spectrum-global-color-gray-75, #262626);
+  --ui-titlebar-text: var(--spectrum-global-color-gray-800, #ebebeb);
+  --ui-subbar-bg: var(--spectrum-global-color-gray-100, #323232);
+  --ui-subbar-text: var(--spectrum-global-color-gray-700, #d1d1d1);
+  --ui-tip-bg: #2b2416;
+  --ui-tip-text: #f5e6c8;
+  --ui-tip-border: #8a6518;
+  --ui-hover-bg: #3a3a3a;
+  --ui-radius: var(--spectrum-global-dimension-size-100);
+  --ui-radius-sm: var(--spectrum-global-dimension-size-50);
+  --ui-font: "Adobe Clean", "Segoe UI", "Malgun Gothic", system-ui, sans-serif;
+  --ui-danger: var(--spectrum-global-color-red-600, #ff755e);
+  --ui-success: var(--spectrum-global-color-green-600, #43c78f);
+  --ui-warning: #f0b429;
+  --ui-code-bg: #1b1b1b;
+  --ui-code-text: #ebebeb;
+  --ui-code-gutter-bg: #242424;
+  --ui-code-gutter-text: #909090;
+  --ui-code-active-line: #2a2a2a;
+  --ui-code-active-gutter: #233a54;
+  --ui-code-selection: rgba(84, 163, 246, 0.3);
+  --ui-btn-bg: #383838;
+  --ui-btn-text: #ebebeb;
+  --ui-btn-border: #545454;
+  --ui-btn-hover-bg: #464646;
+  --ui-btn-active-bg: #2c2c2c;
+  --ui-btn-shadow: none;
+  --ui-badge-bg: #2a2a2a;
+  --ui-badge-border: #545454;
+  --ui-badge-purple: #d8b4fe;
+  --ui-badge-green: #6ee7b7;
+  --ui-badge-blue: #93c5fd;
+  --ui-badge-amber: #fcd34d;
+  --ui-badge-pink: #f9a8d4;
+  --ui-badge-orange: #fdba74;
+  --ui-badge-red: #fca5a5;
+  --ui-badge-teal: #5eead4;
+  --ui-graph-bg: #1b1b1b;
+  --ui-graph-dot: #3f3f3f;
+  --ui-graph-minimap-bg: #262626;
+  --ui-graph-minimap-mask: rgba(84, 163, 246, 0.16);
+  --ui-checker-a: #2a2a2a;
+  --ui-checker-b: #383838;
+  --ui-kbd-bg: #2a2a2a;
+  --ui-kbd-text: #ebebeb;
+  --ui-canvas-bg: #161616;
+  --ui-chrome-bg: #262626;
+  --ui-card-bg: #323232;
+  --ui-card-header-bg: #3a3a3a;
+  --ui-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.42);
+  --ui-overlay-bg: #3f3f3f;
+  --ui-overlay-shadow: 0 8px 22px rgba(0, 0, 0, 0.58);
+  --ui-segmented-bg: #1d1d1d;
+  --ui-segmented-active-bg: #3f3f3f;
+  --ui-status-ok-bg: #143326;
+  --ui-status-ok-fg: #6ee7b7;
+  --ui-status-ok-border: #2bb47d;
+  --ui-status-info-bg: #152b47;
+  --ui-status-info-fg: #93c5fd;
+  --ui-status-info-border: #348ff4;
+  --ui-status-warn-bg: #382812;
+  --ui-status-warn-fg: #fcd34d;
+  --ui-status-warn-border: #d99116;
+  --ui-status-neutral-bg: #383838;
+  --ui-status-neutral-fg: #d1d1d1;
+  --ui-status-neutral-border: #545454;
+}
+
+:root[data-ui-theme^="spectrum"] :is(.win98-panel,.win98-raised,.win98-inset,.ui-pane-frame) {
   box-shadow: none;
 }
-:root[data-ui-theme="spectrum"] .ui-pane-frame.is-active-pane > .ui-pane-header {
+:root[data-ui-theme^="spectrum"] .studio-toolbar {
+  background: var(--ui-chrome-bg);
+  border-bottom: 1px solid var(--ui-border);
+}
+:root[data-ui-theme^="spectrum"] .ui-pane-header {
+  background: var(--ui-card-header-bg);
+  border-bottom: 1px solid var(--ui-border);
+}
+:root[data-ui-theme^="spectrum"] .ui-pane-frame.is-active-pane > .ui-pane-header {
+  background: var(--ui-card-header-bg);
   box-shadow: inset 0 -2px var(--ui-accent);
   color: var(--ui-accent-hover);
 }
-:root[data-ui-theme="spectrum"] button.win98-btn-primary { border-radius: 20px; }
-:root[data-ui-theme="spectrum"] .studio-toolbar [role=tablist] {
-  background: var(--ui-well-bg);
-  border-radius: 7px;
-  padding: 3px;
+:root[data-ui-theme^="spectrum"] button.win98-btn-primary { border-radius: 20px; }
+:root[data-ui-theme="spectrum-dark"] button.win98-btn-primary {
+  background: #1473e6;
+  border-color: #348ff4;
+  color: #ffffff;
 }
-:root[data-ui-theme="spectrum"] .studio-toolbar [role=tab] {
+:root[data-ui-theme="spectrum-dark"] button.win98-btn-primary:hover:not(:disabled) {
+  background: #0d66d0;
+  border-color: #54a3f6;
+}
+:root[data-ui-theme^="spectrum"] .studio-toolbar [role=tablist] {
+  background: var(--ui-segmented-bg);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  padding: 2px;
+  gap: 2px;
+}
+:root[data-ui-theme^="spectrum"] .studio-toolbar [role=tab] {
   background: transparent;
-  border-color: transparent;
+  border: 1px solid transparent;
+  border-radius: calc(var(--ui-radius-sm) - 2px);
   color: var(--ui-text-muted);
 }
-:root[data-ui-theme="spectrum"] .studio-toolbar [role=tab]:hover { color: var(--ui-text); }
-:root[data-ui-theme="spectrum"] .studio-toolbar [role=tab][aria-selected=true] {
-  background: white;
-  box-shadow: 0 1px 3px #0002;
+:root[data-ui-theme^="spectrum"] .studio-toolbar [role=tab]:hover { color: var(--ui-text); }
+:root[data-ui-theme^="spectrum"] .studio-toolbar [role=tab][aria-selected=true] {
+  background: var(--ui-segmented-active-bg);
+  border-color: var(--ui-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
   color: var(--ui-accent-hover);
 }
-:root[data-ui-theme="spectrum"] [data-block-idx][aria-selected=false]:not(:hover) {
+:root[data-ui-theme^="spectrum"] [data-block-idx][aria-selected=false]:not(:hover) {
   border-color: transparent;
 }
 
@@ -862,3 +803,61 @@
     box-shadow: -8px 0 24px #0003;
   }
 }
+
+/* Retro theme mappings for opaque surface hierarchy tokens (preserve native retro character) */
+:root[data-ui-theme="win98"],
+:root[data-ui-theme="psone"],
+:root[data-ui-theme="paper"] {
+  --ui-canvas-bg: var(--ui-well-bg);
+  --ui-chrome-bg: var(--ui-surface);
+  --ui-card-bg: var(--ui-surface);
+  --ui-card-header-bg: var(--ui-surface-alt);
+  --ui-card-shadow: var(--ui-panel-shadow);
+  --ui-overlay-bg: var(--ui-surface);
+  --ui-overlay-shadow: var(--ui-modal-shadow);
+  --ui-segmented-bg: var(--ui-well-bg);
+  --ui-segmented-active-bg: var(--ui-inset-bg);
+  --ui-status-ok-bg: var(--ui-badge-bg);
+  --ui-status-ok-fg: var(--ui-success);
+  --ui-status-ok-border: var(--ui-success);
+  --ui-status-info-bg: var(--ui-badge-bg);
+  --ui-status-info-fg: var(--ui-accent);
+  --ui-status-info-border: var(--ui-accent);
+  --ui-status-warn-bg: var(--ui-tip-bg);
+  --ui-status-warn-fg: var(--ui-tip-text);
+  --ui-status-warn-border: var(--ui-tip-border);
+  --ui-status-neutral-bg: var(--ui-badge-bg);
+  --ui-status-neutral-fg: var(--ui-text);
+  --ui-status-neutral-border: var(--ui-badge-border);
+}
+
+:root[data-ui-theme="win98"] {
+  --ui-canvas-bg: #a8a8a8;
+  --ui-card-header-bg: #dfdfdf;
+}
+
+:root[data-ui-theme="psone"] {
+  --ui-canvas-bg: #050a2c;
+  --ui-chrome-bg: #0a1760;
+  --ui-card-bg: #0a1760;
+  --ui-card-header-bg: #132a8a;
+  --ui-segmented-bg: #060e40;
+  --ui-segmented-active-bg: #1d3cb8;
+  --ui-status-ok-fg: #86efac;
+  --ui-status-info-fg: #fde047;
+  --ui-status-warn-fg: #f7f48b;
+  --ui-status-neutral-fg: #f3f5ff;
+}
+
+:root[data-ui-theme="paper"] {
+  --ui-canvas-bg: #ece5d2;
+  --ui-chrome-bg: #f6f2e7;
+  --ui-card-header-bg: #efe8d6;
+}
+
+:root[data-ui-theme="paper"] .ui-section-card {
+  border-width: 1.5px;
+  border-color: #41403e;
+}
+
+

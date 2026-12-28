@@ -343,10 +343,11 @@ export function Toolbar() {
       >
         {/* Left: App Badge + File Menu + Save + Undo/Redo + Breadcrumb */}
         <div className="flex items-center gap-1 min-w-0">
-          <span className="hidden sm:inline-flex items-center gap-1 pr-1.5 mr-0.5 border-r border-[var(--ui-border)] font-bold text-[11.5px] text-[var(--ui-accent)] shrink-0">
+          <span className="hidden sm:inline-flex items-center gap-1 pr-1.5 mr-0.5 font-bold text-[11.5px] text-[var(--ui-accent)] shrink-0">
             <SilkIcon name="script_code" size={14} />
             <span className="hidden xl:inline">Ren&apos;Py Studio</span>
           </span>
+          <span className="hidden sm:inline-block ui-divider-v" aria-hidden="true" />
 
           <MenuButton
             label="파일"
@@ -369,6 +370,8 @@ export function Toolbar() {
             <SilkIcon name="disk" size={13} />
             <span className="hidden md:inline">{activeWorkspace === "gui" ? (saveDirty?"저장*":"저장") : dirty ? "저장*" : "저장"}</span>
           </button>
+
+          <span className="ui-divider-v" aria-hidden="true" />
 
           <button
             type="button"
@@ -406,7 +409,7 @@ export function Toolbar() {
         </div>
 
         {/* Center: Workspace Tabs */}
-        <div role="tablist" aria-label="작업 공간" className="flex items-center gap-0.5 shrink-0">
+        <div role="tablist" aria-label="작업 공간" className="ui-segmented shrink-0">
           {workspaceItems.map((ws, idx) => {
             const active = activeWorkspace === ws.id;
             return (
@@ -419,7 +422,7 @@ export function Toolbar() {
                 title={`${ws.label} (${ws.shortcut})`}
                 onClick={() => setWorkspace(ws.id)}
                 onKeyDown={(e) => onWorkspaceTabKey(e, idx)}
-                className={`win98-btn-compact !min-h-[24px] !px-2 ${active ? "is-active text-[var(--ui-accent)]" : ""}`}
+                className={`win98-btn-compact !min-h-[22px] !px-2.5 ${active ? "is-active text-[var(--ui-accent)] font-semibold" : ""}`}
               >
                 <SilkIcon name={ws.icon} size={13} />
                 <span>{ws.label}</span>
@@ -474,6 +477,7 @@ export function Toolbar() {
                   <SilkIcon name="application_side_contract" size={13} />
                 </button>
               </div>
+              <span className="ui-divider-v" aria-hidden="true" />
             </>
           )}
 
@@ -489,7 +493,7 @@ export function Toolbar() {
             <kbd className="ui-kbd hidden lg:inline px-1 py-0 text-[9px] font-mono leading-tight">Ctrl+K</kbd>
           </button>
 
-          <span className="w-px h-4 bg-[var(--ui-border-strong)] mx-0.5 opacity-50" />
+          <span className="ui-divider-v" aria-hidden="true" />
 
           {runtimeCaps.is_mobile ? (
             <div className="inline-flex items-center gap-1">
@@ -556,7 +560,7 @@ export function Toolbar() {
             type="button"
             className="win98-btn-compact !min-h-[24px] !px-1.5"
             onClick={toggleLightDark}
-            aria-label="Primer 라이트 및 다크 전환"
+            aria-label="라이트 및 다크 테마 전환"
             title={`라이트/다크 전환 (현재: ${themeMeta.shortName})`}
           >
             <SilkIcon name="contrast" size={13} />
