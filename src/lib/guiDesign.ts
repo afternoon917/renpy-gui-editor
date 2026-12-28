@@ -49,7 +49,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
   },
   {
     id: "choice_hover",
-    label: "선택지 (호버)",
+    label: "선택지 (마우스를 올렸을 때)",
     relPath: "gui/button/choice_hover_background.png",
     isNineSlice: true,
     description: "메뉴 선택지 마우스 호버 상태 (9-Slice Frame)",
@@ -67,7 +67,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
   },
   {
     id: "notify",
-    label: "알림 토스트",
+    label: "알림",
     relPath: "gui/notify.png",
     isNineSlice: true,
     description: "상단 알림 메시지 배경 (9-Slice Frame)",
@@ -76,7 +76,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
   },
   {
     id: "main_menu_overlay",
-    label: "메인 메뉴 오버레이",
+    label: "메인 메뉴 배경",
     relPath: "gui/overlay/main_menu.png",
     isNineSlice: false,
     description: "메인 메뉴 좌측/전체 반투명 오버레이",
@@ -85,7 +85,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
   },
   {
     id: "game_menu_overlay",
-    label: "게임 메뉴 오버레이",
+    label: "게임 메뉴 배경",
     relPath: "gui/overlay/game_menu.png",
     isNineSlice: false,
     description: "세이브/로드/환경설정 배경 오버레이",
@@ -94,7 +94,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
   },
   {
     id: "slot_idle",
-    label: "세이브 슬롯 (기본)",
+    label: "저장 슬롯 (기본)",
     relPath: "gui/button/slot_idle_background.png",
     isNineSlice: true,
     description: "저장 슬롯 버튼 기본 상태 (9-Slice Frame)",
@@ -103,7 +103,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
   },
   {
     id: "slot_hover",
-    label: "세이브 슬롯 (호버)",
+    label: "저장 슬롯 (마우스를 올렸을 때)",
     relPath: "gui/button/slot_hover_background.png",
     isNineSlice: true,
     description: "저장 슬롯 버튼 호버 상태 (9-Slice Frame)",

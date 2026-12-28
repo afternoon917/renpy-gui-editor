@@ -244,7 +244,7 @@ export function StatusBar() {
         },
         {
           id: "scale-settings",
-          label: "화면 · 레이아웃 설정...",
+          label: "작업 공간 배치 설정...",
           onSelect: () => openSettings("layout"),
         },
       ],
@@ -263,7 +263,7 @@ export function StatusBar() {
           items: [
             {
               id: "sb-console",
-              label: "실행 콘솔 창 토글",
+              label: "실행 콘솔 열기/닫기",
               shortcut: "Ctrl+J",
               checked: consoleVisible,
               onSelect: () => togglePane("console"),
@@ -285,13 +285,13 @@ export function StatusBar() {
             },
             {
               id: "sb-layout",
-              label: "화면 · 레이아웃 설정...",
+              label: "작업 공간 배치 설정...",
               icon: "layout",
               onSelect: () => openSettings("layout"),
             },
             {
               id: "sb-theme",
-              label: "테마 설정 열기...",
+              label: "앱 테마 열기...",
               shortcut: "Ctrl+,",
               icon: "color_wheel",
               onSelect: () => openSettings("theme"),
@@ -306,7 +306,7 @@ export function StatusBar() {
           type="button"
           aria-pressed={consoleVisible}
           onClick={() => togglePane("console")}
-          title="실행 콘솔 창 토글 (Ctrl+J)"
+          title="실행 콘솔 열기/닫기 (Ctrl+J)"
           className={`win98-btn-compact !min-h-[19px] !py-0 !px-1.5 shrink-0 text-[10px] ${
             consoleVisible ? "is-active" : ""
           }`}
@@ -376,7 +376,7 @@ export function StatusBar() {
         <button
           type="button"
           onClick={() => openSettings("theme")}
-          title="테마 설정 열기 (Ctrl+,)"
+          title="앱 테마 열기 (Ctrl+,)"
           className="win98-plain-btn hidden lg:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
         >
           <SilkIcon name="color_wheel" size={11} />

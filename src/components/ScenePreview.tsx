@@ -128,7 +128,7 @@ export function ScenePreview() {
     openContextMenu({
       x,
       y,
-      label: "장면 프리뷰 메뉴",
+      label: "장면 미리보기 메뉴",
       items: [
         {
           id: "pv-prev",
@@ -158,7 +158,7 @@ export function ScenePreview() {
           ? [
               {
                 id: "pv-edit",
-                label: "인스펙터에서 편집",
+                label: "속성에서 편집",
                 shortcut: "Enter",
                 icon: "wrench" as const,
                 onSelect: () => editCurrentLineInInspector(sceneState.cursor_line),
@@ -183,7 +183,7 @@ export function ScenePreview() {
           ? [
               {
                 id: "bg-lightbox",
-                label: "이미지 확대 보기 (Lightbox)",
+                label: "이미지 크게 보기",
                 shortcut: "Z",
                 icon: "magnifier_zoom_in" as const,
                 onSelect: () => {
@@ -213,7 +213,7 @@ export function ScenePreview() {
         { type: "separator" },
         {
           id: "pv-code",
-          label: "코드 에디터로 포커스",
+          label: "코드 편집기로 이동",
           icon: "page_code",
           onSelect: () => requestFocus("code"),
         },
@@ -235,7 +235,7 @@ export function ScenePreview() {
         tabIndex={0}
         data-pane-focus
         role="region"
-        aria-label="16:9 장면 프리뷰 무대"
+        aria-label="16:9 장면 미리보기 무대"
         onKeyDown={onStageKeyDown}
         title="←/→: 장면 넘기기 · Enter: 대사 편집 · Z: 이미지 확대 · B: 배경 코드 · Space: 재생 · 우클릭: 메뉴"
         className="win98-inset p-[2px] max-w-full max-h-full aspect-video h-full preview-stage flex items-stretch ui-focus-inset"
@@ -322,7 +322,7 @@ export function ScenePreview() {
                       },
                       {
                         id: "sp-edit",
-                        label: "인스펙터에서 위치·표정 편집",
+                        label: "속성에서 위치·표정 편집",
                         icon: "wrench",
                         onSelect: () => editCurrentLineInInspector(ch.source_line),
                       },
@@ -423,7 +423,7 @@ export function ScenePreview() {
                   items: [
                     {
                       id: "dlg-edit",
-                      label: "인스펙터에서 대사 편집",
+                      label: "속성에서 대사 편집",
                       shortcut: "Enter / 더블클릭",
                       icon: "wrench",
                       onSelect: () => editCurrentLineInInspector(sceneState.cursor_line),
@@ -448,7 +448,7 @@ export function ScenePreview() {
                 });
               }}
               className="absolute inset-x-2.5 bottom-2 z-20 cursor-pointer"
-              title="클릭: 대사 선택 · Enter/더블클릭: 인스펙터 편집"
+              title="클릭: 대사 선택 · Enter/더블클릭: 속성 편집"
             >
               {sceneState.speaker_name && (
                 <div

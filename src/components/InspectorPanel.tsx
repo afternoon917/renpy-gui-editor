@@ -118,9 +118,9 @@ export function InspectorPanel() {
           openContextMenu({
             x: e.clientX,
             y: e.clientY,
-            label: "속성 인스펙터 메뉴",
+            label: "속성 메뉴",
             items: [
-              { id: "insp-code", label: "코드 에디터로 이동", icon: "page_code", onSelect: () => requestFocus("code") },
+              { id: "insp-code", label: "코드 편집기로 이동", icon: "page_code", onSelect: () => requestFocus("code") },
               { id: "insp-blocks", label: "시나리오 블록으로 이동", icon: "application_view_list", onSelect: () => requestFocus("blocks") },
             ],
           });
@@ -265,7 +265,7 @@ export function InspectorPanel() {
     openContextMenu({
       x: e.clientX,
       y: e.clientY,
-      label: "속성 인스펙터 메뉴",
+      label: "속성 메뉴",
       items: [
         {
           id: "insp-apply",
@@ -313,7 +313,7 @@ export function InspectorPanel() {
         },
         {
           id: "insp-code",
-          label: "코드 에디터로 이동",
+          label: "코드 편집기로 이동",
           icon: "bullet_go",
           onSelect: () => requestFocus("code"),
         },
@@ -344,7 +344,7 @@ export function InspectorPanel() {
           <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
             <legend>대사 편집</legend>
             <label className="block space-y-0.5">
-              <span>화자 (Speaker)</span>
+              <span>화자</span>
               <select value={speakerDraft} onChange={(e) => setSpeakerDraft(e.target.value)} className="w-full h-[22px]">
                 <option value="">(나레이션)</option>
                 {(projectIndex?.characters ?? []).map((c) => (
@@ -444,7 +444,7 @@ export function InspectorPanel() {
           <fieldset disabled={busy || editing === "raw"} className="p-2 space-y-2">
             <legend>{k.type === "scene" ? "배경 연출" : k.type === "show" ? "캐릭터 표시" : "캐릭터 퇴장"}</legend>
             <label className="block space-y-0.5">
-              <span>{k.type === "hide" ? "이미지 태그" : "이미지 스펙"}</span>
+              <span>{k.type === "hide" ? "이미지 태그" : "이미지 이름과 속성"}</span>
               <input
                 data-inspector-primary="1"
                 data-pane-focus
@@ -532,7 +532,7 @@ export function InspectorPanel() {
                   </datalist>
                 </label>
                 <label className="block space-y-0.5">
-                  <span>fadein (초)</span>
+                  <span>페이드 인 (초)</span>
                   <input value={audioFadein} onChange={(e) => setAudioFadein(e.target.value)} placeholder="예: 1.0" className="w-full h-[22px] px-1" />
                 </label>
               </>

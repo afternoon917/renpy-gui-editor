@@ -192,7 +192,7 @@ function FlowGraphInner() {
       tabIndex={0}
       data-pane-region="graph"
       data-pane-focus
-      aria-label="전체 프로젝트 분기 플로우차트"
+      aria-label="전체 프로젝트 분기"
       onKeyDown={onKeyDown}
       className="flex-1 flex flex-col min-h-0 bg-[var(--ui-bg)] p-1 gap-1 outline-none"
     >
@@ -200,7 +200,7 @@ function FlowGraphInner() {
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-bold text-[var(--ui-accent)] inline-flex items-center gap-1 shrink-0">
             <SilkIcon name="chart_organisation" size={14} />
-            분기 플로우차트
+            분기
           </span>
           <span className="ui-muted shrink-0">노드 {graph?.nodes.length ?? 0} · 연결 {graph?.edges.length ?? 0}</span>
           <span className="hidden md:inline-flex items-center gap-2 text-[10px]">
@@ -299,7 +299,7 @@ function FlowGraphInner() {
             openContextMenu({
               x: e.clientX,
               y: e.clientY,
-              label: "플로우차트 메뉴",
+              label: "분기 메뉴",
               items: [
                 { id: "fg-fit", label: "화면에 맞추기", shortcut: "F", icon: "zoom", onSelect: () => void fitView({ duration: 200 }) },
                 { id: "fg-zin", label: "확대", shortcut: "+", icon: "zoom_in", onSelect: () => void zoomIn() },

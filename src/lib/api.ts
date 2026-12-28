@@ -684,26 +684,31 @@ export async function applyProjectGuiDesign(
 
   let backupCreated = false;
   const backupKey = browserGuiKey(BROWSER_GUI_BACKUP_KEY_PREFIX, projectRoot);
+  const warnings: string[] = [];
   try {
-    if (!localStorage.getItem(backupKey)) {
-      const imgBackup: Record<string, string | null> = {};
-      if (browserIndex && request.write_png_assets) {
-        for (const p of request.png_assets) {
-          const existing = browserIndex.images.find((i) => i.rel_path === p.rel_path);
-          imgBackup[p.rel_path] = existing ? existing.abs_path : null;
-        }
+    const previous = localStorage.getItem(backupKey);
+    const backup: BrowserGuiBackup = previous ? JSON.parse(previous) : {
+      guiRpy: browserFiles.get("gui.rpy") ?? null,
+      stylesRpy: browserFiles.get("gui_studio_styles.rpy") ?? null,
+      images: {},
+    };
+    // A project can apply only code first, then include images in a later pass.
+    if (browserIndex && request.write_png_assets) {
+      for (const p of request.png_assets) {
+        if (Object.hasOwn(backup.images, p.rel_path)) continue;
+        const existing = browserIndex.images.find(i => i.rel_path === p.rel_path);
+        backup.images[p.rel_path] = existing?.abs_path ?? null;
       }
-      const bak: BrowserGuiBackup = {
-        guiRpy: browserFiles.get("gui.rpy") ?? null,
-        stylesRpy: browserFiles.get("gui_studio_styles.rpy") ?? null,
-        images: imgBackup,
-      };
-      localStorage.setItem(backupKey, JSON.stringify(bak));
-      backupCreated = true;
     }
+    localStorage.setItem(backupKey, JSON.stringify(backup));
+    backupCreated = !previous;
+  } catch {
+    throw new Error("원본을 백업하지 못했습니다. 브라우저 저장 공간과 권한을 확인하세요.");
+  }
+  try {
     localStorage.setItem(browserGuiKey(BROWSER_GUI_DESIGN_KEY_PREFIX, projectRoot), request.design_json);
   } catch {
-    // QuotaExceededError can occur if large PNGs are stored; keep in-memory state working.
+    warnings.push("브라우저에 디자인을 저장하지 못했습니다. 새로고침 전에 JSON 파일로 내보내세요.");
   }
 
   const updatedFiles: string[] = [];
@@ -749,7 +754,7 @@ export async function applyProjectGuiDesign(
     backup_created: backupCreated,
     updated_files: updatedFiles,
     png_count: pngCount,
-    warnings: [],
+    warnings,
   };
 }
 

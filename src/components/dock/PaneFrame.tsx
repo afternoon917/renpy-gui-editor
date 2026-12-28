@@ -216,7 +216,7 @@ export function PaneFrame({
     { type: "separator" as const },
     {
       id: "layout-settings",
-      label: "화면 · 레이아웃 설정...",
+      label: "작업 공간 배치 설정...",
       icon: "layout" as const,
       onSelect: () => openSettings("layout"),
     },

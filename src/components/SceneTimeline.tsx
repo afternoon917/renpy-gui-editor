@@ -177,7 +177,7 @@ export function SceneTimeline() {
               },
               {
                 id: "tl-flag-edit",
-                label: "인스펙터에서 편집",
+                label: "속성에서 편집",
                 icon: "wrench" as const,
                 onSelect: () => {
                   setCursorLine(flag.line);
@@ -223,7 +223,7 @@ export function SceneTimeline() {
         { id: "tl-filter-visual", label: "필터: 시각 전환만 (V)", checked: timelineFilter === "visual", onSelect: () => setTimelineFilter("visual") },
         { id: "tl-filter-dlg", label: "필터: 대사+전환 (V)", checked: timelineFilter === "dialogue", onSelect: () => setTimelineFilter("dialogue") },
         { type: "separator" },
-        { id: "tl-preview-toggle", label: "장면 프리뷰 표시 토글", shortcut: "Ctrl+Alt+P", icon: "eye", onSelect: () => togglePane("preview") },
+        { id: "tl-preview-toggle", label: "장면 미리보기 표시/숨기기", shortcut: "Ctrl+Alt+P", icon: "eye", onSelect: () => togglePane("preview") },
       ],
     });
   };

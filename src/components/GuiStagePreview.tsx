@@ -21,6 +21,7 @@ import type {
 import { GuiNineSliceEditor } from "./GuiNineSliceEditor";
 import { SilkIcon } from "./SilkIcon";
 
+export type InspectorSection = "textbox" | "namebox" | "font" | "choice" | "quick" | "notify" | "menu" | "colors" | "slots";
 export type GuiPreviewScreen = "dialogue" | "choice" | "main_menu" | "game_menu" | "assets";
 export type GuiBgMode = "scene" | "night" | "day" | "checker";
 
@@ -133,8 +134,11 @@ interface GuiStagePreviewProps {
   screen: GuiPreviewScreen;
   onScreenChange: (s: GuiPreviewScreen) => void;
   onUpdateSpec: (updater: (prev: GuiThemeSpec) => GuiThemeSpec, continuing?: boolean) => void;
-  onSelectPart: (inspectorTab: string, selector: string) => void;
-  onSelectSliceSlot?: (slotId: GuiSlotId) => void;
+  onSelectPart: (inspectorTab: InspectorSection, selector: string) => void;
+  showToast: boolean;
+  setShowToast: (show:boolean)=>void;
+  slicingSlot: GuiSlotId;
+  onSelectSliceSlot: (slotId: GuiSlotId) => void;
 }
 
 type DragKind =
@@ -150,7 +154,7 @@ export function GuiStagePreview({
   screen,
   onScreenChange,
   onUpdateSpec,
-  onSelectPart,
+  onSelectPart, showToast, setShowToast, slicingSlot, onSelectSliceSlot:setSlicingSlot,
 }: GuiStagePreviewProps) {
   const { projectIndex, sceneState, setStatus } = useEditorStore();
   const [bgMode, setBgMode] = useState<GuiBgMode>("scene");
@@ -158,12 +162,12 @@ export function GuiStagePreview({
   const [hoverChoiceIdx, setHoverChoiceIdx] = useState<number | null>(null);
   const [mockupUrl, setMockupUrl] = useState<string | null>(null);
   const [mockupOpacity, setMockupOpacity] = useState(0.42);
-  const [showToast, setShowToast] = useState(false);
+
   const [focusChoice, setFocusChoice] = useState(false);
   const [dragInfo, setDragInfo] = useState<string | null>(null);
   const [assets, setAssets] = useState<GeneratedGuiAsset[]>([]);
   const [renderingAssets, setRenderingAssets] = useState(false);
-  const [slicingSlot, setSlicingSlot] = useState<GuiSlotId>("namebox");
+
   const [showAssetGuides, setShowAssetGuides] = useState(true);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -289,7 +293,7 @@ export function GuiStagePreview({
     reader.onload = () => {
       if (typeof reader.result === "string") {
         setMockupUrl(reader.result);
-        setStatus(`목업 시안 로드됨: ${file.name}`);
+        setStatus(`시안 로드됨: ${file.name}`);
       }
     };
     reader.readAsDataURL(file);
@@ -319,9 +323,9 @@ export function GuiStagePreview({
           },
         },
       }));
-      setStatus("목업 시안에서 대사창 영역을 추출해 적용했습니다.");
+      setStatus("시안에서 대사창 영역을 추출해 적용했습니다.");
     } catch {
-      setStatus("목업 시안 영역 자르기에 실패했습니다.");
+      setStatus("시안 영역 자르기에 실패했습니다.");
     }
   };
 
@@ -335,7 +339,7 @@ export function GuiStagePreview({
     { id: "choice", label: "선택지" },
     { id: "main_menu", label: "메인 메뉴" },
     { id: "game_menu", label: "게임 메뉴" },
-    { id: "assets", label: "PNG 에셋 · 9-Slice" },
+    { id: "assets", label: "이미지 분할" },
   ];
 
   const renderStageBg = () => {
@@ -365,13 +369,14 @@ export function GuiStagePreview({
     );
   };
 
-  const activeSliceAsset = assets.find((a) => a.slotId === slicingSlot) ?? assets.find((a) => a.borders);
+  const sheet = useRef<HTMLDivElement>(null);
+  const activeSliceAsset = assets.find((a) => a.slotId === slicingSlot);
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-[var(--ui-bg)]">
       {/* Top 5-screen tabs + controls */}
       <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
-        <div role="tablist" aria-label="GUI 프리뷰 화면" className="flex flex-wrap items-center gap-1">
+        <div role="tablist" aria-label="GUI 미리보기 화면" className="flex flex-wrap items-center gap-1">
           {screenTabs.map((t) => (
             <button
               key={t.id}
@@ -387,7 +392,7 @@ export function GuiStagePreview({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 ml-auto text-[10.5px]">
-          <span
+          {screen === "dialogue" && <span
             className={`px-1.5 py-0.5 rounded font-mono border ${
               contrast.grade === "AAA"
                 ? "border-emerald-500/50 text-emerald-600 dark:text-emerald-300 bg-emerald-500/10"
@@ -397,15 +402,15 @@ export function GuiStagePreview({
             }`}
             title="대사 텍스트와 대사창 배경 간 WCAG 2.1 명도 대비율"
           >
-            가독성 {contrast.ratio}:1 ({contrast.grade})
-          </span>
+            대사 대비 {contrast.ratio}:1 ({contrast.grade})
+          </span>}
 
           {screen !== "assets" && (
             <>
               {screen === "dialogue" && <button className="win98-btn-compact" aria-pressed={showToast} onClick={() => setShowToast(!showToast)}>{showToast ? "알림 숨기기" : "알림 보기"}</button>}
-              {screen === "choice" && <button className="win98-btn-compact" aria-pressed={focusChoice} onClick={() => setFocusChoice(!focusChoice)}>{focusChoice ? "기본 보기" : "호버 보기"}</button>}
+              {screen === "choice" && <button className="win98-btn-compact" aria-pressed={focusChoice} onClick={() => setFocusChoice(!focusChoice)}>{focusChoice ? "기본 보기" : "강조 상태 보기"}</button>}
               <select
-                aria-label="프리뷰 배경 모드"
+                aria-label="미리보기 배경 모드"
                 value={bgMode}
                 onChange={(e) => setBgMode(e.target.value as GuiBgMode)}
                 className="px-1.5 py-0.5 text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]"
@@ -423,7 +428,7 @@ export function GuiStagePreview({
                 title="게임 화면 위에서 대사창·이름표·대사영역·메뉴 위치를 마우스로 직접 드래그합니다 (Shift: 10px 스냅)"
               >
                 <SilkIcon name="wrench" size={11} />
-                <span>배치 드래그</span>
+                <span>위치 조정</span>
               </button>
 
               <input
@@ -443,7 +448,7 @@ export function GuiStagePreview({
                 title="외부 툴에서 그린 16:9 시안 PNG를 반투명 트레이싱 가이드로 겹쳐 봅니다"
               >
                 <SilkIcon name="image" size={11} />
-                <span>목업 겹치기</span>
+                <span>시안 겹치기</span>
               </button>
             </>
           )}
@@ -453,7 +458,7 @@ export function GuiStagePreview({
       {/* Mockup overlay controls when loaded */}
       {mockupUrl && screen !== "assets" && (
         <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-1 border-b border-[var(--ui-border)] bg-[var(--ui-well-bg)] text-[10.5px]">
-          <span className="font-semibold">목업 트레이싱 투명도</span>
+          <span className="font-semibold">시안 투명도</span>
           <input
             type="range"
             min={0.1}
@@ -468,24 +473,24 @@ export function GuiStagePreview({
             대사창 영역 자동 추출
           </button>
           <button type="button" className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] ml-auto" onClick={() => setMockupUrl(null)}>
-            목업 제거
+            시안 제거
           </button>
         </div>
       )}
 
       {/* Main Content Area */}
       {screen === "assets" ? (
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+        <div ref={sheet} className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div>
-              <strong>생성될 Ren&apos;Py PNG 스킨 ({assets.length}종)</strong>{" "}
+              <strong>생성할 PNG 이미지 ({assets.length}종)</strong>{" "}
               <span className="ui-muted">
-                · 해상도 {W}×{H}px {renderingAssets ? "렌더링 중…" : "· 카드를 클릭해 9-Slice 분할선을 편집할 수 있습니다."}
+                {renderingAssets ? "생성 중…" : "분홍 점선이 있는 이미지를 선택해 분할선을 조정하세요."}
               </span>
             </div>
             <label className="inline-flex items-center gap-1 cursor-pointer">
               <input type="checkbox" checked={showAssetGuides} onChange={(e) => setShowAssetGuides(e.target.checked)} />
-              <span>9-Slice 가이드 선 표시</span>
+              <span>분할선 표시</span>
             </label>
           </div>
 
@@ -531,8 +536,18 @@ export function GuiStagePreview({
               return (
                 <div
                   key={asset.relPath}
+                  role={asset.slotId && asset.borders ? "button" : undefined}
+                  tabIndex={asset.slotId && asset.borders ? 0 : undefined}
+                  onKeyDown={e => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      e.currentTarget.click();
+                    }
+                  }}
                   onClick={() => {
-                    if (asset.slotId && asset.borders) setSlicingSlot(asset.slotId);
+                    if (!asset.slotId || !asset.borders) return;
+                    setSlicingSlot(asset.slotId);
+                    sheet.current?.scrollTo(0, 0);
                   }}
                   className={`win98-inset p-2 space-y-1.5 bg-[var(--ui-surface)] ${
                     asset.slotId && asset.borders ? "cursor-pointer" : ""
@@ -611,7 +626,7 @@ export function GuiStagePreview({
               {/* Notify toast */}
               {showToast && screen === "dialogue" && (
                 <div
-                  onClick={() => onSelectPart("choice", ".notify")}
+                  onClick={() => onSelectPart("notify", ".notify")}
                   style={{
                     top: 16 * scale,
                     left: 18 * scale,
@@ -632,7 +647,7 @@ export function GuiStagePreview({
                     ),
                   }}
                   className="absolute cursor-pointer z-20"
-                  title="클릭: 알림 토스트(.notify) 편집"
+                  title="클릭: 알림(.notify) 편집"
                 >
                   저장되었습니다. (알림 예시)
                 </div>
@@ -679,7 +694,7 @@ export function GuiStagePreview({
                       onPointerDown={beginDrag("dialogue-move")}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onSelectPart("namebox", ".dialogue");
+                        onSelectPart("font", ".dialogue");
                       }}
                       style={{
                         top: spec.textbox.paddingTop * scale,
@@ -745,10 +760,10 @@ export function GuiStagePreview({
 
                   {/* Quick Menu */}
                   <div
-                    onClick={() => onSelectPart("choice", ".quick-menu")}
+                    onClick={() => onSelectPart("quick", ".quick-menu")}
                     style={{ bottom: 4 * scale, fontSize: Math.max(8, spec.quickMenu.fontSize * scale) }}
                     className="absolute inset-x-0 flex items-center justify-center gap-1.5 z-30 cursor-pointer"
-                    title="클릭: 퀵 메뉴(.quick-menu) 편집"
+                    title="클릭: 빠른 메뉴(.quick-menu) 편집"
                   >
                     {["뒤로", "기록", "스킵", "자동", "저장", "Q.저장", "Q.로드", "설정"].map((lbl, idx) => (
                       <span
@@ -801,7 +816,7 @@ export function GuiStagePreview({
                           ),
                         }}
                         className="relative cursor-pointer transition-transform"
-                        title="마우스를 올려 호버 상태 확인 · 클릭: 선택지 편집"
+                        title="선택지 편집"
                       >
                         {label}
                         {dragEnabled && idx === 0 && (
@@ -821,13 +836,14 @@ export function GuiStagePreview({
               {screen === "main_menu" && (
                 <>
                   <div
-                    onClick={() => onSelectPart("slots", ".main-menu-overlay")}
+                    onClick={() => onSelectPart("menu", ".main-menu-overlay")}
                     style={{
                       background: `url("${mainOverlay}") 0 0 / 100% 100% no-repeat`,
                     }}
                     className="absolute inset-0 z-10 cursor-pointer"
                   />
                   <div
+                    onClick={() => onSelectPart("menu", ".main-menu-overlay")}
                     onPointerDown={beginDrag("nav-x")}
                     style={{
                       left: spec.overlays.navigationXpos * scale,
@@ -866,7 +882,7 @@ export function GuiStagePreview({
               {screen === "game_menu" && (
                 <>
                   <div
-                    onClick={() => onSelectPart("slots", ".game-menu-overlay")}
+                    onClick={() => onSelectPart("menu", ".game-menu-overlay")}
                     style={{
                       background: getSlotVisualUrl(spec, "game_menu_overlay")
                         ? `url("${getSlotVisualUrl(spec, "game_menu_overlay")}") 0 0 / 100% 100% no-repeat`
@@ -875,6 +891,7 @@ export function GuiStagePreview({
                     className="absolute inset-0 z-10 cursor-pointer"
                   />
                   <div
+                    onClick={() => onSelectPart("menu", ".game-menu-overlay")}
                     onPointerDown={beginDrag("nav-x")}
                     style={{
                       left: spec.overlays.navigationXpos * scale,
@@ -922,7 +939,7 @@ export function GuiStagePreview({
                       ))}
                     </div>
                     <div
-                      onClick={() => onSelectPart("choice", ".frame")}
+                      onClick={() => onSelectPart("menu", ".frame")}
                       style={{
                         padding: spec.frame.padding * scale,
                         ...computeSurfaceStyle(
@@ -972,12 +989,8 @@ export function GuiStagePreview({
 
             <div className="flex items-center justify-between text-[10.5px] ui-muted px-0.5">
               <span>
-                해상도 {W}×{H}px · 요소 클릭 시 해당 인스펙터/CSS 줄로 이동 ·{" "}
-                {dragEnabled ? "핸들 드래그로 좌표/크기 직접 조절 (Shift: 10px 격자 스냅)" : "배치 드래그 꺼짐"}
+                요소를 누르면 속성이 열립니다. {dragEnabled && "드래그로 위치와 크기를 조정하세요. Shift를 누르면 10px씩 이동합니다."}
               </span>
-              {spec.textbox.borderRadius > 0 && screen === "dialogue" && (
-                <span>9-Slice 모서리 보호 활성</span>
-              )}
             </div>
           </div>
         </div>

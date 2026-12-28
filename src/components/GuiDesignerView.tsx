@@ -2,7 +2,6 @@ import { useMemo, useRef, useState } from "react";
 import { downloadBlobOrSave, isTauri } from "../lib/api";
 import {
   BORDER_STYLE_OPTIONS,
-  BUILTIN_GUI_PRESETS, LEGACY_GUI_PRESETS, switchGuiPreset,
   cloneGuiSpec,
   compileGuiDefines,
   compileGuiStylesRpy,
@@ -27,10 +26,11 @@ import type {
   GuiThemeSpec,
 } from "../lib/types";
 import { GuiCssEditor } from "./GuiCssEditor";
-import { GuiStagePreview, computeSurfaceStyle, type GuiPreviewScreen } from "./GuiStagePreview";
+import { GuiPresets, GuiDialog } from "./GuiDialogs";
+import { MenuButton } from "./ui/MenuButton";
+import { GuiStagePreview, type InspectorSection, type GuiPreviewScreen } from "./GuiStagePreview";
 import { SilkIcon } from "./SilkIcon";
 
-type InspectorSection = "preset" | "textbox" | "namebox" | "choice" | "slots" | "apply";
 type RightCodeTab = "css" | "gui_rpy" | "styles_rpy";
 
 function ColorRow({
@@ -165,7 +165,10 @@ export function GuiDesignerView() {
 
   const spec = activeGuiDesign ?? getGuiPreset("renpy-default");
 
-  const [section, setSection] = useState<InspectorSection>("preset");
+  const [section, setSection] = useState<InspectorSection>("textbox");
+  const [dialog,setDialog] = useState<"apply"|"presets"|null>(null);
+  const [failure,setFailure] = useState("");
+  const [showToast,setShowToast] = useState(false);
   const [screen, setScreen] = useState<GuiPreviewScreen>("dialogue");
   const [inspectOpen, setInspectOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(false);
@@ -191,33 +194,57 @@ export function GuiDesignerView() {
     setActiveGuiDesign(next, undefined, continuing || rangeGesture.current);
   };
 
-  const applyPreset = (presetId: string) => {
-    const next = switchGuiPreset(spec, presetId);
-    setActiveGuiDesign(next);
-    setStatus(`GUI 프리셋 적용됨: ${next.name}`);
-  };
-
   const compiledDefines = useMemo(() => compileGuiDefines(spec), [spec]);
   const guiRpyPreview = useMemo(() => formatGuiRpyPreview(compiledDefines), [compiledDefines]);
   const stylesRpyPreview = useMemo(() => compileGuiStylesRpy(spec), [spec]);
 
-  const handleSelectPart = (tab: string, selector: string) => {
-    if (["preset", "textbox", "namebox", "choice", "slots", "apply"].includes(tab)) {
-      setSection(tab as InspectorSection);
-    }
+  function openSection(tab: InspectorSection) {
+    setInspectOpen(true);
+    setSection(tab);
+    inspector.current?.scrollTo(0, 0);
+    if (tab === "notify") setShowToast(true);
+    if (tab === "notify" || tab === "namebox" || tab === "textbox") setSelectedSlot(tab);
+    if (tab === "choice") setSelectedSlot("choice_idle");
+    if (tab === "menu") setSelectedSlot(screen === "game_menu" ? "game_menu_overlay" : "main_menu_overlay");
+    if (tab === "choice") setScreen("choice");
+    else if (tab === "menu") setScreen(screen === "game_menu" ? screen : "main_menu");
+    else if (tab !== "slots" && (tab !== "colors" || screen === "assets")) setScreen("dialogue");
+  }
+
+  function changeScreen(next: GuiPreviewScreen) {
+    setScreen(next);
+    if (next === "assets" && !selectedSlotMeta.isNineSlice) setSelectedSlot("namebox");
+    if (next === "main_menu") setSelectedSlot("main_menu_overlay");
+    if (next === "game_menu") setSelectedSlot("game_menu_overlay");
+    if (next === "choice") setSelectedSlot("choice_idle");
+    if (next === "dialogue") setSelectedSlot("textbox");
+    setSection(next === "assets" ? "slots" : next === "dialogue" ? "textbox" : next === "choice" ? "choice" : "menu");
+    inspector.current?.scrollTo(0, 0);
+  }
+
+  const handleSelectPart = (tab: InspectorSection, selector: string) => {
+    openSection(tab);
+    if (selector === ".frame") setSelectedSlot("frame");
+    if (selector === ".namebox") setSelectedSlot("namebox");
+    if (selector === ".textbox") setSelectedSlot("textbox");
+    if (selector === ".notify") setSelectedSlot("notify");
+    if (selector === ".choice-button") setSelectedSlot("choice_idle");
+    if (selector === ".choice-button:hover") setSelectedSlot("choice_hover");
     if (selector === ".main-menu-overlay") setSelectedSlot("main_menu_overlay");
     if (selector === ".game-menu-overlay") setSelectedSlot("game_menu_overlay");
+    if (selector === ".frame" || selector.endsWith(":hover")) {
+      requestAnimationFrame(() => {
+        const pane = inspector.current;
+        if (pane) pane.scrollTop = pane.scrollHeight;
+      });
+    }
     if (rightOpen) setRightTab("css");
-    requestAnimationFrame(() => {
-      const pane = inspector.current;
-      if (pane) pane.scrollTop = selector === ".notify" || selector === ".frame" ? pane.scrollHeight : 0;
-    });
     setFocusSelector((prev) => ({ selector, token: (prev?.token ?? 0) + 1 }));
   };
 
   const handleExportKit = async () => {
     const { blob, fileName, fileCount } = buildGuiDesignKitZip(spec, projectIndex?.name ?? "renpy_game");
-    const saved = await downloadBlobOrSave(blob, fileName, "GUI 디자인 키트 ZIP", ["zip"]);
+    const saved = await downloadBlobOrSave(blob, fileName, "이미지 제작 가이드 ZIP", ["zip"]);
     if (saved) setStatus(`디자인 키트 내보내기 완료 (${fileCount}개 파일): ${saved}`);
   };
 
@@ -241,7 +268,7 @@ export function GuiDesignerView() {
       const parsed = parseThemePackJson(text);
       if (parsed) {
         setActiveGuiDesign(parsed.spec, parsed.css);
-        setStatus(`테마 팩 불러옴: ${parsed.spec.name}`);
+        setStatus(`디자인 불러옴: ${parsed.spec.name}`);
       } else {
         setStatus("유효하지 않은 .renpy-gui.json 파일입니다.");
       }
@@ -299,11 +326,11 @@ export function GuiDesignerView() {
         matched += 1;
       }
     }
-    setSection("slots");
+    openSection("slots");
     setStatus(
       matched > 0
-        ? `이미지 ${matched}장을 파일명에 맞춰 슬롯에 자동 배치했습니다.`
-        : "파일명(textbox.png, namebox.png 등)이 일치하는 슬롯을 찾지 못했습니다.",
+        ? `이미지 ${matched}장을 파일명에 맞춰 화면 요소에 자동 배치했습니다.`
+        : "파일명(textbox.png, namebox.png 등)이 일치하는 화면 요소을 찾지 못했습니다.",
     );
   };
 
@@ -311,14 +338,16 @@ export function GuiDesignerView() {
     if (!projectIndex) return;
     setApplying(true);
     try {
-      await applyActiveGuiDesign({ patchGuiRpy, writePngAssets, writeStylesRpy });
+      setFailure("");
+      if (await applyActiveGuiDesign({ patchGuiRpy, writePngAssets, writeStylesRpy })) setDialog(null);
+      else setFailure(useEditorStore.getState().statusMessage ?? "프로젝트에 적용하지 못했습니다.");
     } finally {
       setApplying(false);
     }
   };
 
   const handleRestore = async () => {
-    if (!window.confirm("백업해 둔 원본 gui.rpy와 PNG 스킨으로 복원할까요?")) return;
+    if (!window.confirm("적용 전의 코드와 이미지로 복원할까요? 편집 중인 디자인도 초기화됩니다.")) return;
     await restoreGuiBackup();
   };
 
@@ -330,12 +359,15 @@ export function GuiDesignerView() {
       : null;
 
   const sectionTabs: { id: InspectorSection; label: string }[] = [
-    { id: "preset", label: "프리셋" },
     { id: "textbox", label: "대사창" },
-    { id: "namebox", label: "이름·폰트" },
-    { id: "choice", label: "선택·알림" },
-    { id: "slots", label: "이미지·SVG" },
-    { id: "apply", label: "적용" },
+    { id: "namebox", label: "이름표" },
+    { id: "font", label: "글꼴" },
+    { id: "choice", label: "선택지" },
+    { id: "quick", label: "빠른 메뉴" },
+    { id: "notify", label: "알림" },
+    { id: "menu", label: "메뉴" },
+    { id: "colors", label: "색상" },
+    { id: "slots", label: "이미지" },
   ];
 
   return (
@@ -349,16 +381,56 @@ export function GuiDesignerView() {
           y: e.clientY,
           label: "화면 제작 메뉴",
           items: [
-            { id: "gui-kit", label: "레이아웃 디자인 키트 내보내기 (ZIP)", icon: "folder_palette", onSelect: () => void handleExportKit() },
-            { id: "gui-assets", label: "PNG 에셋 · 9-Slice 시트 보기", icon: "images", onSelect: () => setScreen("assets") },
+            { id: "gui-kit", label: "이미지 제작 가이드 내보내기 (ZIP)…", icon: "folder_palette", onSelect: () => void handleExportKit() },
+            { id: "gui-assets", label: "이미지 분할선 편집", icon: "images", onSelect: () => changeScreen("assets") },
             { type: "separator" },
-            { id: "gui-copy-css", label: "CSS 디자인 코드 복사", icon: "page_copy", onSelect: () => void navigator.clipboard?.writeText(activeGuiCss).catch(() => {}) },
-            { id: "gui-reset", label: "현재 프리셋 기본값으로 초기화", icon: "arrow_refresh", onSelect: () => applyPreset(spec.presetId) },
+            { id: "gui-copy-css", label: "CSS 복사", icon: "page_copy", onSelect: () => void navigator.clipboard?.writeText(activeGuiCss).catch(() => {}) },
+            { id: "gui-presets", label: "디자인 프리셋…", onSelect: () => setDialog("presets") },
           ],
         });
       }}
     >
-      {/* Studio Header Action Bar */}
+      {dialog === "presets" && <GuiPresets current={spec} css={activeGuiCss} close={()=>setDialog(null)}
+        useDesign={(next,css)=>{setActiveGuiDesign(next,css); setStatus("프리셋을 불러왔습니다. Ctrl+Z로 되돌릴 수 있습니다.")}}/>}
+      {dialog === "apply" && <GuiDialog title="프로젝트에 적용" busy={applying} close={()=>setDialog(null)}>
+        <fieldset className="gui-apply-body" disabled={applying}>
+                <p className="text-[10.5px] ui-muted leading-snug">
+                  {isTauri() ? "원본은 .renpy-studio/gui-backup/에 백업합니다." : "원본은 이 브라우저에 백업합니다."}
+                  {" "}디자인 파일 메뉴에서 원본을 복원할 수 있습니다.
+                </p>
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" checked={patchGuiRpy} onChange={(e) => setPatchGuiRpy(e.target.checked)} className="mt-0.5" />
+                  <span>
+                    <strong>색상·글꼴·위치 변경</strong>
+                    <br />
+                    <span className="ui-muted text-[10px]">game/gui.rpy</span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" checked={writePngAssets} onChange={(e) => setWritePngAssets(e.target.checked)} className="mt-0.5" />
+                  <span>
+                    <strong>화면 이미지 생성</strong>
+                    <br />
+                    <span className="ui-muted text-[10px]">game/gui/*.png</span>
+                  </span>
+                </label>
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" checked={writeStylesRpy} onChange={(e) => setWriteStylesRpy(e.target.checked)} className="mt-0.5" />
+                  <span>
+                    <strong>글자 외곽선·줄 간격 변경</strong>
+                    <br />
+                    <span className="ui-muted text-[10px]">game/gui_studio_styles.rpy</span>
+                  </span>
+                </label>
+
+        </fieldset>
+        <footer>
+          {failure && <p role="alert">{failure}</p>}
+          <button className="win98-btn-compact" disabled={applying} onClick={()=>setDialog(null)}>취소</button>
+          <button className="win98-btn-compact win98-btn-primary" disabled={applying||!(patchGuiRpy||writePngAssets||writeStylesRpy)} onClick={()=>void handleApplyToProject()}>{applying?"적용 중…":"선택한 항목 적용"}</button>
+        </footer>
+      </GuiDialog>}
+
       <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-surface)]">
         <div className="flex items-center gap-1.5 pr-2 border-r border-[var(--ui-border)]">
           <button className="win98-btn-compact" aria-expanded={inspectOpen} onClick={() => setInspectOpen(!inspectOpen)}>
@@ -367,23 +439,17 @@ export function GuiDesignerView() {
           <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[var(--ui-well-bg)] border border-[var(--ui-border)]">
             {spec.resolution.width}×{spec.resolution.height}
           </span>
-          {guiDesignDirty && <span className="text-[10px] text-[var(--ui-warning)] font-semibold">미적용 변경</span>}
+          {guiDesignDirty && <span className="text-[10px] text-[var(--ui-warning)] font-semibold">프로젝트에 미적용</span>}
         </div>
 
-        <button className="win98-btn-compact" onClick={() => {setInspectOpen(true); setSection("preset"); inspector.current?.scrollTo(0, 0);}}>
-          {spec.name} · 프리셋
-        </button>
-
-        <button
-          type="button"
-          className="win98-btn-compact !min-h-[24px] !px-2 text-[11px]"
-          onClick={() => void handleExportKit()}
-          title="포토샵/클립스튜디오/Figma에서 밑그림으로 쓸 가이드 PNG 묶음(ZIP) 다운로드"
-        >
-          <SilkIcon name="folder_palette" size={12} />
-          <span>디자인 키트 (ZIP)</span>
-        </button>
-
+        <button className="win98-btn-compact" onClick={() => setDialog("presets")}>프리셋…</button>
+        <MenuButton label="디자인 파일" ariaLabel="디자인 파일" items={[
+          {id:"import",label:"불러오기 (JSON, CSS)…",onSelect:()=>themeImportRef.current?.click()},
+          {id:"css",label:"CSS 내보내기…",onSelect:()=>void handleExportCss()},
+          {id:"kit",label:"이미지 제작 가이드 내보내기 (ZIP)…",onSelect:()=>void handleExportKit()},
+          {type:"separator"},
+          {id:"restore",label:"프로젝트 원본 복원…",disabled:!projectIndex||!guiHasBackup,onSelect:()=>void handleRestore()},
+        ]}/>
         <input
           ref={batchInputRef}
           type="file"
@@ -395,16 +461,6 @@ export function GuiDesignerView() {
             e.target.value = "";
           }}
         />
-        <button
-          type="button"
-          className="win98-btn-compact !min-h-[24px] !px-2 text-[11px]"
-          onClick={() => batchInputRef.current?.click()}
-          title="textbox.png, namebox.png 등 여러 파일을 한 번에 불러와 파일명에 맞춰 슬롯에 자동 배치"
-        >
-          <SilkIcon name="add_photo" size={12} />
-          <span>이미지 일괄 가져오기</span>
-        </button>
-
         <input
           ref={themeImportRef}
           type="file"
@@ -415,40 +471,25 @@ export function GuiDesignerView() {
             e.target.value = "";
           }}
         />
-        <button type="button" className="win98-btn-compact !min-h-[24px] !px-1.5 text-[11px]" onClick={() => themeImportRef.current?.click()} title=".renpy-gui.json 또는 .css 불러오기">
-          <SilkIcon name="upload_file" size={12} />
-          <span>불러오기</span>
-        </button>
         <div className="flex items-center gap-1.5 ml-auto">
           <button
             type="button"
             className="win98-btn-compact !min-h-[24px] !px-2 text-[11px]"
             onClick={() => setRightOpen((v) => !v)}
-            title="우측 CSS / Ren'Py 코드 패널 토글"
+            title="CSS와 Ren'Py 코드 보기"
           >
             <SilkIcon name="page_code" size={12} />
-            <span>{rightOpen ? "코드 닫기" : "CSS 코드"}</span>
-          </button>
-
-          <button
-            type="button"
-            className="win98-btn-compact !min-h-[24px] !px-2 text-[11px]"
-            disabled={!projectIndex || !guiHasBackup}
-            onClick={() => void handleRestore()}
-            title="백업해 둔 원본 gui.rpy 및 PNG 스킨 복원"
-          >
-            <SilkIcon name="arrow_refresh" size={12} />
-            <span>원본 복원</span>
+            <span>{rightOpen ? "코드 닫기" : "코드 보기"}</span>
           </button>
 
           <button
             type="button"
             className="win98-btn-compact win98-btn-primary !min-h-[24px] !px-2.5 text-[11px]"
             disabled={!projectIndex || applying}
-            onClick={() => void handleApplyToProject()}
+            onClick={() => {setFailure("");setDialog("apply")}}
           >
             <SilkIcon name="tick" size={12} />
-            <span>{applying ? "적용 중…" : "프로젝트에 적용"}</span>
+            <span>{applying ? "적용 중…" : "프로젝트에 적용…"}</span>
           </button>
         </div>
       </div>
@@ -462,8 +503,9 @@ export function GuiDesignerView() {
               <button
                 key={t.id}
                 type="button"
-                onClick={() => {setSection(t.id); inspector.current?.scrollTo(0, 0);}}
-                className={`win98-btn-compact !min-h-[22px] !px-1 text-[10.5px] justify-center ${section === t.id ? "is-active text-[var(--ui-accent)] font-bold" : ""}`}
+                aria-pressed={section === t.id}
+                onClick={() => openSection(t.id)}
+                className={`win98-btn-compact !min-h-[28px] !px-1 text-[11px] justify-center ${section === t.id ? "is-active text-[var(--ui-accent)] font-bold" : ""}`}
               >
                 {t.label}
               </button>
@@ -480,42 +522,11 @@ export function GuiDesignerView() {
             onPointerCancelCapture={() => { rangeGesture.current = false; }}
             onKeyDownCapture={() => { rangeGesture.current = false; }}
             className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5 text-[11px]">
-            {section === "preset" && (
+            {section === "colors" && (
               <>
-                <div className="grid grid-cols-2 gap-2">
-                  {BUILTIN_GUI_PRESETS.map(p => {
-                    const active = p.presetId === spec.presetId;
-                    return <button key={p.presetId} type="button" aria-pressed={active}
-                      onClick={() => applyPreset(p.presetId)}
-                      className="win98-plain-btn min-w-0 rounded p-1 border text-left"
-                      style={{borderColor: active ? "var(--ui-accent)" : "var(--ui-border)", background: active ? "var(--ui-hover-bg)" : "var(--ui-surface-alt)"}}>
-                      <span aria-hidden className="relative block h-16 overflow-hidden rounded-sm mb-1"
-                        style={{background: `linear-gradient(160deg, ${p.palette.muted}, ${p.palette.hoverMuted} 62%, ${p.palette.accent})`}}>
-                        <span className="absolute inset-x-1 bottom-1 flex items-center justify-center" style={{
-                          ...computeSurfaceStyle(p, "textbox", p.textbox.background, p.textbox.borderWidth, p.textbox.borderStyle,
-                            p.textbox.borderColor, p.textbox.borderRadius, {...p.textbox.shadow, enabled:false}, p.textbox.pattern, 0.22),
-                          height: 30, color: p.palette.text, fontSize: 9,
-                        }}>
-                          <span className="absolute left-1 -top-2 px-1 rounded-sm" style={{background: p.namebox.background.color, color: p.namebox.color}}>하린</span>
-                          여름의 뒷면
-                        </span>
-                      </span>
-                      <span className="font-semibold">{active && "✓ "}{p.name}</span>
-                    </button>;
-                  })}
-                </div>
-                <p className="ui-muted">전환해도 프로젝트 폰트와 사용자 이미지는 유지됩니다.</p>
-                <details>
-                  <summary className="cursor-pointer">기존 디자인</summary>
-                  <div className="grid gap-1 py-1">
-                    {LEGACY_GUI_PRESETS.map(p => <button key={p.presetId} className="win98-btn-compact"
-                      onClick={() => applyPreset(p.presetId)}>{p.name}</button>)}
-                  </div>
-                </details>
-                <div className="space-y-1.5 pt-2 border-t border-[var(--ui-border)]">
-                  <div className="font-bold text-[10.5px] ui-muted">테마 팔레트</div>
-                  <ColorRow label="강조 (accent)" value={spec.palette.accent} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, accent: c } }))} />
-                  <ColorRow label="호버 (hover)" value={spec.palette.hover} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, hover: c } }))} />
+                <div className="space-y-1.5">
+                  <ColorRow label="강조" value={spec.palette.accent} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, accent: c } }))} />
+                  <ColorRow label="마우스를 올렸을 때" value={spec.palette.hover} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, hover: c } }))} />
                   <ColorRow label="대사 텍스트" value={spec.palette.text} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, text: c } }))} />
                   <ColorRow label="UI 텍스트" value={spec.palette.interfaceText} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, interfaceText: c } }))} />
                   <ColorRow label="메인 메뉴 글자" value={spec.palette.mainMenuText} onChange={(c) => updateSpec((s) => ({ ...s, palette: { ...s.palette, mainMenuText: c } }))} />
@@ -529,9 +540,9 @@ export function GuiDesignerView() {
                 <RangeRow label="대사창 높이" value={spec.textbox.height} min={100} max={420} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, height: v } }))} />
                 <RangeRow label="좌우 바깥 여백" value={spec.textbox.marginX} min={0} max={240} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, marginX: v } }))} />
                 <RangeRow label="하단 여백" value={spec.textbox.marginBottom} min={0} max={100} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, marginBottom: v } }))} />
-                <RangeRow label="내부 패딩 (위)" value={spec.textbox.paddingTop} min={8} max={140} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingTop: v } }))} />
-                <RangeRow label="내부 패딩 (좌)" value={spec.textbox.paddingLeft} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingLeft: v } }))} />
-                <RangeRow label="내부 패딩 (우)" value={spec.textbox.paddingRight} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingRight: v } }))} />
+                <RangeRow label="안쪽 여백 (위)" value={spec.textbox.paddingTop} min={8} max={140} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingTop: v } }))} />
+                <RangeRow label="안쪽 여백 (좌)" value={spec.textbox.paddingLeft} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingLeft: v } }))} />
+                <RangeRow label="안쪽 여백 (우)" value={spec.textbox.paddingRight} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingRight: v } }))} />
                 <BackgroundControls bg={spec.textbox.background} onChange={(bg) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, background: bg } }))} />
                 <RangeRow label="모서리 둥글기" value={spec.textbox.borderRadius} min={0} max={48} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderRadius: v } }))} />
                 <RangeRow label="테두리 두께" value={spec.textbox.borderWidth} min={0} max={12} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderWidth: v } }))} />
@@ -570,14 +581,19 @@ export function GuiDesignerView() {
 
             {section === "namebox" && (
               <>
-                <RangeRow label="이름표 X 오프셋" value={spec.namebox.xOffset} min={0} max={600} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, xOffset: v } }))} />
-                <RangeRow label="이름표 Y 오프셋" value={spec.namebox.yOffset} min={-90} max={90} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, yOffset: v } }))} />
-                <ColorRow label="이름 글자 색" value={spec.namebox.color} onChange={(c) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, color: c } }))} />
+                <RangeRow label="이름표 가로 위치" value={spec.namebox.xOffset} min={0} max={600} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, xOffset: v } }))} />
+                <RangeRow label="이름표 세로 위치" value={spec.namebox.yOffset} min={-90} max={90} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, yOffset: v } }))} />
+                <ColorRow label="이름 글자색" value={spec.namebox.color} onChange={(c) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, color: c } }))} />
                 <BackgroundControls bg={spec.namebox.background} onChange={(bg) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, background: bg } }))} />
                 <RangeRow label="모서리 둥글기" value={spec.namebox.borderRadius} min={0} max={36} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, borderRadius: v } }))} />
+              </>
+            )}
+
+            {section === "font" && (
+              <>
                 <div className="space-y-1.5 pt-2 border-t border-[var(--ui-border)]">
                   <div className="flex items-center justify-between">
-                    <strong className="text-[10.5px] ui-muted">폰트 및 타이포</strong>
+                    <strong className="text-[10.5px] ui-muted">글꼴 파일</strong>
                     <input
                       ref={fontInputRef}
                       type="file"
@@ -616,11 +632,11 @@ export function GuiDesignerView() {
                         });
                       }}
                     >
-                      + 폰트 추가
+                      + 글꼴 추가
                     </button>
                   </div>
                   <label className="block space-y-0.5">
-                    <span>본문 폰트</span>
+                    <span>공통 글꼴 (대사·이름·메뉴)</span>
                     <input
                       list="gui-project-fonts"
                       value={spec.typography.textFont}
@@ -650,26 +666,61 @@ export function GuiDesignerView() {
                 <RangeRow label="선택지 간격" value={spec.choice.spacing} min={0} max={48} onChange={(v) => updateSpec((s) => ({ ...s, choice: { ...s.choice, spacing: v } }))} />
                 <div className="font-semibold pt-1">기본 상태</div>
                 <BackgroundControls bg={spec.choice.idle.background} onChange={(bg) => updateSpec((s) => ({ ...s, choice: { ...s.choice, idle: { ...s.choice.idle, background: bg } } }))} />
-                <ColorRow label="글자 색 (기본)" value={spec.choice.idle.textColor} onChange={(c) => updateSpec((s) => ({ ...s, choice: { ...s.choice, idle: { ...s.choice.idle, textColor: c } } }))} />
-                <div className="font-semibold pt-1">호버 상태</div>
+                <ColorRow label="글자색" value={spec.choice.idle.textColor} onChange={(c) => updateSpec((s) => ({ ...s, choice: { ...s.choice, idle: { ...s.choice.idle, textColor: c } } }))} />
+                <div className="font-semibold pt-1">마우스를 올렸을 때</div>
                 <BackgroundControls bg={spec.choice.hover.background} onChange={(bg) => updateSpec((s) => ({ ...s, choice: { ...s.choice, hover: { ...s.choice.hover, background: bg } } }))} />
-                <ColorRow label="글자 색 (호버)" value={spec.choice.hover.textColor} onChange={(c) => updateSpec((s) => ({ ...s, choice: { ...s.choice, hover: { ...s.choice.hover, textColor: c } } }))} />
-                <div className="space-y-1.5 pt-2 border-t border-[var(--ui-border)]">
-                  <strong className="text-[10.5px] ui-muted">알림 / 프레임</strong>
+                <ColorRow label="글자색" value={spec.choice.hover.textColor} onChange={(c) => updateSpec((s) => ({ ...s, choice: { ...s.choice, hover: { ...s.choice.hover, textColor: c } } }))} />
+              </>
+            )}
+
+            {section === "quick" && (
+              <>
+                <RangeRow label="글자 크기" value={spec.quickMenu.fontSize} min={10} max={36} onChange={v=>updateSpec(s=>({...s,quickMenu:{...s.quickMenu,fontSize:v}}))} />
+                <ColorRow label="기본 글자색" value={spec.quickMenu.idleColor} onChange={v=>updateSpec(s=>({...s,quickMenu:{...s.quickMenu,idleColor:v}}))} />
+                <ColorRow label="선택한 글자색" value={spec.quickMenu.selectedColor} onChange={v=>updateSpec(s=>({...s,quickMenu:{...s.quickMenu,selectedColor:v}}))} />
+                <RangeRow label="모서리 둥글기" value={spec.quickMenu.borderRadius} min={0} max={24} onChange={v=>updateSpec(s=>({...s,quickMenu:{...s.quickMenu,borderRadius:v}}))} />
+              </>
+            )}
+
+            {section === "notify" && (
+              <>
                   <BackgroundControls bg={spec.notify.background} onChange={(bg) => updateSpec((s) => ({...s, notify: {...s.notify, background: bg}}))} />
-                  <ColorRow label="알림 글자 색" value={spec.notify.textColor} onChange={(c) => updateSpec((s) => ({ ...s, notify: { ...s.notify, textColor: c } }))} />
-                  <BackgroundControls bg={spec.frame.background} onChange={(bg) => updateSpec((s) => ({ ...s, frame: { ...s.frame, background: bg } }))} />
+                  <ColorRow label="알림 글자색" value={spec.notify.textColor} onChange={(c) => updateSpec((s) => ({ ...s, notify: { ...s.notify, textColor: c } }))} />
+              </>
+            )}
+
+            {section === "menu" && (
+              <>
+                <RangeRow label="메뉴 가로 위치" value={spec.overlays.navigationXpos} min={0} max={800} onChange={v=>updateSpec(s=>({...s,overlays:{...s.overlays,navigationXpos:v}}))} />
+                <RangeRow label="항목 간격" value={spec.overlays.navigationSpacing} min={0} max={60} onChange={v=>updateSpec(s=>({...s,overlays:{...s.overlays,navigationSpacing:v}}))} />
+                <div>
+                  <strong>{screen === "game_menu" ? "게임 메뉴 배경" : "메인 메뉴 배경"}</strong>
+                  <BackgroundControls bg={screen === "game_menu" ? spec.overlays.gameMenu : spec.overlays.mainMenu} onChange={bg=>updateSpec(s=>({...s,overlays:{...s.overlays,[screen==="game_menu"?"gameMenu":"mainMenu"]:bg}}))}/>
                 </div>
+                {screen === "game_menu" && <div>
+                  <strong>내용 영역</strong>
+                  <BackgroundControls bg={spec.frame.background} onChange={(bg) => updateSpec((s) => ({ ...s, frame: { ...s.frame, background: bg } }))} />
+                </div>}
               </>
             )}
 
             {section === "slots" && (
               <div className="space-y-2">
                 <p className="text-[10.5px] ui-muted leading-snug">
-                  슬롯별로 <strong>CSS 자동 생성</strong>, <strong>직접 만든 PNG/이미지</strong>, <strong>SVG 벡터 코드</strong>를 자유롭게 섞어 쓸 수 있습니다.
+                  화면 요소마다 CSS, 이미지 파일 또는 SVG 코드를 사용할 수 있습니다.
                 </p>
+                <button
+                  type="button"
+                  className="win98-btn-compact !min-h-[24px] !px-2 text-[11px]"
+                  onClick={() => batchInputRef.current?.click()}
+                  title="textbox.png, namebox.png 등 여러 파일을 한 번에 불러와 파일명에 맞춰 화면 요소에 자동 배치"
+                >
+                  <SilkIcon name="add_photo" size={12} />
+                  <span>이미지 일괄 가져오기</span>
+                </button>
+
                 <label className="block space-y-0.5">
-                  <span className="font-semibold">편집할 GUI 슬롯</span>
+                  <span className="font-semibold">화면 요소</span>
                   <select
                     value={selectedSlot}
                     onChange={(e) => setSelectedSlot(e.target.value as GuiSlotId)}
@@ -689,7 +740,7 @@ export function GuiDesignerView() {
                   {(
                     [
                       ["css", "CSS 생성"],
-                      ["image", "PNG/이미지"],
+                      ["image", "이미지 파일"],
                       ["svg", "SVG 코드"],
                     ] as const
                   ).map(([mode, label]) => (
@@ -775,7 +826,7 @@ export function GuiDesignerView() {
                       ))}
                     </div>
                     <textarea
-                      aria-label="커스텀 SVG 코드"
+                      aria-label="SVG 코드"
                       rows={8}
                       value={selectedSlotOv.svgCode ?? ""}
                       onChange={(e) => {
@@ -803,56 +854,15 @@ export function GuiDesignerView() {
                   <button
                     type="button"
                     className="win98-btn-compact w-full justify-center"
-                    onClick={() => setScreen("assets")}
+                    onClick={() => changeScreen("assets")}
                   >
                     <SilkIcon name="images" size={12} />
-                    <span>9-Slice 분할선 에디터 열기</span>
+                    <span>이미지 분할선 편집</span>
                   </button>
                 )}
               </div>
             )}
 
-            {section === "apply" && (
-              <div className="space-y-2.5">
-                <p className="text-[10.5px] ui-muted leading-snug">
-                  최초 적용 시 원본 <code className="text-[var(--ui-text)]">gui.rpy</code>와 덮어쓸 PNG들을{" "}
-                  <code className="text-[var(--ui-text)]">.renpy-studio/gui-backup/</code>에 자동 백업합니다.
-                </p>
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input type="checkbox" checked={patchGuiRpy} onChange={(e) => setPatchGuiRpy(e.target.checked)} className="mt-0.5" />
-                  <span>
-                    <strong>game/gui.rpy 변수 패치</strong>
-                    <br />
-                    <span className="ui-muted text-[10px]">색상·폰트·좌표·9-Slice Borders 반영</span>
-                  </span>
-                </label>
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input type="checkbox" checked={writePngAssets} onChange={(e) => setWritePngAssets(e.target.checked)} className="mt-0.5" />
-                  <span>
-                    <strong>game/gui/*.png 스킨 생성</strong>
-                    <br />
-                    <span className="ui-muted text-[10px]">CSS·커스텀 이미지·SVG 기반 20+종 PNG 저장</span>
-                  </span>
-                </label>
-                <label className="flex items-start gap-2 cursor-pointer">
-                  <input type="checkbox" checked={writeStylesRpy} onChange={(e) => setWriteStylesRpy(e.target.checked)} className="mt-0.5" />
-                  <span>
-                    <strong>gui_studio_styles.rpy 추가</strong>
-                    <br />
-                    <span className="ui-muted text-[10px]">screens.rpy 무수정 · 외곽선·줄간격 적용</span>
-                  </span>
-                </label>
-
-                <button
-                  type="button"
-                  className="win98-btn-compact w-full justify-center"
-                  onClick={() => void handleExportCss()}
-                >
-                  <SilkIcon name="page_code" size={12} />
-                  <span>CSS 파일(.css)만 내보내기</span>
-                </button>
-              </div>
-            )}
           </div>
         </aside>
 
@@ -861,7 +871,11 @@ export function GuiDesignerView() {
           <GuiStagePreview
             spec={spec}
             screen={screen}
-            onScreenChange={setScreen}
+            onScreenChange={changeScreen}
+            slicingSlot={selectedSlot}
+            onSelectSliceSlot={slot=>{setSelectedSlot(slot);openSection("slots")}}
+            showToast={showToast}
+            setShowToast={setShowToast}
             onUpdateSpec={updateSpec}
             onSelectPart={handleSelectPart}
           />
@@ -873,7 +887,7 @@ export function GuiDesignerView() {
             <div className="shrink-0 flex items-center gap-1 px-2 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
               {(
                 [
-                  ["css", "CSS 디자인 코드"],
+                  ["css", "CSS"],
                   ["gui_rpy", "생성 gui.rpy"],
                   ["styles_rpy", "추가 styles.rpy"],
                 ] as const

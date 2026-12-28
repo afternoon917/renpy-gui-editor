@@ -554,7 +554,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       pattern: spec.choice.hover.pattern,
     }),
   );
-  assets.push(toGeneratedAsset("gui/button/choice_hover_background.png", "선택지 (호버)", chHoverCanvas, "choice_hover", chHoverBorders));
+  assets.push(toGeneratedAsset("gui/button/choice_hover_background.png", "선택지 (마우스를 올렸을 때)", chHoverCanvas, "choice_hover", chHoverBorders));
 
   // 4. Quick & generic buttons
   const qIdleBg = parseCssColorToRgba(spec.quickMenu.idleBg, { r: 0, g: 0, b: 0, a: 0 });
@@ -562,7 +562,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   assets.push(
     toGeneratedAsset(
       "gui/button/quick_idle_background.png",
-      "퀵 메뉴 (기본)",
+      "빠른 메뉴 (기본)",
       renderSurfaceCanvas({
         width: 100,
         height: 30,
@@ -582,7 +582,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   assets.push(
     toGeneratedAsset(
       "gui/button/quick_hover_background.png",
-      "퀵 메뉴 (호버)",
+      "빠른 메뉴 (마우스를 올렸을 때)",
       renderSurfaceCanvas({
         width: 100,
         height: 30,
@@ -622,7 +622,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   assets.push(
     toGeneratedAsset(
       "gui/button/hover_background.png",
-      "기본 버튼 (호버)",
+      "기본 버튼 (마우스를 올렸을 때)",
       renderSurfaceCanvas({
         width: 300,
         height: 40,
@@ -658,7 +658,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       pattern: spec.frame.pattern,
     }),
   );
-  assets.push(toGeneratedAsset("gui/button/slot_idle_background.png", "세이브 슬롯 (기본)", slotIdle, "slot_idle", slotBorders));
+  assets.push(toGeneratedAsset("gui/button/slot_idle_background.png", "저장 슬롯 (기본)", slotIdle, "slot_idle", slotBorders));
 
   const slotHover = await getOverrideOr("slot_hover", 276, 206, () =>
     renderSurfaceCanvas({
@@ -676,7 +676,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       pattern: spec.frame.pattern,
     }),
   );
-  assets.push(toGeneratedAsset("gui/button/slot_hover_background.png", "세이브 슬롯 (호버)", slotHover, "slot_hover", slotBorders));
+  assets.push(toGeneratedAsset("gui/button/slot_hover_background.png", "저장 슬롯 (마우스를 올렸을 때)", slotHover, "slot_hover", slotBorders));
 
   // 6. Frame, Notify, Skip
   const frameBorders = getEffectiveSlotBorders(spec, "frame");
@@ -715,7 +715,7 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       pattern: "none",
     }),
   );
-  assets.push(toGeneratedAsset("gui/notify.png", "알림 토스트", notifyCanvas, "notify", notifyBorders));
+  assets.push(toGeneratedAsset("gui/notify.png", "알림", notifyCanvas, "notify", notifyBorders));
 
   const skipCanvas = renderSurfaceCanvas({
     width: 240,
@@ -737,13 +737,13 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   const mainOv = await getOverrideOr("main_menu_overlay", W, H, () =>
     renderOverlayCanvas(W, H, spec.overlays.mainMenu, "main", spec.frame.pattern, spec.palette.accent),
   );
-  assets.push(toGeneratedAsset("gui/overlay/main_menu.png", "메인 메뉴 오버레이", mainOv, "main_menu_overlay"));
+  assets.push(toGeneratedAsset("gui/overlay/main_menu.png", "메인 메뉴 배경", mainOv, "main_menu_overlay"));
   assets.push(toGeneratedAsset("gui/phone/overlay/main_menu.png", "모바일 메인 메뉴", mainOv));
 
   const gameOv = await getOverrideOr("game_menu_overlay", W, H, () =>
     renderOverlayCanvas(W, H, spec.overlays.gameMenu, "game"),
   );
-  assets.push(toGeneratedAsset("gui/overlay/game_menu.png", "게임 메뉴 오버레이", gameOv, "game_menu_overlay"));
+  assets.push(toGeneratedAsset("gui/overlay/game_menu.png", "게임 메뉴 배경", gameOv, "game_menu_overlay"));
   assets.push(toGeneratedAsset("gui/phone/overlay/game_menu.png", "모바일 게임 메뉴", gameOv));
 
   const confirmOv = makeCanvas(W, H);
@@ -755,9 +755,9 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   assets.push(toGeneratedAsset("gui/bar/left.png", "게이지 채움", renderBarCanvas(350, 36, spec.palette.accent, 6)));
   assets.push(toGeneratedAsset("gui/bar/right.png", "게이지 배경", renderBarCanvas(350, 36, spec.palette.muted, 6)));
   assets.push(toGeneratedAsset("gui/slider/horizontal_idle_bar.png", "슬라이더 바(기본)", renderBarCanvas(350, 30, spec.palette.muted, 6)));
-  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_bar.png", "슬라이더 바(호버)", renderBarCanvas(350, 30, spec.palette.hoverMuted, 6)));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_bar.png", "슬라이더 바(마우스를 올렸을 때)", renderBarCanvas(350, 30, spec.palette.hoverMuted, 6)));
   assets.push(toGeneratedAsset("gui/slider/horizontal_idle_thumb.png", "슬라이더 핸들(기본)", renderThumbCanvas(16, 30, spec.palette.accent, "#ffffffaa")));
-  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_thumb.png", "슬라이더 핸들(호버)", renderThumbCanvas(16, 30, spec.palette.hover, "#ffffff")));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_thumb.png", "슬라이더 핸들(마우스를 올렸을 때)", renderThumbCanvas(16, 30, spec.palette.hover, "#ffffff")));
 
   return assets;
 }
@@ -988,16 +988,16 @@ export function buildGuiDesignKitZip(spec: GuiThemeSpec, projectName: string): {
 } {
   const guides = renderBlueprintGuideAssets(spec);
   const readme = [
-    `# Ren'Py Studio GUI 디자인 키트 (${projectName})`,
+    `# Ren'Py Studio 이미지 제작 가이드 (${projectName})`,
     `해상도: ${spec.resolution.width} x ${spec.resolution.height}`,
     `기준 프리셋: ${spec.name}`,
     ``,
     `## 사용 방법`,
     `1. 포토샵 / 클립스튜디오 / Figma / Canva 등에서 가이드 PNG를 밑그림 레이어로 불러옵니다.`,
     `2. 실제 디자인을 새 투명 레이어에 그린 뒤 밑그림 레이어를 끄고 PNG로 저장합니다.`,
-    `3. Ren'Py Studio [GUI 디자인] 탭 → [이미지 일괄 가져오기]로 파일을 한 번에 넣으면`,
-    `   파일명(textbox.png, namebox.png, choice_idle_background.png 등)에 따라 각 슬롯에 자동 배치됩니다.`,
-    `4. 마젠타 점선(9-Slice Borders)이 있는 슬롯은 스튜디오 안의 [9-Slice 분할선 에디터]에서`,
+    `3. Ren'Py Studio [화면 제작] 탭 → [이미지] → [이미지 일괄 가져오기]로 파일을 한 번에 넣으면`,
+    `   파일명(textbox.png, namebox.png, choice_idle_background.png 등)에 따라 각 화면 요소에 자동 배치됩니다.`,
+    `4. 분홍 점선이 있는 이미지는 [이미지 분할선 편집]에서`,
     `   모서리가 찌그러지지 않게 경계선을 미세 조정할 수 있습니다.`,
     ``,
     `## 포함된 파일`,

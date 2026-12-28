@@ -72,8 +72,8 @@ export function SettingsModal() {
   if (!settingsOpen) return null;
 
   const tabs: { id: SettingsTab; label: string; icon: "color_wheel" | "layout" | "cog" }[] = [
-    { id: "theme", label: `테마 설정 (${UI_THEMES.length}종)`, icon: "color_wheel" },
-    { id: "layout", label: "화면 · 레이아웃", icon: "layout" },
+    { id: "theme", label: `앱 테마 (${UI_THEMES.length}종)`, icon: "color_wheel" },
+    { id: "layout", label: "작업 공간 배치", icon: "layout" },
     { id: "engine", label: "엔진 연결", icon: "cog" },
   ];
 
@@ -124,9 +124,9 @@ export function SettingsModal() {
 
   const titleText =
     settingsTab === "theme"
-      ? "테마 설정"
+      ? "앱 테마"
       : settingsTab === "layout"
-        ? "화면 · 레이아웃 — UI 배율 & 블록 프리셋"
+        ? "작업 공간 배치와 배율"
         : "Ren'Py 엔진 연결 설정";
   const titleIcon = settingsTab === "theme" ? "color_wheel" : settingsTab === "layout" ? "layout" : "cog";
 
@@ -433,7 +433,7 @@ export function SettingsModal() {
                 <div className="win98-inset px-2.5 py-2 text-[10.5px] ui-tip space-y-0.5">
                   <div className="font-bold">Android 태블릿 실행 환경 안내</div>
                   <p>
-                    스크립트 파싱·장면 프리뷰·플로우차트·GUI 디자인 컴파일은 태블릿 내장 <b>Rust 코어 엔진</b>으로 네이티브 실행됩니다. 실제 Ren&apos;Py 게임 실행(F5), Lint 검사 및 배포판 빌드는 ZIP으로 백업 후 Windows PC에서 실행해 주세요.
+                    스크립트 파싱·장면 미리보기·분기·화면 디자인 변환은 태블릿 내장 <b>Rust 코어 엔진</b>으로 네이티브 실행됩니다. 실제 Ren&apos;Py 게임 실행(F5), Lint 검사 및 배포판 빌드는 ZIP으로 백업 후 Windows PC에서 실행해 주세요.
                   </p>
                 </div>
               )}

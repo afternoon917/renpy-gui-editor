@@ -15,7 +15,6 @@ export function Toolbar() {
     projectIndex,
     activeFile,
     dirty,
-    guiDesignDirty,
     guiPast, guiFuture,
     undoStack,
     redoStack,
@@ -41,7 +40,7 @@ export function Toolbar() {
     lintGame,
     stopGame,
   } = useEditorStore();
-  const saveDirty = activeWorkspace === "gui" ? guiDesignDirty : dirty;
+  const saveDirty = activeWorkspace !== "gui" && dirty;
 
   const {
     dockTree,
@@ -184,7 +183,7 @@ export function Toolbar() {
     },
     {
       id: "save-file",
-      label: activeWorkspace === "gui" ? `디자인 팩 저장${guiDesignDirty ? "*" : ""}` : `현재 스크립트 저장${dirty ? "*" : ""}`,
+      label: activeWorkspace === "gui" ? "디자인 내보내기 (JSON)…" : `현재 스크립트 저장${dirty ? "*" : ""}`,
       shortcut: "Ctrl+S",
       icon: "disk" as const,
       disabled: !activeFile && activeWorkspace !== "gui",
@@ -200,7 +199,7 @@ export function Toolbar() {
     },
     {
       id: "cmd-palette",
-      label: "명령 팔레트...",
+      label: "명령 검색...",
       shortcut: "Ctrl+K",
       icon: "keyboard" as const,
       onSelect: () => openPalette("commands"),
@@ -319,13 +318,13 @@ export function Toolbar() {
           y: e.clientY,
           label: "도구 모음 메뉴",
           items: [
-            { id: "tb-cmd", label: "명령 팔레트 열기", shortcut: "Ctrl+K", icon: "find", onSelect: () => openPalette("commands") },
+            { id: "tb-cmd", label: "명령 검색 열기", shortcut: "Ctrl+K", icon: "find", onSelect: () => openPalette("commands") },
             { type: "separator" },
             { id: "tb-sidebar", label: "탐색기 창 표시", shortcut: "Ctrl+B", checked: sidebarOpen, onSelect: () => togglePane("sidebar") },
-            { id: "tb-preview", label: "장면 프리뷰 표시", shortcut: "Ctrl+Alt+P", checked: previewOpen, onSelect: () => togglePane("preview") },
-            { id: "tb-inspector", label: "속성 인스펙터 표시", shortcut: "Ctrl+Alt+B", checked: inspectorOpen, onSelect: () => togglePane("inspector") },
+            { id: "tb-preview", label: "장면 미리보기 표시", shortcut: "Ctrl+Alt+P", checked: previewOpen, onSelect: () => togglePane("preview") },
+            { id: "tb-inspector", label: "속성 표시", shortcut: "Ctrl+Alt+B", checked: inspectorOpen, onSelect: () => togglePane("inspector") },
             { type: "separator" },
-            { id: "tb-layout", label: "화면 · 레이아웃 설정...", icon: "layout", onSelect: () => openSettings("layout") },
+            { id: "tb-layout", label: "작업 공간 배치 설정...", icon: "layout", onSelect: () => openSettings("layout") },
             { id: "tb-theme", label: "라이트 / 다크 전환", icon: "contrast", onSelect: toggleLightDark },
           ],
         });
@@ -360,12 +359,12 @@ export function Toolbar() {
             className={`win98-btn-compact !min-h-[24px] !px-2 shrink-0 ${saveDirty ? "win98-btn-primary" : ""}`}
             onClick={() => void saveWorkspace()}
             disabled={!activeFile && activeWorkspace !== "gui"}
-            aria-label={activeWorkspace === "gui" ? (guiDesignDirty ? "팩 저장 (변경사항 있음)" : "팩 저장") : dirty ? "저장 (변경사항 있음)" : "저장"}
-            title={activeWorkspace === "gui" ? "디자인 팩 저장 (Ctrl+S)" : "저장 (Ctrl+S)"}
+            aria-label={activeWorkspace === "gui" ? "디자인 내보내기 (JSON)" : dirty ? "저장 (변경사항 있음)" : "저장"}
+            title={activeWorkspace === "gui" ? "디자인 내보내기 (JSON, Ctrl+S)" : "저장 (Ctrl+S)"}
             data-pane-focus
           >
             <SilkIcon name="disk" size={13} />
-            <span className="hidden md:inline">{activeWorkspace === "gui" ? (guiDesignDirty ? "팩 저장*" : "팩 저장") : dirty ? "저장*" : "저장"}</span>
+            <span className="hidden md:inline">{activeWorkspace === "gui" ? "내보내기" : dirty ? "저장*" : "저장"}</span>
           </button>
 
           <button
@@ -439,12 +438,12 @@ export function Toolbar() {
                 className="win98-btn-compact !min-h-[24px] !px-2 shrink-0"
               />
 
-              <div className="hidden sm:flex items-center gap-0.5" role="group" aria-label="빠른 창 토글">
+              <div className="hidden sm:flex items-center gap-0.5" role="group" aria-label="창 표시 설정">
                 <button
                   type="button"
-                  aria-label="탐색기 창 토글"
+                  aria-label="탐색기 열기/닫기"
                   aria-pressed={sidebarOpen}
-                  title="탐색기 토글 (Ctrl+B)"
+                  title="탐색기 표시/숨기기 (Ctrl+B)"
                   onClick={() => togglePane("sidebar")}
                   className={`win98-btn-compact !min-h-[24px] !px-1.5 ${sidebarOpen ? "is-active" : ""}`}
                 >
@@ -452,9 +451,9 @@ export function Toolbar() {
                 </button>
                 <button
                   type="button"
-                  aria-label="장면 프리뷰 창 토글"
+                  aria-label="장면 미리보기 열기/닫기"
                   aria-pressed={previewOpen}
-                  title="장면 프리뷰 토글 (Ctrl+Alt+P)"
+                  title="장면 미리보기 표시/숨기기 (Ctrl+Alt+P)"
                   onClick={() => togglePane("preview")}
                   className={`win98-btn-compact !min-h-[24px] !px-1.5 ${previewOpen ? "is-active" : ""}`}
                 >
@@ -462,9 +461,9 @@ export function Toolbar() {
                 </button>
                 <button
                   type="button"
-                  aria-label="속성 인스펙터 창 토글"
+                  aria-label="속성 열기/닫기"
                   aria-pressed={inspectorOpen}
-                  title="속성 인스펙터 토글 (Ctrl+Alt+B)"
+                  title="속성 표시/숨기기 (Ctrl+Alt+B)"
                   onClick={() => togglePane("inspector")}
                   className={`win98-btn-compact !min-h-[24px] !px-1.5 ${inspectorOpen ? "is-active" : ""}`}
                 >
@@ -478,8 +477,8 @@ export function Toolbar() {
             type="button"
             className="win98-btn-compact !min-h-[24px] !px-2"
             onClick={() => openPalette("commands")}
-            aria-label="명령 팔레트 열기"
-            title="명령 팔레트 (Ctrl+K / Ctrl+Shift+P)"
+            aria-label="명령 검색 열기"
+            title="명령 검색 (Ctrl+K / Ctrl+Shift+P)"
           >
             <SilkIcon name="find" size={13} />
             <span className="hidden xl:inline text-[10.5px]">명령</span>
@@ -564,7 +563,7 @@ export function Toolbar() {
             className="win98-btn-compact !min-h-[24px] !px-1.5"
             onClick={() => openSettings("theme")}
             aria-label="테마 및 레이아웃 설정 열기"
-            title="테마 / 화면 · 레이아웃 / 엔진 설정 (Ctrl+,)"
+            title="앱 테마 / 작업 공간 배치 / 엔진 설정 (Ctrl+,)"
           >
             <SilkIcon name="cog" size={13} />
           </button>

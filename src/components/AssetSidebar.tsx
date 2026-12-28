@@ -703,7 +703,7 @@ export function AssetSidebar() {
       items: [
         {
           id: "img-lightbox",
-          label: "크게 보기 (Lightbox)",
+          label: "크게 보기",
           shortcut: "Enter",
           icon: "magnifier_zoom_in",
           onSelect: () => openImageLightbox(img),
@@ -979,7 +979,7 @@ export function AssetSidebar() {
       y,
       label: `${img.spec} 스프라이트 메뉴`,
       items: [
-        { id: "csp-zoom", label: "크게 보기 (Lightbox)", icon: "magnifier_zoom_in", onSelect: () => openImageLightbox(img) },
+        { id: "csp-zoom", label: "크게 보기", icon: "magnifier_zoom_in", onSelect: () => openImageLightbox(img) },
         {
           id: "csp-show",
           label: "show (중앙) 삽입",

@@ -669,9 +669,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (activeWorkspace === "gui" && activeGuiDesign) {
       const blob = new Blob([exportThemePackJson(activeGuiDesign, activeGuiCss)], {type: "application/json"});
       try {
-        await api.downloadBlobOrSave(blob, activeGuiDesign.presetId + ".renpy-gui.json", "화면 디자인 팩", ["json"]);
+        if (await api.downloadBlobOrSave(blob, activeGuiDesign.presetId + ".renpy-gui.json", "화면 디자인", ["json"])) {
+          set({statusMessage: "디자인을 JSON 파일로 내보냈습니다."});
+        }
       } catch (err) {
-        set({statusMessage: "팩 저장 실패 " + String(err)});
+        set({statusMessage: "디자인 내보내기 실패 " + String(err)});
       }
       return;
     }
@@ -1069,8 +1071,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       guiPreviewSyncEnabled: !s.guiPreviewSyncEnabled,
       statusMessage: !s.guiPreviewSyncEnabled
-        ? "편집 프리뷰에 커스텀 GUI 스타일이 적용됩니다."
-        : "편집 프리뷰가 기본 스타일로 표시됩니다.",
+        ? "편집 미리보기에 커스텀 GUI 스타일이 적용됩니다."
+        : "편집 미리보기가 기본 스타일로 표시됩니다.",
     })),
 
   applyActiveGuiDesign: async (opts) => {
@@ -1094,13 +1096,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({
         guiHasBackup: true,
         guiDesignDirty: false, guiPast: [], guiFuture: [],
-        statusMessage: `GUI 디자인 적용 완료 · ${result.updated_files.length}개 파일 갱신 (PNG ${result.png_count}장)${
+        statusMessage: result.warnings?.join(" ") || `화면 디자인 적용 완료 · ${result.updated_files.length}개 파일 갱신 (PNG ${result.png_count}장)${
           result.backup_created ? " · 원본 자동 백업됨" : ""
         }`,
       });
       get().pushLog(
         "system",
-        `[GUI 디자인 적용] ${result.updated_files.length}개 파일 업데이트 (PNG ${result.png_count}장)${
+        `[화면 디자인 적용] ${result.updated_files.length}개 파일 업데이트 (PNG ${result.png_count}장)${
           result.backup_created ? " — .renpy-studio/gui-backup 에 원본 백업 생성" : ""
         }`,
       );

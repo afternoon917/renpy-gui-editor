@@ -91,7 +91,7 @@ export function GuiNineSliceEditor({
         {/* Interactive slicer */}
         <div className="lg:col-span-3 space-y-1.5">
           <div className="text-[10px] ui-muted">
-            분홍 점선(좌/우/상/하)을 드래그하여 Ren&apos;Py <code className="text-[var(--ui-text)]">Borders(L, T, R, B)</code>를 맞추세요.
+            분홍 점선을 드래그해 늘어나지 않을 가장자리 너비를 정하세요.
           </div>
           <div
             ref={stageRef}
@@ -190,7 +190,7 @@ export function GuiNineSliceEditor({
 
         {/* Live stretch preview */}
         <div className="lg:col-span-2 space-y-1.5">
-          <div className="text-[10px] ui-muted">늘림(Stretch) 왜곡 테스트 (border-image)</div>
+          <div className="text-[10px] ui-muted">이미지를 늘렸을 때</div>
           <div className="p-3 bg-[#101622] rounded flex flex-col items-center justify-center gap-2 min-h-[150px] border border-[var(--ui-border)]">
             <div
               className="w-full h-[56px] flex items-center justify-center text-[11px] text-white/90 font-semibold"
@@ -202,7 +202,7 @@ export function GuiNineSliceEditor({
                 borderImageRepeat: "stretch",
               }}
             >
-              가로 확장 테스트
+              가로로 늘리기
             </div>
             <div
               className="w-[72%] h-[78px] flex items-center justify-center text-[10.5px] text-white/90 font-semibold"
@@ -214,7 +214,7 @@ export function GuiNineSliceEditor({
                 borderImageRepeat: "stretch",
               }}
             >
-              세로·박스 확장
+              가로·세로로 늘리기
             </div>
           </div>
           <div className="font-mono text-[10px] ui-muted">

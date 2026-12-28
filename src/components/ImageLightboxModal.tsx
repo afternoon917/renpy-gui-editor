@@ -199,7 +199,7 @@ export function ImageLightboxModal() {
                 aria-pressed={checker}
                 className={`win98-btn-compact ${checker ? "is-active" : ""}`}
                 onClick={() => setChecker((c) => !c)}
-                title="투명 배경 격자 토글 (Space)"
+                title="투명 배경 격자 표시/숨기기 (Space)"
               >
                 격자
               </button>
