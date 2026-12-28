@@ -15,6 +15,7 @@ export function Toolbar() {
     projectIndex,
     activeFile,
     dirty,
+    guiPast, guiFuture,
     undoStack,
     redoStack,
     activeWorkspace,
@@ -30,7 +31,7 @@ export function Toolbar() {
     toggleLightDark,
     openProjectPath,
     openSample,
-    saveActiveFile,
+    saveWorkspace,
     triggerSidebarAction,
     undo,
     redo,
@@ -145,9 +146,9 @@ export function Toolbar() {
     },
     {
       id: "open-gui-studio",
-      label: "GUI 디자인 스튜디오 열기",
+      label: "화면 제작 열기",
       shortcut: "Ctrl+3",
-      icon: "color_wheel" as const,
+      icon: "layout" as const,
       onSelect: () => setWorkspace("gui"),
     },
     { type: "separator" as const },
@@ -181,11 +182,11 @@ export function Toolbar() {
     },
     {
       id: "save-file",
-      label: `현재 스크립트 저장${dirty ? "*" : ""}`,
+      label: activeWorkspace === "gui" ? "디자인 팩 저장" : `현재 스크립트 저장${dirty ? "*" : ""}`,
       shortcut: "Ctrl+S",
       icon: "disk" as const,
-      disabled: !activeFile,
-      onSelect: () => void saveActiveFile(),
+      disabled: !activeFile && activeWorkspace !== "gui",
+      onSelect: () => void saveWorkspace(),
     },
     { type: "separator" as const },
     {
@@ -297,10 +298,10 @@ export function Toolbar() {
     },
   ];
 
-  const workspaceItems: { id: WorkspaceTab; label: string; icon: "application_split" | "chart_organisation" | "color_wheel" | "help"; shortcut: string }[] = [
-    { id: "editor", label: "편집", icon: "application_split", shortcut: "Ctrl+1" },
-    { id: "graph", label: "플로우차트", icon: "chart_organisation", shortcut: "Ctrl+2" },
-    { id: "gui", label: "GUI 디자인", icon: "color_wheel", shortcut: "Ctrl+3" },
+  const workspaceItems: { id: WorkspaceTab; label: string; icon: "application_split" | "chart_organisation" | "layout" | "help"; shortcut: string }[] = [
+    { id: "editor", label: "시나리오", icon: "application_split", shortcut: "Ctrl+1" },
+    { id: "graph", label: "분기", icon: "chart_organisation", shortcut: "Ctrl+2" },
+    { id: "gui", label: "화면 제작", icon: "layout", shortcut: "Ctrl+3" },
     { id: "learn", label: "학습", icon: "help", shortcut: "Ctrl+4" },
   ];
 
@@ -355,21 +356,21 @@ export function Toolbar() {
           <button
             type="button"
             className={`win98-btn-compact !min-h-[24px] !px-2 shrink-0 ${dirty ? "win98-btn-primary" : ""}`}
-            onClick={() => void saveActiveFile()}
-            disabled={!activeFile}
-            aria-label={dirty ? "저장 (변경사항 있음)" : "저장"}
-            title="저장 (Ctrl+S)"
+            onClick={() => void saveWorkspace()}
+            disabled={!activeFile && activeWorkspace !== "gui"}
+            aria-label={activeWorkspace === "gui" ? "팩 저장" : dirty ? "저장 (변경사항 있음)" : "저장"}
+            title={activeWorkspace === "gui" ? "디자인 팩 저장 (Ctrl+S)" : "저장 (Ctrl+S)"}
             data-pane-focus
           >
             <SilkIcon name="disk" size={13} />
-            <span className="hidden md:inline">저장{dirty ? "*" : ""}</span>
+            <span className="hidden md:inline">{activeWorkspace === "gui" ? "팩 저장" : dirty ? "저장*" : "저장"}</span>
           </button>
 
           <button
             type="button"
             className="win98-btn-compact !min-h-[24px] !px-1.5 shrink-0"
             onClick={undo}
-            disabled={undoStack.length === 0}
+            disabled={(activeWorkspace === "gui" ? guiPast : undoStack).length === 0}
             aria-label="실행 취소"
             title="실행 취소 (Ctrl+Z)"
           >
@@ -379,7 +380,7 @@ export function Toolbar() {
             type="button"
             className="win98-btn-compact !min-h-[24px] !px-1.5 shrink-0"
             onClick={redo}
-            disabled={redoStack.length === 0}
+            disabled={(activeWorkspace === "gui" ? guiFuture : redoStack).length === 0}
             aria-label="다시 실행"
             title="다시 실행 (Ctrl+Y)"
           >

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  BUILTIN_GUI_PRESETS,
+  BUILTIN_GUI_PRESETS, LEGACY_GUI_PRESETS, switchGuiPreset,
   compileGuiDefines,
   compileGuiStylesRpy,
   computeContrastRatio,
@@ -16,9 +16,9 @@ import {
 } from "./guiDesign";
 
 describe("guiDesign engine", () => {
-  it("round-trips all 8 built-in presets through CSS serialization and parsing", () => {
-    expect(BUILTIN_GUI_PRESETS).toHaveLength(8);
-    for (const preset of BUILTIN_GUI_PRESETS) {
+  it("round-trips all current and legacy presets through CSS serialization and parsing", () => {
+    expect(BUILTIN_GUI_PRESETS.map(s => s.presetId)).toEqual(["renpy-default", "letter", "tide", "charcoal"]);
+    for (const preset of [...BUILTIN_GUI_PRESETS, ...LEGACY_GUI_PRESETS]) {
       const css = serializeGuiCss(preset);
       const { spec, diagnostics } = parseGuiCss(css, preset);
       expect(diagnostics.filter((d) => d.severity === "warning")).toHaveLength(0);
@@ -148,4 +148,16 @@ define gui.choice_button_width = 920
     expect(loaded?.spec.presetId).toBe("cyberpunk-hud");
     expect(parseThemePackJson("{broken")).toBeNull();
   });
+});
+
+it("preserves user resources when switching from a legacy design", () => {
+  const source = getGuiPreset("classic-vn");
+  source.typography.nameFont = "fonts/test.ttf";
+  source.resolution.width = 1920;
+  source.slotOverrides.textbox = {mode:"image", imageDataUrl:"data:image/png;base64,AA=="};
+  const next = switchGuiPreset(source, "letter");
+  expect(next.typography.nameFont).toEqual("fonts/test.ttf");
+  expect(next.slotOverrides).toEqual(source.slotOverrides);
+  expect(next.resolution.width).toEqual(1920);
+  expect(getGuiPreset("letter").slotOverrides).toEqual({});
 });

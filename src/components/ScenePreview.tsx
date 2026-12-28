@@ -205,7 +205,7 @@ export function ScenePreview() {
         },
         {
           id: "pv-open-gui",
-          label: "GUI 디자인 스튜디오에서 편집...",
+          label: "화면 제작에서 편집...",
           shortcut: "Ctrl+3",
           icon: "color_wheel",
           onSelect: () => setWorkspace("gui"),
@@ -430,7 +430,7 @@ export function ScenePreview() {
                     },
                     {
                       id: "dlg-gui",
-                      label: "GUI 디자인 스튜디오에서 꾸미기...",
+                      label: "화면 제작에서 꾸미기...",
                       shortcut: "Ctrl+3",
                       icon: "color_wheel",
                       onSelect: () => setWorkspace("gui"),
