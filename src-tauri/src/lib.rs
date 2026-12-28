@@ -696,6 +696,16 @@ fn open_path_in_explorer(
 }
 
 #[tauri::command]
+fn list_drafts(project_root: String, group: String) -> Result<Vec<String>, String> {
+    renpy_editor_core::drafts::list_drafts(Path::new(&project_root), &group)
+}
+
+#[tauri::command]
+fn write_draft(project_root: String, group: String, id: String, body: Option<String>) -> Result<(), String> {
+    renpy_editor_core::drafts::write_draft(Path::new(&project_root), &group, &id, body.as_deref())
+}
+
+#[tauri::command]
 fn read_project_gui_design(project_root: String) -> Result<GuiDesignLoadResult, String> {
     core_read_gui_design(Path::new(&project_root))
 }
@@ -781,6 +791,8 @@ pub fn run() {
             export_project_zip,
             list_export_artifacts,
             open_path_in_explorer,
+            list_drafts,
+            write_draft,
             read_project_gui_design,
             apply_project_gui_design,
             restore_project_gui_backup,

@@ -565,6 +565,13 @@ export async function exportProjectZip(
     path: `${prefix}/game/${rel}`,
     content,
   }));
+  const {listDrafts,parseDraft}=await import("./drafts");
+  for (const group of ["designs","asset-edits"] as const) {
+    for (const content of await listDrafts(projectRoot, group)) {
+      const {id}=parseDraft(content);
+      entries.push({path:prefix+"/.renpy-studio/"+group+"/"+id+".json",content});
+    }
+  }
   const blob = buildZipBlob(entries);
   const fileName = destZipPath.trim() || `${prefix}-source.zip`;
   const url = URL.createObjectURL(blob);

@@ -1,29 +1,3 @@
-dialog.asset-modal {
-  width: min(1160px, 96vw);
-  height: min(780px, 94dvh);
-  max-width: 100vw;
-  max-height: 100dvh;
-  margin: auto;
-  padding: 0;
-  color: var(--ui-text);
-  background: var(--ui-surface);
-  font: 13px/1.45 var(--ui-font);
-  border: 1px solid var(--ui-border-strong);
-  border-radius: var(--ui-radius);
-  box-shadow: 0 24px 90px #030a1966;
-}
-dialog.asset-modal[open] {
-  display: flex;
-  flex-direction: column;
-}
-dialog.asset-modal.full {
-  width: 100vw;
-  height: 100dvh;
-  border-radius: 0;
-}
-.asset-modal::backdrop {
-  background: #08101fc2;
-}
 .asset-modal header,
 .asset-modal footer,
 .asset-modal .tools {

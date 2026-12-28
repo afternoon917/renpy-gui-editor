@@ -1,3 +1,4 @@
+import {boxTop} from "./guiPosition";
 import {
   getEffectiveSlotBorders,
   GUI_SLOT_META,
@@ -865,7 +866,7 @@ export function renderBlueprintGuideAssets(spec: GuiThemeSpec): BlueprintGuideAs
     );
 
     // Textbox guide
-    const tbY = H - spec.textbox.height - spec.textbox.marginBottom;
+    const tbY = boxTop(spec);
     const tbW = W - spec.textbox.marginX * 2;
     drawDashedRect(
       ctx,
@@ -995,7 +996,7 @@ export function buildGuiDesignKitZip(spec: GuiThemeSpec, projectName: string): {
     `## 사용 방법`,
     `1. 포토샵 / 클립스튜디오 / Figma / Canva 등에서 가이드 PNG를 밑그림 레이어로 불러옵니다.`,
     `2. 실제 디자인을 새 투명 레이어에 그린 뒤 밑그림 레이어를 끄고 PNG로 저장합니다.`,
-    `3. Ren'Py Studio [화면 제작] 탭 → [이미지] → [이미지 일괄 가져오기]로 파일을 한 번에 넣으면`,
+    `3. Ren'Py Studio [에셋] 탭 → GUI 시안 → [편집] → [이미지] → [이미지 일괄 가져오기]로 파일을 한 번에 넣으면`,
     `   파일명(textbox.png, namebox.png, choice_idle_background.png 등)에 따라 각 화면 요소에 자동 배치됩니다.`,
     `4. 분홍 점선이 있는 이미지는 [이미지 분할선 편집]에서`,
     `   모서리가 찌그러지지 않게 경계선을 미세 조정할 수 있습니다.`,

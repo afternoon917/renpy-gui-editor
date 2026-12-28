@@ -1,0 +1,335 @@
+import { create } from "zustand";
+import { useEditorStore as editor } from "./editorStore";
+import {
+  newDraft,
+  writeDraft,
+  groupOf,
+  parseDraft,
+  listDrafts,
+  flushWrites,
+  type Draft,
+  type DraftData,
+  type MediaKind,
+} from "../lib/drafts";
+import { getGuiPreset, parseGuiCss, serializeGuiCss } from "../lib/guiDesign";
+import type { GuiThemeSpec } from "../lib/types";
+
+interface Workbench {
+  root: string;
+  docs: Draft[];
+  current: Draft | null;
+  ready: boolean;
+  dirty: boolean;
+  editing: boolean;
+  savedAt: number;
+  error: string;
+  applied: Record<string, string>;
+  revision: string;
+  busy: boolean;
+  savedCopy: string;
+  selection: string;
+  rename: "new" | "duplicate" | "rename" | null;
+}
+const initial: Workbench = {
+  root: "",
+  docs: [],
+  current: null,
+  ready: false,
+  dirty: false,
+  editing: false,
+  savedAt: 0,
+  error: "",
+  applied: {},
+  revision: "",
+  busy: false,
+  savedCopy: "",
+  selection: "대사창",
+  rename: null,
+};
+export const useBench = create<Workbench>(() => initial);
+const { getState: get, setState: set } = useBench;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let loadToken = 0;
+const remember = (root: string, id: string) => {
+  try {
+    localStorage.setItem("studio:last:" + root, id);
+  } catch {
+    /* optional */
+  }
+};
+function fail(e: unknown) {
+  set({ error: String(e) });
+}
+function install(d: Draft, saved: boolean, editing = false) {
+  clearTimeout(timer);
+  if (d.data.kind === "gui") {
+    const { spec, css } = d.data;
+    editor.setState({
+      activeGuiDesign: spec,
+      activeGuiCss: css,
+      guiCssDiagnostics: parseGuiCss(css, spec).diagnostics,
+      guiPast: [],
+      guiFuture: [],
+      guiDesignDirty: false,
+    });
+  }
+  set({
+    current: d,
+    dirty: !saved,
+    editing,
+    revision: saved ? d.id + "-" + d.updated : "",
+    savedAt: saved && (d.data.kind === "gui" || d.data.settings) ? d.updated : 0,
+    savedCopy: "",
+    selection: "대사창",
+    rename: null,
+  });
+  remember(get().root, d.id);
+  if (!saved) schedule();
+}
+function schedule() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    void recover();
+  }, 3000);
+}
+export async function recover() {
+  const { current, dirty, root } = get();
+  if (!current || !dirty || !root) return true;
+  try {
+    await writeDraft(root, "recovery", current.id, current);
+    return true;
+  } catch (e) {
+    fail(e);
+    return false;
+  }
+}
+export function updateDraft(data: DraftData) {
+  const { current, docs } = get();
+  if (!current || current.data.kind !== data.kind) return;
+  const saved = docs.find((d) => d.id === current.id);
+  const clean =
+    saved &&
+    (data.kind === "gui" && saved.data.kind === "gui"
+      ? saved.data.css === data.css &&
+        (saved.data.spec === data.spec || JSON.stringify(saved.data.spec) === JSON.stringify(data.spec))
+      : JSON.stringify(saved.data) === JSON.stringify(data));
+  set({
+    current: clean
+      ? saved
+      : {
+          ...current,
+          name: data.kind === "gui" ? current.name : data.path.split("/").pop()!,
+          data,
+          updated: Math.max(Date.now(), current.updated + 1),
+        },
+    revision: clean ? saved.id + "-" + saved.updated : "",
+    dirty: !clean,
+    savedCopy: "",
+  });
+  if (clean) {
+    clearTimeout(timer);
+    void writeDraft(get().root, "recovery", current.id, null).catch(fail);
+  } else schedule();
+}
+export function syncGui() {
+  const { activeGuiDesign: spec, activeGuiCss: css } = editor.getState();
+  if (spec && get().ready && get().current?.data.kind === "gui") updateDraft({ kind: "gui", spec, css });
+}
+export async function initBench(root: string, spec: GuiThemeSpec, applied: Record<string, string> = {}) {
+  const token = ++loadToken;
+  clearTimeout(timer);
+  set({ ...initial, root, applied });
+  try {
+    await flushWrites();
+    const rows = await Promise.all(
+      (["designs", "asset-edits", "recovery"] as const).map((g) => listDrafts(root, g)),
+    );
+    if (token !== loadToken || editor.getState().projectIndex?.root_path !== root) return;
+    const docs: Draft[] = [];
+    let invalid = 0;
+    for (const [i, group] of rows.entries())
+      for (const raw of group) {
+        try {
+          const d = parseDraft(raw);
+          if (i === 2) {
+            const old = docs.find((x) => x.id === d.id);
+            if (
+              (!old || old.updated < d.updated) &&
+              window.confirm("저장하지 않은 ‘" + d.name + "’ 작업을 복구할까요?")
+            ) {
+              const duplicate = old && d.data.kind === "gui";
+              const restored = {
+                ...d,
+                id: duplicate ? crypto.randomUUID() : d.id,
+                name: duplicate ? d.name + " (복구)" : d.name,
+              };
+              await writeDraft(root, groupOf(restored), restored.id, restored);
+              if (old && !duplicate) docs.splice(docs.indexOf(old), 1);
+              docs.unshift(restored);
+              remember(root, restored.id);
+            }
+            await writeDraft(root, "recovery", d.id, null);
+          } else docs.push(d);
+        } catch {
+          invalid++;
+        }
+      }
+    if (token !== loadToken) return;
+    let last = "";
+    try {
+      last = localStorage.getItem("studio:last:" + root) ?? "";
+    } catch {}
+
+    const base = {
+      ...newDraft("기본 화면", { kind: "gui", spec, css: serializeGuiCss(spec) }),
+      id: "base",
+      updated: 0,
+    };
+    if (!docs.some((d) => d.data.kind === "gui")) docs.push(base);
+    docs.sort((a,b)=>b.updated-a.updated);
+    set({
+      docs,
+      ready: true,
+      error: invalid ? invalid + "개 작업본을 읽지 못했습니다. 원본 파일은 유지됩니다." : "",
+    });
+    const first = docs.find(d=>d.id===last)??docs.find(d=>d.data.kind==="gui")!
+    install(first,true);
+  } catch (e) {
+    if (token === loadToken) fail(e);
+  }
+}
+export async function saveDraft(target = get().current) {
+  const { root, current, busy } = get();
+  if (!target || !root || busy || editor.getState().projectIndex?.root_path !== root) return false;
+  if (!target.updated) target = { ...target, updated: Date.now() };
+  if (target.data.kind !== "gui" && !target.data.settings) {
+    fail("에셋을 불러온 뒤 저장하세요.");
+    return false;
+  }
+  clearTimeout(timer);
+  set({ busy: true, error: "" });
+  try {
+    await writeDraft(root, groupOf(target), target.id, target);
+    if (root !== get().root) return false;
+    await writeDraft(root, "recovery", target.id, null);
+    set({ docs: [target, ...get().docs.filter((x) => x.id !== target.id)] });
+    if (current === get().current) {
+      if (current?.id !== target.id) install(target, true, true);
+      else
+        set({
+          current: target,
+          dirty: false,
+          savedAt: target.updated,
+          revision: target.id + "-" + target.updated,
+          rename: null,
+        });
+    } else schedule();
+    editor.getState().setStatus(target.name + " 저장됨");
+    return true;
+  } catch (e) {
+    fail(e);
+    schedule();
+    return false;
+  } finally {
+    set({ busy: false });
+  }
+}
+export async function leaveDraft() {
+  const { busy, dirty, current } = get();
+  if (busy) return false;
+  if (!dirty || !current) return true;
+  if (window.confirm("‘" + current.name + "’ 변경 사항을 저장하고 이동할까요?")) return saveDraft();
+  if (!window.confirm("저장하지 않은 변경 사항을 버릴까요?")) return false;
+  clearTimeout(timer);
+  try {
+    await writeDraft(get().root, "recovery", current.id, null);
+  } catch (e) {
+    fail(e);
+    return false;
+  }
+  return true;
+}
+export async function chooseDraft(d: Draft) {
+  if (d.id !== get().current?.id && (await leaveDraft())) install(d, true);
+}
+export async function nameDraft(name: string) {
+  const { current, rename, docs } = get();
+  if (!current || get().busy || !name.trim() || !rename) return;
+  if (
+    docs.some(
+      (d) => d.data.kind === "gui" && d.name === name.trim() && (rename !== "rename" || d.id !== current.id),
+    )
+  ) {
+    fail("이미 사용 중인 이름입니다.");
+    return;
+  }
+  if (rename === "rename") {
+    await saveDraft({ ...current, name: name.trim() });
+    return;
+  }
+  const spec = getGuiPreset("renpy-default");
+  spec.resolution = editor.getState().activeGuiDesign?.resolution ?? spec.resolution;
+  const data: DraftData = rename === "new" ? { kind: "gui", spec, css: serializeGuiCss(spec) } : current.data;
+  if (rename === "new" && !(await leaveDraft())) return;
+  const base = docs.find((d) => d.id === "base" && !d.updated);
+  if (base && get().docs.some(d=>d.id===base.id&&!d.updated)) {
+    const snapshot = { ...base, updated: Date.now() };
+    try {
+      await writeDraft(get().root, "designs", snapshot.id, snapshot);
+    } catch (e) {
+      fail(e);
+      return;
+    }
+    set({ docs: get().docs.map((x) => (x.id === snapshot.id ? snapshot : x)) });
+  }
+  const saved = await saveDraft(newDraft(name.trim(), data));
+  if (saved && rename === "duplicate" && current.id !== get().current?.id)
+    await writeDraft(get().root, "recovery", current.id, null).catch(fail);
+}
+export async function deleteDraft() {
+  const { root, current, docs } = get();
+  if (
+    !current ||
+    get().busy ||
+    docs.filter((d) => d.data.kind === "gui").length < 2 ||
+    !window.confirm("‘" + current.name + "’ 작업본을 삭제할까요? 게임 파일은 유지됩니다.")
+  )
+    return;
+  try {
+    clearTimeout(timer);
+    await writeDraft(root, "recovery", current.id, null);
+    await writeDraft(root, groupOf(current), current.id, null);
+    const rest = docs.filter((d) => d.id !== current.id);
+    set({ docs: rest });
+    install(
+      rest.find((d) => d.data.kind === "gui")!,
+      true,
+    );
+  } catch (e) {
+    fail(e);
+  }
+}
+export async function openMedia(kind: MediaKind, path: string) {
+  if (!get().ready || get().busy) return;
+  const d = get().docs.find((x) => x.data.kind === kind && x.data.path === path);
+  const data = get().current?.data;
+  if (data?.kind !== kind || data.path !== path) {
+    if (!(await leaveDraft())) return;
+    install(d ?? newDraft(path.split("/").pop()!, { kind, path }), true);
+  }
+  editor.getState().setWorkspace("gui");
+}
+export function appliedLabel(state: Workbench) {
+  const count = Object.values(state.applied).filter((v) => v === state.revision && v).length;
+  return count === 3 ? "게임 적용됨" : count ? "일부 적용됨" : "게임 미적용";
+}
+
+export async function openDesign() {
+  const d = get().docs.find((x) => x.data.kind === "gui");
+  if (!d) return;
+  if (get().current?.data.kind !== "gui") {
+    if (!(await leaveDraft())) return;
+    install(d, true);
+  }
+  editor.getState().setWorkspace("gui");
+}

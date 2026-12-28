@@ -1,3 +1,4 @@
+pub mod drafts;
 pub mod graph;
 pub mod gui_ops;
 pub mod model;
@@ -379,6 +380,12 @@ label start:
         };
         let res = apply_project_gui_design(&dir, &req).unwrap();
         assert!(res.backup_created);
+        let mut partial = req.clone();
+        partial.write_styles_rpy = false;
+        partial.write_png_assets = false;
+        let before = fs::read(game.join("gui_studio_styles.rpy")).unwrap();
+        apply_project_gui_design(&dir, &partial).unwrap();
+        assert_eq!(fs::read(game.join("gui_studio_styles.rpy")).unwrap(), before);
         assert_eq!(res.png_count, 2);
 
         let patched_gui = read_text_lossy(&game.join("gui.rpy")).unwrap();

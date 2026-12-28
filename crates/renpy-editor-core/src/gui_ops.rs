@@ -340,33 +340,32 @@ pub fn apply_project_gui_design(
             .map_err(|e| format!("백업 매니페스트 직렬화 실패: {e}"))?;
         fs::write(&mpath, manifest_json).map_err(|e| format!("백업 매니페스트 저장 실패: {e}"))?;
         backup_created = true;
-    } else if let Ok(raw_m) = fs::read_to_string(&mpath) {
-        // Track any newly added PNG paths created on subsequent applies so restore can remove them.
-        if let Ok(mut manifest) = serde_json::from_str::<GuiBackupManifest>(&raw_m) {
-            let mut changed = false;
-            for (rel, _) in &decoded_pngs {
-                if !manifest.backed_up_pngs.contains(rel) && !manifest.created_pngs.contains(rel) {
-                    let src_png = game_dir.join(rel);
-                    if src_png.is_file() {
-                        let dst_png = bdir.join(rel);
-                        if let Some(parent) = dst_png.parent() {
-                            let _ = fs::create_dir_all(parent);
-                        }
-                        if fs::copy(&src_png, &dst_png).is_ok() {
-                            manifest.backed_up_pngs.push(rel.clone());
-                            changed = true;
-                        }
-                    } else {
-                        manifest.created_pngs.push(rel.clone());
-                        changed = true;
-                    }
-                }
+    } else if !decoded_pngs.is_empty() {
+        // A code-only first apply may be followed by an image apply.
+        let raw = fs::read_to_string(&mpath).map_err(|e| format!("백업 목록 읽기 실패: {e}"))?;
+        let mut manifest: GuiBackupManifest = serde_json::from_str(&raw)
+            .map_err(|e| format!("백업 목록 형식 오류: {e}"))?;
+        let mut changed = false;
+        for (rel, _) in &decoded_pngs {
+            if manifest.backed_up_pngs.contains(rel) || manifest.created_pngs.contains(rel) {
+                continue;
             }
-            if changed {
-                if let Ok(json) = serde_json::to_string_pretty(&manifest) {
-                    let _ = fs::write(&mpath, json);
+            let src = game_dir.join(rel);
+            if src.is_file() {
+                let dest = bdir.join(rel);
+                if let Some(parent) = dest.parent() {
+                    fs::create_dir_all(parent).map_err(|e| format!("백업 폴더 생성 실패: {e}"))?;
                 }
+                fs::copy(src, dest).map_err(|e| format!("PNG 백업 실패 ({rel}): {e}"))?;
+                manifest.backed_up_pngs.push(rel.clone());
+            } else {
+                manifest.created_pngs.push(rel.clone());
             }
+            changed = true;
+        }
+        if changed {
+            let json = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
+            fs::write(&mpath, json).map_err(|e| format!("백업 목록 저장 실패: {e}"))?;
         }
     }
 
@@ -384,19 +383,12 @@ pub fn apply_project_gui_design(
         }
     }
 
-    // 4. Write or remove auto-generated styles file (`init offset = 1`).
+    // 4. Write selected styles file (`init offset = 1`).
     if req.write_styles_rpy {
         if let Some(styles_content) = &req.styles_rpy_content {
             fs::write(&styles_path, styles_content)
                 .map_err(|e| format!("gui_studio_styles.rpy 저장 실패: {e}"))?;
             updated_files.push(format!("game/{STYLES_RPY_REL}"));
-        }
-    } else if styles_path.is_file() {
-        if let Ok(existing) = read_text_lossy(&styles_path) {
-            if existing.trim_start().starts_with(STYLES_HEADER) {
-                let _ = fs::remove_file(&styles_path);
-                updated_files.push(format!("game/{STYLES_RPY_REL} (제거됨)"));
-            }
         }
     }
 

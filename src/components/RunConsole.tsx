@@ -1,3 +1,4 @@
+import {useBench} from "../store/workbench";
 import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { hasPane, PANE_META } from "../lib/dockLayout";
@@ -188,6 +189,9 @@ export function ConsolePane() {
 
 /** Pinned global IDE status bar showing live active-pane keyboard hints and UI scale */
 export function StatusBar() {
+  const asset=useEditorStore(s=>s.activeWorkspace==="gui")
+  const work=useBench()
+  const size=useEditorStore(s=>s.activeGuiDesign?.resolution)
   const {
     logs,
     statusMessage, dirty,
@@ -324,7 +328,7 @@ export function StatusBar() {
           </span>
         )}
 
-        {/* Active-pane live contextual keyboard hint */}
+        {asset?<span className="text-xs truncate">{work.current?.data.kind==="gui"?(work.editing?"편집":"탐색")+" · "+work.selection:"원본 보호"} </span>:(
         <div
           className={`hidden ${notice ? "" : "md:flex"} items-center gap-1 px-1.5 py-0.5 win98-inset-gray text-[10px] max-w-[480px] min-w-0 truncate`}
           title={`[${paneMeta.title}] ${paneMeta.hints}`}
@@ -334,20 +338,21 @@ export function StatusBar() {
           <span className="truncate opacity-90">{paneMeta.hints}</span>
         </div>
 
+        )}
         <div className="px-1.5 py-0.5 flex-1 min-w-0 truncate text-[10px] ui-muted">
-          {notice ?? (dirty ? "저장하지 않은 변경 사항" : "준비됨")}
+          {notice ?? (asset?(work.dirty?"수정 중":"준비됨"):dirty ? "저장하지 않은 변경 사항" : "준비됨")}
         </div>
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
-        <button
+        {asset?<span className="text-[11px]">{work.current?.data.kind==="gui"&&size?size.width+" × "+size.height:""}</span>:<button
           type="button"
           onClick={() => openPalette("line")}
           title="줄 번호로 이동 (Ctrl+G)"
           className="win98-plain-btn px-1.5 py-0.5 font-mono text-[10px] ui-row-hover rounded-sm"
         >
           Ln {cursorLine}, Col {cursorCol}
-        </button>
+        </button>}
 
         <button
           type="button"

@@ -1,3 +1,4 @@
+import {useBench} from "../store/workbench";
 import { useRef } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import * as api from "../lib/api";
@@ -40,7 +41,9 @@ export function Toolbar() {
     lintGame,
     stopGame,
   } = useEditorStore();
-  const saveDirty = activeWorkspace !== "gui" && dirty;
+  const work=useBench()
+  const media=activeWorkspace==="gui"&&work.current?.data.kind!=="gui"
+  const saveDirty=activeWorkspace==="gui"?work.dirty:dirty;
 
   const {
     dockTree,
@@ -147,7 +150,7 @@ export function Toolbar() {
     },
     {
       id: "open-gui-studio",
-      label: "화면 제작 열기",
+      label: "에셋 열기",
       shortcut: "Ctrl+3",
       icon: "layout" as const,
       onSelect: () => setWorkspace("gui"),
@@ -183,7 +186,7 @@ export function Toolbar() {
     },
     {
       id: "save-file",
-      label: activeWorkspace === "gui" ? "디자인 내보내기 (JSON)…" : `현재 스크립트 저장${dirty ? "*" : ""}`,
+      label: activeWorkspace === "gui" ? "작업본 저장" : `현재 스크립트 저장${dirty ? "*" : ""}`,
       shortcut: "Ctrl+S",
       icon: "disk" as const,
       disabled: !activeFile && activeWorkspace !== "gui",
@@ -302,7 +305,7 @@ export function Toolbar() {
   const workspaceItems: { id: WorkspaceTab; label: string; icon: "application_split" | "chart_organisation" | "layout" | "help"; shortcut: string }[] = [
     { id: "editor", label: "시나리오", icon: "application_split", shortcut: "Ctrl+1" },
     { id: "graph", label: "분기", icon: "chart_organisation", shortcut: "Ctrl+2" },
-    { id: "gui", label: "화면 제작", icon: "layout", shortcut: "Ctrl+3" },
+    { id: "gui", label: "에셋", icon: "layout", shortcut: "Ctrl+3" },
     { id: "learn", label: "학습", icon: "help", shortcut: "Ctrl+4" },
   ];
 
@@ -359,19 +362,19 @@ export function Toolbar() {
             className={`win98-btn-compact !min-h-[24px] !px-2 shrink-0 ${saveDirty ? "win98-btn-primary" : ""}`}
             onClick={() => void saveWorkspace()}
             disabled={!activeFile && activeWorkspace !== "gui"}
-            aria-label={activeWorkspace === "gui" ? "디자인 내보내기 (JSON)" : dirty ? "저장 (변경사항 있음)" : "저장"}
-            title={activeWorkspace === "gui" ? "디자인 내보내기 (JSON, Ctrl+S)" : "저장 (Ctrl+S)"}
+            aria-label={activeWorkspace === "gui" ? "작업본 저장" : dirty ? "저장 (변경사항 있음)" : "저장"}
+            title={activeWorkspace === "gui" ? "작업본 저장 (Ctrl+S)" : "저장 (Ctrl+S)"}
             data-pane-focus
           >
             <SilkIcon name="disk" size={13} />
-            <span className="hidden md:inline">{activeWorkspace === "gui" ? "내보내기" : dirty ? "저장*" : "저장"}</span>
+            <span className="hidden md:inline">{activeWorkspace === "gui" ? (saveDirty?"저장*":"저장") : dirty ? "저장*" : "저장"}</span>
           </button>
 
           <button
             type="button"
             className="win98-btn-compact !min-h-[24px] !px-1.5 shrink-0"
             onClick={undo}
-            disabled={(activeWorkspace === "gui" ? guiPast : undoStack).length === 0}
+            disabled={(activeWorkspace==="gui"&&!media&&!work.editing)||!media && (activeWorkspace === "gui" ? guiPast : undoStack).length === 0}
             aria-label="실행 취소"
             title="실행 취소 (Ctrl+Z)"
           >
@@ -381,7 +384,7 @@ export function Toolbar() {
             type="button"
             className="win98-btn-compact !min-h-[24px] !px-1.5 shrink-0"
             onClick={redo}
-            disabled={(activeWorkspace === "gui" ? guiFuture : redoStack).length === 0}
+            disabled={(activeWorkspace==="gui"&&!media&&!work.editing)||!media && (activeWorkspace === "gui" ? guiFuture : redoStack).length === 0}
             aria-label="다시 실행"
             title="다시 실행 (Ctrl+Y)"
           >
@@ -391,6 +394,7 @@ export function Toolbar() {
           <button
             type="button"
             onClick={() => openPalette("files")}
+            style={{display:activeWorkspace==="gui"?"none":undefined}}
             className="win98-plain-btn hidden lg:inline-flex items-center gap-1 ml-1 px-2 h-[22px] win98-inset text-[10.5px] font-mono text-[var(--ui-text)] max-w-[180px] truncate ui-row-hover"
             title="빠른 파일·라벨 이동 (Ctrl+P)"
           >

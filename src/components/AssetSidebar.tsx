@@ -1,4 +1,4 @@
-import { AssetEditor, type EditableAsset } from "./AssetEditor";
+import {openMedia} from "../store/workbench";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, isTextInputElement } from "../lib/a11y";
 import { assetUrl, isTauri } from "../lib/api";
@@ -41,7 +41,7 @@ interface FlatTreeNode {
 }
 
 export function AssetSidebar() {
-  const [editing, setEditing] = useState<EditableAsset | null>(null);
+
   const {
     projectIndex,
     allScriptContents,
@@ -805,7 +805,7 @@ export function AssetSidebar() {
 
         <div className="flex gap-1 items-center">
           <span className="flex-1 text-[10.5px] font-bold font-mono text-[var(--ui-accent)] truncate" title={img.spec}>{img.spec}</span>
-          <button type="button" className="win98-btn-compact !px-1" onClick={() => setEditing({ ...img, kind: "image" })}>보정</button>
+          <button type="button" className="win98-btn-compact !px-1" onClick={() => void openMedia("image",img.rel_path)}>편집</button>
         </div>
 
         <div className="flex gap-1">
@@ -1023,7 +1023,7 @@ export function AssetSidebar() {
       onKeyDown={onSidebarKeyDown}
       className="w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] flex flex-col p-1 gap-1 overflow-hidden"
     >
-      {editing && <AssetEditor asset={editing} close={() => setEditing(null)} />}
+
       {/* Hidden browser file inputs for non-Tauri preview uploads */}
       <input
         ref={imgInputRef}
@@ -1739,8 +1739,8 @@ export function AssetSidebar() {
                       <button type="button" className="win98-btn-compact ml-auto shrink-0 !px-1" onClick={() => {
                         audioRef.current?.pause();
                         setPlayingAudio(null);
-                        setEditing({ ...a, kind: "audio" });
-                      }}>구간 편집</button>
+                        void openMedia("audio",a.rel_path);
+                      }}>편집</button>
                     </div>
                     {isPlaying && <div className="flex items-center gap-1">
                       <progress className="min-w-0 flex-1" max={audioTime.duration || 1} value={audioTime.time} />

@@ -1,4 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import {createPortal} from "react-dom";
+import {useBench} from "../store/workbench";
+import { useEffect,useMemo, useRef, useState } from "react";
 import { downloadBlobOrSave, isTauri } from "../lib/api";
 import {
   BORDER_STYLE_OPTIONS,
@@ -143,14 +145,18 @@ function BackgroundControls({
   );
 }
 
-export function GuiDesignerView() {
+export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDivElement|null;inspectOpen:boolean;setInspectOpen:(v:boolean)=>void}) {
+  const editing=useBench(s=>s.editing)
+  const currentId=useBench(s=>s.current?.id)
+  const writable=()=>useBench.getState().editing&&useBench.getState().current?.id===currentId
+
   const {
     projectIndex,
     activeGuiDesign,
     activeGuiCss,
     guiCssDiagnostics,
     guiHasBackup,
-    guiDesignDirty,
+    exportDesign,
     projectFonts,
     setActiveGuiDesign,
     setActiveGuiCss,
@@ -170,7 +176,7 @@ export function GuiDesignerView() {
   const [failure,setFailure] = useState("");
   const [showToast,setShowToast] = useState(false);
   const [screen, setScreen] = useState<GuiPreviewScreen>("dialogue");
-  const [inspectOpen, setInspectOpen] = useState(true);
+
   const [rightOpen, setRightOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightCodeTab>("css");
   const [focusSelector, setFocusSelector] = useState<{ selector: string; token: number } | null>(null);
@@ -189,6 +195,7 @@ export function GuiDesignerView() {
   const fontInputRef = useRef<HTMLInputElement | null>(null);
 
   const updateSpec = (updater: (prev: GuiThemeSpec) => GuiThemeSpec, continuing = false) => {
+    if(!writable())return
     const latest = useEditorStore.getState().activeGuiDesign ?? getGuiPreset("renpy-default");
     const next = updater(cloneGuiSpec(latest));
     setActiveGuiDesign(next, undefined, continuing || rangeGesture.current);
@@ -199,7 +206,7 @@ export function GuiDesignerView() {
   const stylesRpyPreview = useMemo(() => compileGuiStylesRpy(spec), [spec]);
 
   function openSection(tab: InspectorSection) {
-    setInspectOpen(true);
+    if(!inspectOpen)setInspectOpen(true);
     setSection(tab);
     inspector.current?.scrollTo(0, 0);
     if (tab === "notify") setShowToast(true);
@@ -259,7 +266,7 @@ export function GuiDesignerView() {
     reader.onload = () => {
       const text = typeof reader.result === "string" ? reader.result : "";
       if (file.name.toLowerCase().endsWith(".css")) {
-        setActiveGuiCss(text);
+        if(!writable())return;setActiveGuiCss(text);
         setRightOpen(true);
         setRightTab("css");
         setStatus(`CSS 파일 불러옴: ${file.name}`);
@@ -267,7 +274,7 @@ export function GuiDesignerView() {
       }
       const parsed = parseThemePackJson(text);
       if (parsed) {
-        setActiveGuiDesign(parsed.spec, parsed.css);
+        if(!writable())return;setActiveGuiDesign(parsed.spec, parsed.css);
         setStatus(`디자인 불러옴: ${parsed.spec.name}`);
       } else {
         setStatus("유효하지 않은 .renpy-gui.json 파일입니다.");
@@ -330,7 +337,7 @@ export function GuiDesignerView() {
     setStatus(
       matched > 0
         ? `이미지 ${matched}장을 파일명에 맞춰 화면 요소에 자동 배치했습니다.`
-        : "파일명(textbox.png, namebox.png 등)이 일치하는 화면 요소을 찾지 못했습니다.",
+        : "파일명(textbox.png, namebox.png 등)이 일치하는 화면 요소를 찾지 못했습니다.",
     );
   };
 
@@ -340,14 +347,14 @@ export function GuiDesignerView() {
     try {
       setFailure("");
       if (await applyActiveGuiDesign({ patchGuiRpy, writePngAssets, writeStylesRpy })) setDialog(null);
-      else setFailure(useEditorStore.getState().statusMessage ?? "프로젝트에 적용하지 못했습니다.");
+      else setFailure(useEditorStore.getState().statusMessage ?? "게임에 적용하지 못했습니다.");
     } finally {
       setApplying(false);
     }
   };
 
   const handleRestore = async () => {
-    if (!window.confirm("적용 전의 코드와 이미지로 복원할까요? 편집 중인 디자인도 초기화됩니다.")) return;
+    if (!window.confirm("적용 전의 코드와 이미지로 복원할까요? 저장한 시안은 유지됩니다.")) return;
     await restoreGuiBackup();
   };
 
@@ -370,6 +377,10 @@ export function GuiDesignerView() {
     { id: "slots", label: "이미지" },
   ];
 
+  useEffect(()=>{
+    const label=sectionTabs.find(t=>t.id===section)?.label??""
+    useBench.setState({selection:label})
+  },[section])
   return (
     <div
       className="gui-studio flex flex-col flex-1 min-h-0 min-w-0 bg-[var(--ui-bg)]"
@@ -379,24 +390,25 @@ export function GuiDesignerView() {
         openContextMenu({
           x: e.clientX,
           y: e.clientY,
-          label: "화면 제작 메뉴",
+          label: "GUI 시안",
           items: [
             { id: "gui-kit", label: "이미지 제작 가이드 내보내기 (ZIP)…", icon: "folder_palette", onSelect: () => void handleExportKit() },
             { id: "gui-assets", label: "이미지 분할선 편집", icon: "images", onSelect: () => changeScreen("assets") },
             { type: "separator" },
             { id: "gui-copy-css", label: "CSS 복사", icon: "page_copy", onSelect: () => void navigator.clipboard?.writeText(activeGuiCss).catch(() => {}) },
-            { id: "gui-presets", label: "디자인 프리셋…", onSelect: () => setDialog("presets") },
+            { disabled:!editing,id: "gui-presets", label: "디자인 프리셋…", onSelect: () => setDialog("presets") },
           ],
         });
       }}
     >
       {dialog === "presets" && <GuiPresets current={spec} css={activeGuiCss} close={()=>setDialog(null)}
         useDesign={(next,css)=>{setActiveGuiDesign(next,css); setStatus("프리셋을 불러왔습니다. Ctrl+Z로 되돌릴 수 있습니다.")}}/>}
-      {dialog === "apply" && <GuiDialog title="프로젝트에 적용" busy={applying} close={()=>setDialog(null)}>
+      {dialog === "apply" && <GuiDialog title="게임에 적용" busy={applying} close={()=>setDialog(null)}>
         <fieldset className="gui-apply-body" disabled={applying}>
                 <p className="text-[10.5px] ui-muted leading-snug">
+                  이 시안을 저장한 후 선택한 항목을 게임에 적용합니다.{" "}
                   {isTauri() ? "원본은 .renpy-studio/gui-backup/에 백업합니다." : "원본은 이 브라우저에 백업합니다."}
-                  {" "}디자인 파일 메뉴에서 원본을 복원할 수 있습니다.
+                  {" "}디자인 메뉴에서 원본을 복원할 수 있습니다. 직접 수정한 screens.rpy에서는 위치가 다를 수 있습니다.
                 </p>
                 <label className="flex items-start gap-2 cursor-pointer">
                   <input type="checkbox" checked={patchGuiRpy} onChange={(e) => setPatchGuiRpy(e.target.checked)} className="mt-0.5" />
@@ -417,7 +429,7 @@ export function GuiDesignerView() {
                 <label className="flex items-start gap-2 cursor-pointer">
                   <input type="checkbox" checked={writeStylesRpy} onChange={(e) => setWriteStylesRpy(e.target.checked)} className="mt-0.5" />
                   <span>
-                    <strong>글자 외곽선·줄 간격 변경</strong>
+                    <strong>글자 스타일·선택지와 알림 위치 변경</strong>
                     <br />
                     <span className="ui-muted text-[10px]">game/gui_studio_styles.rpy</span>
                   </span>
@@ -431,20 +443,11 @@ export function GuiDesignerView() {
         </footer>
       </GuiDialog>}
 
-      <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-surface)]">
-        <div className="flex items-center gap-1.5 pr-2 border-r border-[var(--ui-border)]">
-          <button className="win98-btn-compact" aria-expanded={inspectOpen} onClick={() => setInspectOpen(!inspectOpen)}>
-            <SilkIcon name="layout" size={14} />{inspectOpen ? "속성 접기" : "속성 열기"}
-          </button>
-          <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-[var(--ui-well-bg)] border border-[var(--ui-border)]">
-            {spec.resolution.width}×{spec.resolution.height}
-          </span>
-          {guiDesignDirty && <span className="text-[10px] text-[var(--ui-warning)] font-semibold">프로젝트에 미적용</span>}
-        </div>
-
-        <button className="win98-btn-compact" onClick={() => setDialog("presets")}>프리셋…</button>
-        <MenuButton label="디자인 파일" ariaLabel="디자인 파일" items={[
-          {id:"import",label:"불러오기 (JSON, CSS)…",onSelect:()=>themeImportRef.current?.click()},
+      {tools&&createPortal(<>
+        <MenuButton label="디자인" ariaLabel="시안 도구" items={[
+          {id:"presets",label:"디자인 프리셋…",disabled:!editing,onSelect:()=>setDialog("presets")},
+          {id:"json",label:"디자인 내보내기 (JSON)…",onSelect:()=>void exportDesign()},
+          {id:"import",disabled:!editing,label:"불러오기 (JSON, CSS)…",onSelect:()=>themeImportRef.current?.click()},
           {id:"css",label:"CSS 내보내기…",onSelect:()=>void handleExportCss()},
           {id:"kit",label:"이미지 제작 가이드 내보내기 (ZIP)…",onSelect:()=>void handleExportKit()},
           {type:"separator"},
@@ -489,29 +492,21 @@ export function GuiDesignerView() {
             onClick={() => {setFailure("");setDialog("apply")}}
           >
             <SilkIcon name="tick" size={12} />
-            <span>{applying ? "적용 중…" : "프로젝트에 적용…"}</span>
+            <span>{applying ? "적용 중…" : "게임에 적용…"}</span>
           </button>
         </div>
-      </div>
+      </>,tools)}
 
       {/* 3-Column Studio Body */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
         {/* Left Visual Inspector */}
         <aside style={{display: inspectOpen ? undefined : "none"}} className="w-[272px] shrink-0 flex flex-col border-r border-[var(--ui-border)] bg-[var(--ui-surface)] min-h-0">
-          <div className="shrink-0 grid grid-cols-3 gap-1 p-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
-            {sectionTabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                aria-pressed={section === t.id}
-                onClick={() => openSection(t.id)}
-                className={`win98-btn-compact !min-h-[28px] !px-1 text-[11px] justify-center ${section === t.id ? "is-active text-[var(--ui-accent)] font-bold" : ""}`}
-              >
-                {t.label}
-              </button>
-            ))}
+          <div className="flex items-center gap-2 p-2 border-b border-[var(--ui-border)]">
+            <strong>{editing?"속성":"읽기 전용"}</strong>
+            <select aria-label="편집할 요소" className="flex-1 p-1" value={section} onChange={e=>openSection(e.target.value as InspectorSection)}>
+              {sectionTabs.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
+            </select>
           </div>
-
           <div ref={inspector}
             onPointerDownCapture={() => { rangeGesture.current = false; }}
             onChange={e => {
@@ -522,6 +517,7 @@ export function GuiDesignerView() {
             onPointerCancelCapture={() => { rangeGesture.current = false; }}
             onKeyDownCapture={() => { rangeGesture.current = false; }}
             className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5 text-[11px]">
+            <fieldset disabled={!editing} className="space-y-2.5 min-w-0 border-0 p-0">
             {section === "colors" && (
               <>
                 <div className="space-y-1.5">
@@ -537,13 +533,16 @@ export function GuiDesignerView() {
 
             {section === "textbox" && (
               <>
-                <RangeRow label="대사창 높이" value={spec.textbox.height} min={100} max={420} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, height: v } }))} />
+                <strong>위치와 크기</strong>
+                <RangeRow label="세로 위치" value={Math.round((spec.resolution.height-spec.textbox.height-spec.textbox.marginBottom)*spec.textbox.yalign)} min={0} max={Math.max(0,spec.resolution.height-spec.textbox.height-spec.textbox.marginBottom)} onChange={v=>updateSpec(s=>({...s,textbox:{...s.textbox,yalign:v/Math.max(1,s.resolution.height-s.textbox.height-s.textbox.marginBottom)}}))}/>
+                <RangeRow label="대사창 높이" value={spec.textbox.height} min={100} max={Math.max(100,spec.resolution.height-spec.textbox.marginBottom)} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, height: v } }))} />
                 <RangeRow label="좌우 바깥 여백" value={spec.textbox.marginX} min={0} max={240} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, marginX: v } }))} />
                 <RangeRow label="하단 여백" value={spec.textbox.marginBottom} min={0} max={100} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, marginBottom: v } }))} />
                 <RangeRow label="안쪽 여백 (위)" value={spec.textbox.paddingTop} min={8} max={140} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingTop: v } }))} />
                 <RangeRow label="안쪽 여백 (좌)" value={spec.textbox.paddingLeft} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingLeft: v } }))} />
                 <RangeRow label="안쪽 여백 (우)" value={spec.textbox.paddingRight} min={12} max={360} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, paddingRight: v } }))} />
                 <BackgroundControls bg={spec.textbox.background} onChange={(bg) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, background: bg } }))} />
+                <details><summary className="cursor-pointer py-2 font-bold">테두리와 그림자</summary>
                 <RangeRow label="모서리 둥글기" value={spec.textbox.borderRadius} min={0} max={48} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderRadius: v } }))} />
                 <RangeRow label="테두리 두께" value={spec.textbox.borderWidth} min={0} max={12} onChange={(v) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, borderWidth: v } }))} />
                 <label className="flex items-center justify-between gap-2">
@@ -576,13 +575,14 @@ export function GuiDesignerView() {
                     <input type="number" min={0} max={36} value={spec.textbox.shadow.blur} onChange={(e) => updateSpec((s) => ({ ...s, textbox: { ...s.textbox, shadow: { ...s.textbox.shadow, blur: Number(e.target.value) || 0 } } }))} className="w-16 px-1 py-0.5 font-mono text-[10.5px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border-strong)]" />
                   )}
                 </label>
+                </details>
               </>
             )}
 
             {section === "namebox" && (
               <>
-                <RangeRow label="이름표 가로 위치" value={spec.namebox.xOffset} min={0} max={600} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, xOffset: v } }))} />
-                <RangeRow label="이름표 세로 위치" value={spec.namebox.yOffset} min={-90} max={90} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, yOffset: v } }))} />
+                <RangeRow label="이름표 가로 위치" value={spec.namebox.xOffset} min={0} max={spec.resolution.width-100} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, xOffset: v } }))} />
+                <RangeRow label="이름표 세로 위치" value={spec.namebox.yOffset} min={-spec.resolution.height} max={spec.resolution.height} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, yOffset: v } }))} />
                 <ColorRow label="이름 글자색" value={spec.namebox.color} onChange={(c) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, color: c } }))} />
                 <BackgroundControls bg={spec.namebox.background} onChange={(bg) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, background: bg } }))} />
                 <RangeRow label="모서리 둥글기" value={spec.namebox.borderRadius} min={0} max={36} onChange={(v) => updateSpec((s) => ({ ...s, namebox: { ...s.namebox, borderRadius: v } }))} />
@@ -662,6 +662,8 @@ export function GuiDesignerView() {
 
             {section === "choice" && (
               <>
+                <RangeRow label="가로 위치" value={spec.choice.x??spec.resolution.width/2} min={0} max={spec.resolution.width} onChange={v=>updateSpec(s=>({...s,choice:{...s.choice,x:v}}))}/>
+                <RangeRow label="세로 위치" value={spec.choice.y??spec.resolution.height/2} min={0} max={spec.resolution.height} onChange={v=>updateSpec(s=>({...s,choice:{...s.choice,y:v}}))}/>
                 <RangeRow label="선택지 너비" value={spec.choice.width} min={300} max={spec.resolution.width - 80} onChange={(v) => updateSpec((s) => ({ ...s, choice: { ...s.choice, width: v } }))} />
                 <RangeRow label="선택지 간격" value={spec.choice.spacing} min={0} max={48} onChange={(v) => updateSpec((s) => ({ ...s, choice: { ...s.choice, spacing: v } }))} />
                 <div className="font-semibold pt-1">기본 상태</div>
@@ -684,6 +686,8 @@ export function GuiDesignerView() {
 
             {section === "notify" && (
               <>
+                <RangeRow label="가로 위치" value={spec.notify.x??18} min={0} max={spec.resolution.width} onChange={v=>updateSpec(s=>({...s,notify:{...s.notify,x:v}}))}/>
+                <RangeRow label="세로 위치" value={spec.notify.y??45} min={0} max={spec.resolution.height} onChange={v=>updateSpec(s=>({...s,notify:{...s.notify,y:v}}))}/>
                   <BackgroundControls bg={spec.notify.background} onChange={(bg) => updateSpec((s) => ({...s, notify: {...s.notify, background: bg}}))} />
                   <ColorRow label="알림 글자색" value={spec.notify.textColor} onChange={(c) => updateSpec((s) => ({ ...s, notify: { ...s.notify, textColor: c } }))} />
               </>
@@ -691,7 +695,7 @@ export function GuiDesignerView() {
 
             {section === "menu" && (
               <>
-                <RangeRow label="메뉴 가로 위치" value={spec.overlays.navigationXpos} min={0} max={800} onChange={v=>updateSpec(s=>({...s,overlays:{...s.overlays,navigationXpos:v}}))} />
+                <RangeRow label="메뉴 가로 위치" value={spec.overlays.navigationXpos} min={0} max={spec.resolution.width-160} onChange={v=>updateSpec(s=>({...s,overlays:{...s.overlays,navigationXpos:v}}))} />
                 <RangeRow label="항목 간격" value={spec.overlays.navigationSpacing} min={0} max={60} onChange={v=>updateSpec(s=>({...s,overlays:{...s.overlays,navigationSpacing:v}}))} />
                 <div>
                   <strong>{screen === "game_menu" ? "게임 메뉴 배경" : "메인 메뉴 배경"}</strong>
@@ -863,13 +867,15 @@ export function GuiDesignerView() {
               </div>
             )}
 
+            </fieldset>
           </div>
         </aside>
 
         {/* Center 16:9 Interactive Preview Stage */}
         <main className="flex-1 min-w-0 min-h-0 flex flex-col">
-          <GuiStagePreview
+          <GuiStagePreview dragEnabled={editing}
             spec={spec}
+            section={section}
             screen={screen}
             onScreenChange={changeScreen}
             slicingSlot={selectedSlot}
@@ -904,7 +910,8 @@ export function GuiDesignerView() {
             </div>
 
             <div className="flex-1 min-h-0 overflow-hidden">
-              {rightTab === "css" && (
+              {rightTab==="css"&&!editing&&<pre className="p-2 text-xs overflow-auto h-full">{activeGuiCss}</pre>}
+              {rightTab === "css" && editing && (
                 <GuiCssEditor
                   value={activeGuiCss}
                   onChange={setActiveGuiCss}

@@ -1,3 +1,4 @@
+import {openDesign} from "../store/workbench";
 import { type ReactNode, useEffect, useRef } from "react";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
 import { assetUrl } from "../lib/api";
@@ -60,7 +61,7 @@ export function ScenePreview() {
     setAutoPlaying,
     openImageLightbox,
     toggleGuiPreviewSync,
-    setWorkspace,
+
   } = useEditorStore();
   const ensurePaneVisible = useLayoutStore((s) => s.ensurePaneVisible);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
@@ -205,10 +206,10 @@ export function ScenePreview() {
         },
         {
           id: "pv-open-gui",
-          label: "화면 제작에서 편집...",
+          label: "에셋에서 GUI 시안 편집...",
           shortcut: "Ctrl+3",
           icon: "color_wheel",
-          onSelect: () => setWorkspace("gui"),
+          onSelect: () => void openDesign(),
         },
         { type: "separator" },
         {
@@ -430,10 +431,10 @@ export function ScenePreview() {
                     },
                     {
                       id: "dlg-gui",
-                      label: "화면 제작에서 꾸미기...",
+                      label: "에셋에서 GUI 시안 꾸미기...",
                       shortcut: "Ctrl+3",
                       icon: "color_wheel",
-                      onSelect: () => setWorkspace("gui"),
+                      onSelect: () => void openDesign(),
                     },
                     {
                       id: "dlg-code",

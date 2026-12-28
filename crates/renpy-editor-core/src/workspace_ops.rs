@@ -45,6 +45,10 @@ pub fn should_skip_zip_entry(entry: &walkdir::DirEntry, root: &Path, include_rpy
     if entry.path() == root {
         return false;
     }
+    if entry.path().starts_with(root.join(".renpy-studio")) &&
+       (entry.path().ends_with(".renpy-studio/recovery") || entry.path().extension().is_some_and(|x|x=="tmp")) {
+        return true;
+    }
     let name = entry.file_name().to_string_lossy();
     let lower = name.to_lowercase();
     if entry.file_type().is_dir() {

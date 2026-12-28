@@ -1,3 +1,4 @@
+import {boxTop,position,type DragKind} from "../lib/guiPosition";
 import { type CSSProperties, useMemo, useEffect, useRef, useState } from "react";
 import { assetUrl, downloadBlobOrSave } from "../lib/api";
 import {
@@ -130,6 +131,8 @@ export function computeSurfaceStyle(
 }
 
 interface GuiStagePreviewProps {
+  dragEnabled:boolean;
+  section:InspectorSection;
   spec: GuiThemeSpec;
   screen: GuiPreviewScreen;
   onScreenChange: (s: GuiPreviewScreen) => void;
@@ -141,16 +144,8 @@ interface GuiStagePreviewProps {
   onSelectSliceSlot: (slotId: GuiSlotId) => void;
 }
 
-type DragKind =
-  | "textbox-height"
-  | "namebox-move"
-  | "dialogue-move"
-  | "dialogue-width"
-  | "choice-width"
-  | "nav-x";
-
 export function GuiStagePreview({
-  spec,
+  spec:base,dragEnabled,section,
   screen,
   onScreenChange,
   onUpdateSpec,
@@ -158,7 +153,13 @@ export function GuiStagePreview({
 }: GuiStagePreviewProps) {
   const { projectIndex, sceneState, setStatus } = useEditorStore();
   const [bgMode, setBgMode] = useState<GuiBgMode>("scene");
-  const [dragEnabled, setDragEnabled] = useState(false);
+  const [draft,preview]=useState<GuiThemeSpec|null>(null)
+  const spec=draft??base
+  const [zoom,setZoom]=useState(1)
+  const [pan,setPan]=useState({x:0,y:0})
+  const panStart=useRef<{x:number;y:number}|null>(null)
+  const [selected,select]=useState<DragKind>("textbox")
+  const adjust=useRef<GuiThemeSpec|null>(null)
   const [hoverChoiceIdx, setHoverChoiceIdx] = useState<number | null>(null);
   const [mockupUrl, setMockupUrl] = useState<string | null>(null);
   const [mockupOpacity, setMockupOpacity] = useState(0.42);
@@ -226,67 +227,52 @@ export function GuiStagePreview({
     };
   }, [spec, screen]);
 
-  const beginDrag = (kind: DragKind) => (e: React.PointerEvent<HTMLElement>) => {
-    if (!dragEnabled) return;
-    e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragStateRef.current = {
-      kind,
-      startX: e.clientX,
-      startY: e.clientY,
-      orig: JSON.parse(JSON.stringify(spec)) as GuiThemeSpec,
-    };
-  };
+  function cancel(){
+    dragStateRef.current=null;panStart.current=null;adjust.current=null;preview(null);setDragInfo(null)
+  }
+  useEffect(()=>{
+    const selectedPart:Partial<Record<InspectorSection,DragKind>>={textbox:"textbox",font:"dialogue-move",namebox:"namebox-move",choice:"choice",notify:"notify",menu:"nav-x"}
+    const kind=selectedPart[section]
+    if(kind)select(kind)
+  },[section,dragEnabled])
+  useEffect(()=>{cancel();setZoom(1);setPan({x:0,y:0})
 
-  const onStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const ds = dragStateRef.current;
-    if (!ds || !stageRef.current) return;
-    const rect = stageRef.current.getBoundingClientRect();
-    const dx = ((e.clientX - ds.startX) / rect.width) * W;
-    const dy = ((e.clientY - ds.startY) / rect.height) * H;
-    const snap = (v: number) => (e.shiftKey ? Math.round(v / 10) * 10 : Math.round(v));
-
-    if (!ds.moved && Math.hypot(dx, dy) < 3) return;
-    onUpdateSpec((prev) => {
-      const next = { ...prev };
-      if (ds.kind === "textbox-height") {
-        const h = Math.max(100, Math.min(440, snap(ds.orig.textbox.height - dy)));
-        next.textbox = { ...prev.textbox, height: h };
-        setDragInfo(`대사창 높이: ${h}px`);
-      } else if (ds.kind === "namebox-move") {
-        const x = Math.max(0, Math.min(W - 140, snap(ds.orig.namebox.xOffset + dx)));
-        const y = Math.max(-120, Math.min(120, snap(ds.orig.namebox.yOffset + dy)));
-        next.namebox = { ...prev.namebox, xOffset: x, yOffset: y };
-        setDragInfo(`이름표 좌표: x=${x}px, y=${y}px`);
-      } else if (ds.kind === "dialogue-move") {
-        const pl = Math.max(12, Math.min(460, snap(ds.orig.textbox.paddingLeft + dx)));
-        const pt = Math.max(8, Math.min(180, snap(ds.orig.textbox.paddingTop + dy)));
-        next.textbox = { ...prev.textbox, paddingLeft: pl, paddingTop: pt };
-        setDragInfo(`대사 시작: left=${pl}px, top=${pt}px`);
-      } else if (ds.kind === "dialogue-width") {
-        const pr = Math.max(12, Math.min(460, snap(ds.orig.textbox.paddingRight - dx)));
-        next.textbox = { ...prev.textbox, paddingRight: pr };
-        const dlgW = Math.max(200, W - prev.textbox.marginX * 2 - prev.textbox.paddingLeft - pr);
-        setDragInfo(`대사 영역 너비: ${Math.round(dlgW)}px`);
-      } else if (ds.kind === "choice-width") {
-        const cw = Math.max(280, Math.min(W - 80, snap(ds.orig.choice.width + dx * 2)));
-        next.choice = { ...prev.choice, width: cw };
-        setDragInfo(`선택지 너비: ${cw}px`);
-      } else if (ds.kind === "nav-x") {
-        const nx = Math.max(12, Math.min(W - 260, snap(ds.orig.overlays.navigationXpos + dx)));
-        next.overlays = { ...prev.overlays, navigationXpos: nx };
-        setDragInfo(`내비게이션 X: ${nx}px`);
-      }
-      return next;
-    }, ds.moved);
-    ds.moved = true;
-  };
-
-  const endDrag = () => {
-    dragStateRef.current = null;
-    setDragInfo(null);
-  };
-
+  },[screen,dragEnabled])
+  useEffect(()=>{
+    const esc=(e:KeyboardEvent)=>{if(e.key==="Escape")cancel()}
+    window.addEventListener("keydown",esc)
+    return ()=>window.removeEventListener("keydown",esc)
+  },[])
+  const beginDrag=(kind:DragKind)=>(e:React.PointerEvent<HTMLElement>)=>{
+    if(e.button!==0)return
+    select(kind)
+    if(!dragEnabled)return
+    e.stopPropagation()
+    stageRef.current?.focus({preventScroll:true})
+    const node=e.target instanceof Element?e.target:e.currentTarget
+    node.setPointerCapture(e.pointerId)
+    dragStateRef.current={kind,startX:e.clientX,startY:e.clientY,orig:base}
+  }
+  const onStagePointerMove=(e:React.PointerEvent<HTMLDivElement>)=>{
+    const rect=e.currentTarget.getBoundingClientRect()
+    if(panStart.current){
+      const x=rect.width*(1-1/zoom)/2,y=rect.height*(1-1/zoom)/2
+      setPan({x:Math.min(x,Math.max(-x,e.clientX-panStart.current.x)),y:Math.min(y,Math.max(-y,e.clientY-panStart.current.y))});return
+    }
+    const ds=dragStateRef.current
+    if(!ds||!dragEnabled)return
+    const dx=(e.clientX-ds.startX)/rect.width*W,dy=(e.clientY-ds.startY)/rect.height*H
+    if(!ds.moved&&Math.hypot(dx,dy)<3)return
+    ds.moved=true
+    const snap=(v:number)=>e.shiftKey?Math.round(v/10)*10:Math.round(v)
+    const {next,info}=position(ds.orig,ds.kind,snap(dx),snap(dy))
+    preview(next);adjust.current=next;setDragInfo(info)
+  }
+  const endDrag=()=>{
+    const next=adjust.current
+    if(next&&dragEnabled&&dragStateRef.current?.orig===base)onUpdateSpec(()=>next)
+    cancel()
+  }
   const handleMockupFile = (file: File | undefined) => {
     if (!file) return;
     const reader = new FileReader();
@@ -302,7 +288,7 @@ export function GuiStagePreview({
   const autoCropFromMockup = async () => {
     if (!mockupUrl) return;
     try {
-      const tbTop = Math.max(0, (H - spec.textbox.height - spec.textbox.marginBottom) / H);
+      const tbTop = Math.max(0, boxTop(spec) / H);
       const tbH = Math.min(1 - tbTop, (spec.textbox.height + spec.textbox.marginBottom) / H);
       const tbCrop = await cropMockupToSlotImage(
         mockupUrl,
@@ -421,16 +407,9 @@ export function GuiStagePreview({
                 <option value="checker">투명 격자</option>
               </select>
 
-              <button
-                type="button"
-                className={`win98-btn-compact !min-h-[22px] !px-1.5 text-[10.5px] ${dragEnabled ? "is-active text-[var(--ui-accent)]" : ""}`}
-                onClick={() => setDragEnabled((v) => !v)}
-                title="게임 화면 위에서 대사창·이름표·대사영역·메뉴 위치를 마우스로 직접 드래그합니다 (Shift: 10px 스냅)"
-              >
-                <SilkIcon name="wrench" size={11} />
-                <span>위치 조정</span>
-              </button>
-
+              <button className="win98-btn-compact" aria-label="축소" onClick={()=>{setZoom(Math.max(1,zoom-.25));setPan({x:0,y:0})}}>−</button>
+              <button className="win98-btn-compact" title="화면 맞춤" onClick={()=>{setZoom(1);setPan({x:0,y:0})}}>{zoom===1?"맞춤":Math.round(zoom*100)+"%"}</button>
+              <button className="win98-btn-compact" aria-label="확대" onClick={()=>setZoom(Math.min(4,zoom+.25))}>+</button>
               <input
                 ref={mockupInputRef}
                 type="file"
@@ -448,7 +427,7 @@ export function GuiStagePreview({
                 title="외부 툴에서 그린 16:9 시안 PNG를 반투명 트레이싱 가이드로 겹쳐 봅니다"
               >
                 <SilkIcon name="image" size={11} />
-                <span>시안 겹치기</span>
+                <span>참고 이미지</span>
               </button>
             </>
           )}
@@ -469,7 +448,7 @@ export function GuiStagePreview({
             className="w-28"
           />
           <span className="font-mono">{Math.round(mockupOpacity * 100)}%</span>
-          <button type="button" className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]" onClick={() => void autoCropFromMockup()}>
+          <button type="button" className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]" disabled={!dragEnabled} onClick={() => void autoCropFromMockup()}>
             대사창 영역 자동 추출
           </button>
           <button type="button" className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] ml-auto" onClick={() => setMockupUrl(null)}>
@@ -495,7 +474,7 @@ export function GuiStagePreview({
           </div>
 
           {activeSliceAsset && activeSliceAsset.slotId && activeSliceAsset.borders && (
-            <GuiNineSliceEditor
+            <div inert={!dragEnabled}><GuiNineSliceEditor
               label={activeSliceAsset.label}
               relPath={activeSliceAsset.relPath}
               imageUrl={activeSliceAsset.dataUrl}
@@ -526,7 +505,7 @@ export function GuiStagePreview({
                   return { ...prev, slotOverrides: { ...prev.slotOverrides, [sid]: nextOv } };
                 });
               }}
-            />
+            /></div>
           )}
 
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2">
@@ -601,17 +580,31 @@ export function GuiStagePreview({
           </div>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-3 overflow-auto" style={{containerType: "size"}}>
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-3 overflow-hidden" style={{containerType: "size"}}>
           <div className="w-full space-y-1.5" style={{maxWidth: `max(180px, calc((100cqh - 40px) * ${W / H}))`}}>
             <div
               ref={stageRef}
               onPointerMove={onStagePointerMove}
               onPointerUp={endDrag}
-              onPointerCancel={endDrag}
-              style={{aspectRatio: W / H, touchAction: dragEnabled ? "none" : "auto"}}
+              onPointerCancel={cancel}
+              tabIndex={0}
+              aria-label="게임 화면"
+              data-select={dragEnabled&&!["quick","slots","colors"].includes(section)?selected:""}
+              onPointerDown={e=>{
+                if(zoom>1){panStart.current={x:e.clientX-pan.x,y:e.clientY-pan.y};e.target instanceof Element&&e.target.setPointerCapture(e.pointerId)}
+              }}
+              onKeyDown={e=>{
+                if(!dragEnabled||["quick","slots","colors"].includes(section)||!e.key.startsWith("Arrow")||e.ctrlKey||e.altKey)return
+                e.preventDefault();e.stopPropagation()
+                const step=e.shiftKey?10:1
+                const result=position(base,selected,e.key==="ArrowLeft"?-step:e.key==="ArrowRight"?step:0,e.key==="ArrowUp"?-step:e.key==="ArrowDown"?step:0)
+                onUpdateSpec(()=>result.next)
+              }}
+              style={{aspectRatio: W / H, touchAction: dragEnabled||zoom>1 ? "none" : "auto", transform:"translate("+pan.x+"px,"+pan.y+"px) scale("+zoom+")",cursor:zoom>1?"grab":undefined}}
               className="relative w-full overflow-hidden shadow-xl border border-[var(--ui-border-strong)] select-none"
             >
               {renderStageBg()}
+              {dragInfo&&<div className="absolute inset-0 z-40 pointer-events-none border border-dashed border-cyan-300"><i className="absolute inset-y-0 left-1/2 border-l border-dashed border-cyan-300"/><i className="absolute inset-x-0 top-1/2 border-t border-dashed border-cyan-300"/></div>}
 
               {/* Character silhouette / sample sprite on dialogue & choice screens */}
               {(screen === "dialogue" || screen === "choice") && charUrl && (
@@ -626,10 +619,11 @@ export function GuiStagePreview({
               {/* Notify toast */}
               {showToast && screen === "dialogue" && (
                 <div
+                  data-drag="notify" onPointerDown={beginDrag("notify")}
                   onClick={() => onSelectPart("notify", ".notify")}
                   style={{
-                    top: 16 * scale,
-                    left: 18 * scale,
+                    top:(spec.notify.y??45)*scale,
+                    left:(spec.notify.x??18)*scale,
                     padding: `${6 * scale}px ${16 * scale}px`,
                     fontSize: Math.max(9, spec.typography.notifySize * scale),
                     color: spec.notify.textColor,
@@ -657,11 +651,12 @@ export function GuiStagePreview({
               {screen === "dialogue" && (
                 <>
                   <div
+                    data-drag="textbox" onPointerDown={beginDrag("textbox")}
                     onClick={() => onSelectPart("textbox", ".textbox")}
                     style={{
                       left: spec.textbox.marginX * scale,
                       right: spec.textbox.marginX * scale,
-                      bottom: spec.textbox.marginBottom * scale,
+                      top: boxTop(spec) * scale,
                       height: spec.textbox.height * scale,
                       ...computeSurfaceStyle(
                         spec,
@@ -681,7 +676,7 @@ export function GuiStagePreview({
                     {/* Top resize handle for textbox height */}
                     {dragEnabled && (
                       <div
-                        onPointerDown={beginDrag("textbox-height")}
+                        data-drag="textbox-height" onPointerDown={beginDrag("textbox-height")}
                         title="위/아래로 드래그: 대사창 높이 조절 (Shift: 10px 스냅)"
                         className="absolute -top-1.5 inset-x-6 h-3 cursor-ns-resize flex items-center justify-center group z-40"
                       >
@@ -691,7 +686,7 @@ export function GuiStagePreview({
 
                     {/* Dialogue Safe Area */}
                     <div
-                      onPointerDown={beginDrag("dialogue-move")}
+                      data-drag="dialogue-move" onPointerDown={beginDrag("dialogue-move")}
                       onClick={(e) => {
                         e.stopPropagation();
                         onSelectPart("font", ".dialogue");
@@ -716,7 +711,7 @@ export function GuiStagePreview({
 
                       {dragEnabled && (
                         <span
-                          onPointerDown={beginDrag("dialogue-width")}
+                          data-drag="dialogue-width" onPointerDown={beginDrag("dialogue-width")}
                           title="좌/우 드래그: 대사 영역 너비 조절"
                           className="absolute right-0 inset-y-2 w-2 cursor-ew-resize bg-emerald-400/60 hover:bg-emerald-300 rounded-sm"
                         />
@@ -726,14 +721,15 @@ export function GuiStagePreview({
 
                   {/* Namebox (draggable relative to textbox) */}
                   <div
-                    onPointerDown={beginDrag("namebox-move")}
+                    data-drag="namebox-move" onPointerDown={beginDrag("namebox-move")}
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectPart("namebox", ".namebox");
                     }}
                     style={{
                       left: spec.namebox.xOffset * scale,
-                      top: (H - spec.textbox.marginBottom - spec.textbox.height + spec.namebox.yOffset) * scale,
+                      top: (boxTop(spec) + spec.namebox.yOffset) * scale,
+                      transform:"translateX("+(-spec.namebox.xalign*100)+"%)",
                       padding: `${spec.namebox.paddingY * scale}px ${spec.namebox.paddingX * scale}px`,
                       color: spec.namebox.color,
                       fontSize: Math.max(9, spec.typography.nameSize * scale),
@@ -784,7 +780,7 @@ export function GuiStagePreview({
 
               {/* Choice screen */}
               {screen === "choice" && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center z-20" style={{ gap: spec.choice.spacing * scale }}>
+                <div data-drag="choice" onPointerDown={beginDrag("choice")} className="absolute flex flex-col items-center z-20" style={{left:(spec.choice.x??W/2)*scale,top:(spec.choice.y??H/2)*scale,transform:"translate(-50%,-50%)",gap:spec.choice.spacing*scale}}>
                   {["옥상으로 올라가 바람을 쐰다", "도서관에서 오래된 기록을 찾아본다", "지금은 그냥 집으로 돌아간다"].map((label, idx) => {
                     const hovered = (hoverChoiceIdx ?? (focusChoice ? 0 : null)) === idx;
                     const surf = hovered ? spec.choice.hover : spec.choice.idle;
@@ -821,7 +817,7 @@ export function GuiStagePreview({
                         {label}
                         {dragEnabled && idx === 0 && (
                           <span
-                            onPointerDown={beginDrag("choice-width")}
+                            data-drag="choice-width" onPointerDown={beginDrag("choice-width")}
                             title="좌/우 드래그: 선택지 폭 조절"
                             className="absolute -right-1 inset-y-1 w-2 cursor-ew-resize bg-cyan-400/80 rounded-sm"
                           />
@@ -844,7 +840,7 @@ export function GuiStagePreview({
                   />
                   <div
                     onClick={() => onSelectPart("menu", ".main-menu-overlay")}
-                    onPointerDown={beginDrag("nav-x")}
+                    data-drag="nav-x" onPointerDown={beginDrag("nav-x")}
                     style={{
                       left: spec.overlays.navigationXpos * scale,
                       gap: spec.overlays.navigationSpacing * scale,
@@ -892,7 +888,7 @@ export function GuiStagePreview({
                   />
                   <div
                     onClick={() => onSelectPart("menu", ".game-menu-overlay")}
-                    onPointerDown={beginDrag("nav-x")}
+                    data-drag="nav-x" onPointerDown={beginDrag("nav-x")}
                     style={{
                       left: spec.overlays.navigationXpos * scale,
                       gap: spec.overlays.navigationSpacing * scale,
@@ -989,7 +985,7 @@ export function GuiStagePreview({
 
             <div className="flex items-center justify-between text-[10.5px] ui-muted px-0.5">
               <span>
-                요소를 누르면 속성이 열립니다. {dragEnabled && "드래그로 위치와 크기를 조정하세요. Shift를 누르면 10px씩 이동합니다."}
+                {zoom>1?"빈 곳을 끌어 화면을 이동하세요.":"요소를 누르면 속성이 열립니다."} {dragEnabled && "드래그 또는 방향키로 조정 · Shift 10px · Esc 취소"}
               </span>
             </div>
           </div>

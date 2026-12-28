@@ -3,7 +3,8 @@ import { CommandPalette } from "./components/CommandPalette";
 import { DockRenderer } from "./components/dock/DockRenderer";
 import { ExportGameModal } from "./components/ExportGameModal";
 import { FlowGraphView } from "./components/FlowGraphView";
-import { GuiDesignerView } from "./components/GuiDesignerView";
+import {AssetWorkspace} from "./components/AssetWorkspace";
+import {useBench,recover,leaveDraft} from "./store/workbench";
 import { ImageLightboxModal } from "./components/ImageLightboxModal";
 import { LearningHub } from "./components/LearningHub";
 import { NewProjectModal } from "./components/NewProjectModal";
@@ -48,12 +49,27 @@ export function App() {
     return installFocusModalityTracker();
   }, [init]);
 
+  const work=useBench()
+  useEffect(()=>{
+    if(api.isTauri()&&!/Android/i.test(navigator.userAgent)){
+      let active=true
+      const listener=import("@tauri-apps/api/window").then(({getCurrentWindow})=>getCurrentWindow().onCloseRequested(async e=>{
+        if(!active||!await leaveDraft())e.preventDefault()
+      }))
+      return ()=>{active=false;void listener.then(stop=>stop())}
+    }
+    const guard=(e:BeforeUnloadEvent)=>{if(useBench.getState().dirty){void recover();e.preventDefault();e.returnValue=true}}
+    const flush=()=>{if(document.hidden)void recover()}
+    window.addEventListener("beforeunload",guard)
+    document.addEventListener("visibilitychange",flush)
+    return ()=>{window.removeEventListener("beforeunload",guard);document.removeEventListener("visibilitychange",flush)}
+  },[])
   // Keep native OS title bar synchronized
   useEffect(() => {
     const proj = projectIndex?.name ?? "프로젝트 없음";
-    const filePart = activeFile ? ` [${activeFile}${dirty ? "*" : ""}]` : "";
+    const filePart = activeWorkspace==="gui" ? " · "+(work.current?.name??"에셋")+(work.dirty?"*":"") : activeFile ? ` [${activeFile}${dirty ? "*" : ""}]` : "";
     document.title = `Ren'Py Studio — ${proj}${filePart}`;
-  }, [projectIndex?.name, activeFile, dirty]);
+  }, [projectIndex?.name, activeFile, dirty,activeWorkspace,work.current?.name,work.dirty]);
 
   // Global Ctrl + Mouse Wheel UI Scale (yields to React Flow canvas zoom)
   useEffect(() => {
@@ -294,6 +310,11 @@ export function App() {
           openPalette("line");
           return;
         }
+        if(key==="s" && e.shiftKey && es.activeWorkspace==="gui"){
+          e.preventDefault()
+          if(useBench.getState().current?.data.kind==="gui")useBench.setState({rename:"duplicate"})
+          return
+        }
         if (key === "s" && !e.shiftKey) {
           e.preventDefault();
           void saveWorkspace();
@@ -413,7 +434,7 @@ export function App() {
       <main className="flex-1 flex min-h-0 overflow-hidden bg-[var(--ui-bg)]">
         {activeWorkspace === "editor" && <DockRenderer />}
         {activeWorkspace === "graph" && <FlowGraphView />}
-        {activeWorkspace === "gui" && <GuiDesignerView />}
+        {activeWorkspace === "gui" && <AssetWorkspace />}
         {activeWorkspace === "learn" && <LearningHub />}
       </main>
 

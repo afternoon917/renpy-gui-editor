@@ -417,7 +417,7 @@ export interface GuiThemeSpec {
   };
   textbox: {
     height: number;
-    yalign: 0 | 0.5 | 1;
+    yalign: number;
     marginX: number;
     marginBottom: number;
     paddingTop: number;
@@ -449,6 +449,8 @@ export interface GuiThemeSpec {
     pattern: GuiPatternKind;
   };
   choice: {
+    x?: number;
+    y?: number;
     width: number;
     spacing: number;
     paddingX: number;
@@ -484,6 +486,8 @@ export interface GuiThemeSpec {
     pattern: GuiPatternKind;
   };
   notify: {
+    x?: number;
+    y?: number;
     background: GuiBackgroundSpec;
     borderWidth: number;
     borderColor: string;
