@@ -440,29 +440,6 @@ export function GuiStagePreview({
         </div>
       </div>
 
-      {/* Mockup overlay controls when loaded */}
-      {mockupUrl && screen !== "assets" && (
-        <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-1 border-b border-[var(--ui-border)] bg-[var(--ui-well-bg)] text-[10.5px]">
-          <span className="font-semibold">시안 투명도</span>
-          <input
-            type="range"
-            min={0.1}
-            max={1}
-            step={0.05}
-            value={mockupOpacity}
-            onChange={(e) => setMockupOpacity(Number(e.target.value))}
-            className="w-28"
-          />
-          <span className="font-mono">{Math.round(mockupOpacity * 100)}%</span>
-          <button type="button" className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]" disabled={!dragEnabled} onClick={() => void autoCropFromMockup()}>
-            대사창 영역 자동 추출
-          </button>
-          <button type="button" className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] ml-auto" onClick={() => setMockupUrl(null)}>
-            시안 제거
-          </button>
-        </div>
-      )}
-
       {/* Main Content Area */}
       {screen === "assets" ? (
         <div ref={sheet} className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
@@ -591,7 +568,7 @@ export function GuiStagePreview({
           style={{ containerType: "size" }}
         >
           {/* Floating opaque top-left canvas tool selector */}
-          <div className="absolute top-2.5 left-2.5 z-30 ui-hud-pill !p-1 flex items-center gap-1">
+          <div className="absolute top-2.5 left-2.5 z-30 ui-hud-pill !p-1">
             <div role="group" aria-label="캔버스 조작 모드" className="ui-segmented !border-0">
               <button
                 type="button"
@@ -614,17 +591,73 @@ export function GuiStagePreview({
                 <SilkIcon name="move" size={14} />
               </button>
             </div>
-            <span className="ui-divider-v !h-4" aria-hidden="true" />
-            <button
-              type="button"
-              className={`win98-btn-compact !min-h-[26px] !min-w-[28px] !px-1.5 !border-0 ${mockupUrl ? "is-active" : ""}`}
-              aria-label="시안 겹쳐보기"
-              aria-pressed={Boolean(mockupUrl)}
-              onClick={() => mockupInputRef.current?.click()}
-              title="외부 시안 PNG 겹쳐보기 (트레이싱 가이드)"
-            >
-              <SilkIcon name="image" size={14} />
-            </button>
+          </div>
+
+          {/* Floating opaque top-right reference mockup overlay HUD */}
+          <div
+            role="group"
+            aria-label="시안 겹쳐보기 도구"
+            className="absolute top-2.5 right-2.5 z-30 ui-hud-pill !p-1 flex items-center gap-1 max-w-[calc(100%-96px)]"
+          >
+            {mockupUrl ? (
+              <>
+                <input
+                  type="range"
+                  aria-label="시안 투명도"
+                  title="시안 투명도"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={mockupOpacity}
+                  onChange={(e) => setMockupOpacity(Number(e.target.value))}
+                  className="w-20 ml-1 shrink min-w-[44px]"
+                />
+                <span className="font-mono text-[10.5px] tabular-nums w-8 text-right pr-0.5 shrink-0">
+                  {Math.round(mockupOpacity * 100)}%
+                </span>
+                <span className="ui-divider-v !h-4 shrink-0" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="win98-btn-compact !min-h-[26px] !min-w-[28px] !px-1.5 !border-0 shrink-0"
+                  disabled={!dragEnabled}
+                  aria-label="대사창 영역 자동 추출"
+                  title={dragEnabled ? "시안에서 대사창 영역 자동 추출" : "편집 모드에서 대사창 영역 자동 추출"}
+                  onClick={() => void autoCropFromMockup()}
+                >
+                  <SilkIcon name="wand" size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="win98-btn-compact !min-h-[26px] !min-w-[28px] !px-1.5 !border-0 is-active shrink-0"
+                  aria-label="시안 이미지 교체"
+                  aria-pressed={true}
+                  title="다른 시안 PNG로 교체"
+                  onClick={() => mockupInputRef.current?.click()}
+                >
+                  <SilkIcon name="image" size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="win98-btn-compact !min-h-[26px] !min-w-[26px] !px-1 !border-0 shrink-0"
+                  aria-label="시안 제거"
+                  title="시안 제거"
+                  onClick={() => setMockupUrl(null)}
+                >
+                  <SilkIcon name="cross" size={13} />
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="win98-btn-compact !min-h-[26px] !min-w-[28px] !px-1.5 !border-0"
+                aria-label="시안 겹쳐보기"
+                aria-pressed={false}
+                title="외부 시안 PNG 겹쳐보기 (트레이싱 가이드)"
+                onClick={() => mockupInputRef.current?.click()}
+              >
+                <SilkIcon name="image" size={14} />
+              </button>
+            )}
           </div>
 
           <div className="w-full" style={{ maxWidth: `max(180px, calc((100cqh - 104px) * ${W / H}))` }}>
