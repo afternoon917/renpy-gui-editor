@@ -431,9 +431,9 @@
   --ui-code-active-line: #152b80;
   --ui-code-active-gutter: #1f3ca8;
   --ui-code-selection: #c6c8434d;
-  --ui-btn-bg: linear-gradient(90deg, rgba(174, 175, 174, 0.25), rgba(110, 122, 148, 0.85), rgba(174, 175, 174, 0.25));
-  --ui-btn-hover-bg: linear-gradient(90deg, rgba(210, 214, 230, 0.35), rgba(145, 160, 195, 0.92), rgba(210, 214, 230, 0.35));
-  --ui-btn-active-bg: linear-gradient(90deg, rgba(62, 140, 165, 0.5), #3e8ca5, rgba(62, 140, 165, 0.5));
+  --ui-btn-bg: linear-gradient(180deg, #2744a8 0%, #162c7a 100%);
+  --ui-btn-hover-bg: linear-gradient(180deg, #3456c4 0%, #1d3999 100%);
+  --ui-btn-active-bg: linear-gradient(180deg, #2c6d85 0%, #1d4f63 100%);
   --ui-btn-text: #ffffff;
   --ui-btn-border: #dce2f5;
   --ui-badge-purple: #e0b3ff;
@@ -454,6 +454,27 @@
   --ui-checker-b: #16246d;
   --ui-kbd-bg: #0e1f6e;
   --ui-kbd-text: #f7f48b;
+  --ui-canvas-bg: #050a2c;
+  --ui-chrome-bg: #091454;
+  --ui-card-bg: #0a1760;
+  --ui-card-header-bg: #132a8a;
+  --ui-card-shadow: inset 0 0 0 1px rgba(198, 204, 230, 0.35), 0 2px 6px rgba(0, 0, 0, 0.5);
+  --ui-overlay-bg: #0a1760;
+  --ui-overlay-shadow: 0 6px 20px rgba(0, 0, 0, 0.7);
+  --ui-segmented-bg: #060e40;
+  --ui-segmented-active-bg: #1d3cb8;
+  --ui-status-ok-bg: #0c2f24;
+  --ui-status-ok-fg: #86efac;
+  --ui-status-ok-border: #4ade80;
+  --ui-status-info-bg: #122866;
+  --ui-status-info-fg: #fde047;
+  --ui-status-info-border: #c6c843;
+  --ui-status-warn-bg: #362c0b;
+  --ui-status-warn-fg: #f7f48b;
+  --ui-status-warn-border: #facc15;
+  --ui-status-neutral-bg: #112266;
+  --ui-status-neutral-fg: #f3f5ff;
+  --ui-status-neutral-border: #99a6dd;
 }
 
 :root[data-ui-theme="psone"] .win98-panel,
@@ -474,7 +495,22 @@
   border: 1px solid #c6cce6;
 }
 
+:root[data-ui-theme="psone"] button:not(.win98-plain-btn):not(.win98-btn-compact):not(.ui-menu-item):not(.ui-menubar-item):not(.ui-pane-hdr-btn):not(.ui-dock-tab) {
+  background: var(--ui-btn-bg);
+  color: var(--ui-btn-text);
+  text-shadow: none;
+  border: 1px solid var(--ui-btn-border);
+  box-shadow: none;
+}
+
+:root[data-ui-theme="psone"] button:disabled {
+  color: #9aa8db !important;
+  text-shadow: none !important;
+  opacity: 0.72;
+}
+
 :root[data-ui-theme="psone"] button.win98-btn-compact {
+  color: #ffffff;
   text-shadow: 1px 1px 0 #000000;
   border-top: 2px solid rgba(255, 255, 255, 0.75);
   border-bottom: 2px solid rgba(255, 255, 255, 0.75);
@@ -486,6 +522,41 @@
   background: linear-gradient(90deg, #275d72, #3e8ca5, #275d72);
   color: #ffffff;
   border-color: #c6c843;
+}
+
+:root[data-ui-theme="psone"] .ui-pane-frame.is-active-pane > .ui-pane-header {
+  background: linear-gradient(180deg, #1d3ca8 0%, #102473 100%);
+  color: #f7f48b;
+  box-shadow: inset 0 -2px 0 #c6c843;
+}
+
+:root[data-ui-theme="psone"] .title-bar-controls button {
+  background: #142a87;
+  color: #ffffff;
+  border-color: #dce2f5;
+  text-shadow: none;
+}
+
+:root[data-ui-theme="psone"] .studio-toolbar [role="tab"] {
+  background: transparent;
+  color: #dce2f8;
+  border-color: transparent;
+  text-shadow: none;
+}
+
+:root[data-ui-theme="psone"] .studio-toolbar [role="tab"]:hover {
+  background: #1b3296;
+  color: #ffffff;
+}
+
+:root[data-ui-theme="psone"] .studio-toolbar [role="tab"][aria-selected="true"],
+:root[data-ui-theme="psone"] .ui-segmented > button[aria-selected="true"],
+:root[data-ui-theme="psone"] .ui-segmented > button[aria-pressed="true"],
+:root[data-ui-theme="psone"] .ui-segmented > button.is-active {
+  background: #1d3cb8;
+  color: #f7f48b;
+  border-color: #c6c843;
+  text-shadow: none;
 }
 
 :root[data-ui-theme="psone"] .title-bar,
@@ -806,7 +877,6 @@
 
 /* Retro theme mappings for opaque surface hierarchy tokens (preserve native retro character) */
 :root[data-ui-theme="win98"],
-:root[data-ui-theme="psone"],
 :root[data-ui-theme="paper"] {
   --ui-canvas-bg: var(--ui-well-bg);
   --ui-chrome-bg: var(--ui-surface);
@@ -834,19 +904,6 @@
 :root[data-ui-theme="win98"] {
   --ui-canvas-bg: #a8a8a8;
   --ui-card-header-bg: #dfdfdf;
-}
-
-:root[data-ui-theme="psone"] {
-  --ui-canvas-bg: #050a2c;
-  --ui-chrome-bg: #0a1760;
-  --ui-card-bg: #0a1760;
-  --ui-card-header-bg: #132a8a;
-  --ui-segmented-bg: #060e40;
-  --ui-segmented-active-bg: #1d3cb8;
-  --ui-status-ok-fg: #86efac;
-  --ui-status-info-fg: #fde047;
-  --ui-status-warn-fg: #f7f48b;
-  --ui-status-neutral-fg: #f3f5ff;
 }
 
 :root[data-ui-theme="paper"] {

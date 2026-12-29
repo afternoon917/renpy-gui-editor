@@ -1440,6 +1440,7 @@ export function serializeGuiCss(spec: GuiThemeSpec): string {
     `  --gui-idle: ${spec.palette.idle};`,
     `  --gui-idle-small: ${spec.palette.idleSmall};`,
     `  --gui-selected: ${spec.palette.selected};`,
+    `  --gui-muted: ${spec.palette.muted};`,
     `  --gui-text: ${spec.palette.text};`,
     `  --gui-interface-text: ${spec.palette.interfaceText};`,
     `  --gui-main-menu-text: ${spec.palette.mainMenuText};`,
@@ -1513,6 +1514,10 @@ export function serializeGuiCss(spec: GuiThemeSpec): string {
     `  background: ${spec.quickMenu.hoverBg};`,
     `}`,
     ``,
+    `.quick-menu.is-selected {`,
+    `  color: ${spec.quickMenu.selectedColor};`,
+    `}`,
+    ``,
     `.main-menu-overlay {`,
     `  background: ${backgroundToCss(spec.overlays.mainMenu)};`,
     `  left: ${Math.round(spec.overlays.navigationXpos)}px;`,
@@ -1578,7 +1583,8 @@ function parseBackgroundValue(raw: string, fallback: GuiBackgroundSpec): GuiBack
     let angle = fallback.gradientAngle;
     let colorIdx = 0;
     if (args[0] && /deg$/i.test(args[0])) {
-      angle = Number(args[0].replace(/deg$/i, "")) || 180;
+      const parsed = Number(args[0].replace(/deg$/i, ""));
+      angle = Number.isFinite(parsed) ? parsed : 180;
       colorIdx = 1;
     } else if (args[0] && args[0].startsWith("to ")) {
       const dir = args[0].toLowerCase();
@@ -1684,6 +1690,7 @@ export function parseGuiCss(
     "--gui-idle": spec.palette.idle,
     "--gui-idle-small": spec.palette.idleSmall,
     "--gui-selected": spec.palette.selected,
+    "--gui-muted": spec.palette.muted,
     "--gui-text": spec.palette.text,
     "--gui-interface-text": spec.palette.interfaceText,
     "--gui-main-menu-text": spec.palette.mainMenuText,
@@ -1735,6 +1742,7 @@ export function parseGuiCss(
       else if (prop === "--gui-idle") spec.palette.idle = v;
       else if (prop === "--gui-idle-small") spec.palette.idleSmall = v;
       else if (prop === "--gui-selected") spec.palette.selected = v;
+      else if (prop === "--gui-muted") spec.palette.muted = v;
       else if (prop === "--gui-text") spec.palette.text = v;
       else if (prop === "--gui-interface-text") spec.palette.interfaceText = v;
       else if (prop === "--gui-main-menu-text") spec.palette.mainMenuText = v;
@@ -1826,6 +1834,8 @@ export function parseGuiCss(
       } else if (sel === ".quick-menu:hover") {
         if (prop === "color") spec.quickMenu.hoverColor = val;
         else if (prop === "background" || prop === "background-color") spec.quickMenu.hoverBg = val;
+      } else if (sel === ".quick-menu.is-selected") {
+        if (prop === "color") spec.quickMenu.selectedColor = val;
       } else if (sel === ".main-menu-overlay") {
         if (prop === "background" || prop === "background-color") spec.overlays.mainMenu = parseBackgroundValue(val, spec.overlays.mainMenu);
         else if (prop === "left") { const n = parsePx(val); if (n !== null) spec.overlays.navigationXpos = Math.max(0, Math.min(800, n)); }

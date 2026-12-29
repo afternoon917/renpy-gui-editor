@@ -1,4 +1,5 @@
-import { type RefObject, useEffect } from "react";
+import { type RefObject, useEffect, useRef } from "react";
+import { useUiOverlayStore } from "../store/uiOverlayStore";
 
 export function isImeComposing(e: { isComposing?: boolean; keyCode?: number; nativeEvent?: { isComposing?: boolean; keyCode?: number } }): boolean {
   if (e.isComposing || e.keyCode === 229) return true;
@@ -68,9 +69,10 @@ export function getFocusableElements(container: HTMLElement): HTMLElement[] {
     "input:not([disabled])",
     "select:not([disabled])",
     "textarea:not([disabled])",
-    '[tabindex]:not([tabindex="-1"])',
+    '[tabindex]:not([tabindex="-1"]):not([disabled])',
   ].join(",");
   return Array.from(container.querySelectorAll<HTMLElement>(selector)).filter((el) => {
+    if ((el as HTMLButtonElement).disabled) return false;
     if (el.getAttribute("aria-hidden") === "true") return false;
     if (el.closest("[aria-hidden='true']")) return false;
     const style = window.getComputedStyle(el);
@@ -81,9 +83,11 @@ export function getFocusableElements(container: HTMLElement): HTMLElement[] {
 
 export interface FocusTrapOptions {
   initialFocusRef?: RefObject<HTMLElement | null>;
-  restoreFocus?: boolean;
+  restoreFocus?: boolean | RefObject<boolean>;
   onEscape?: () => void;
 }
+
+const activeTrapStack: HTMLElement[] = [];
 
 export function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
@@ -91,6 +95,12 @@ export function useFocusTrap(
   options: FocusTrapOptions = {},
 ): void {
   const { initialFocusRef, restoreFocus = true, onEscape } = options;
+  const onEscapeRef = useRef(onEscape);
+  const initialFocusRefRef = useRef(initialFocusRef);
+  onEscapeRef.current = onEscape;
+  initialFocusRefRef.current = initialFocusRef;
+  const restoreBool = typeof restoreFocus === "boolean" ? restoreFocus : true;
+  const restoreRef = typeof restoreFocus === "boolean" ? null : restoreFocus;
 
   useEffect(() => {
     if (!active) return;
@@ -98,18 +108,23 @@ export function useFocusTrap(
     if (!container) return;
 
     const prevFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    activeTrapStack.push(container);
 
     const focusTimer = window.setTimeout(() => {
-      const target = initialFocusRef?.current ?? getFocusableElements(container)[0] ?? container;
+      if (activeTrapStack[activeTrapStack.length - 1] !== container) return;
+      const target = initialFocusRefRef.current?.current ?? getFocusableElements(container)[0] ?? container;
       target?.focus();
     }, 0);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isImeComposing(e)) return;
-      if (e.key === "Escape" && onEscape) {
+      if (activeTrapStack[activeTrapStack.length - 1] !== container) return;
+      if (e.key === "Escape" && onEscapeRef.current) {
+        if (useUiOverlayStore.getState().contextMenu) return;
         e.preventDefault();
         e.stopPropagation();
-        onEscape();
+        e.stopImmediatePropagation();
+        onEscapeRef.current();
         return;
       }
       if (e.key !== "Tab") return;
@@ -142,13 +157,25 @@ export function useFocusTrap(
     return () => {
       window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown, true);
-      if (restoreFocus && prevFocused && prevFocused.isConnected) {
+      const stackIdx = activeTrapStack.lastIndexOf(container);
+      const wasTop = stackIdx === activeTrapStack.length - 1;
+      if (stackIdx >= 0) activeTrapStack.splice(stackIdx, 1);
+      const shouldRestore = restoreRef ? restoreRef.current : restoreBool;
+      if (shouldRestore && wasTop && prevFocused && prevFocused.isConnected) {
         window.setTimeout(() => {
-          if (prevFocused.isConnected) prevFocused.focus();
+          const cur = document.activeElement;
+          const canRestore =
+            !cur ||
+            cur === document.body ||
+            cur === document.documentElement ||
+            container.contains(cur);
+          if (canRestore && prevFocused.isConnected && activeTrapStack.length === 0) {
+            prevFocused.focus();
+          }
         }, 0);
       }
     };
-  }, [active, containerRef, initialFocusRef, restoreFocus, onEscape]);
+  }, [active, containerRef, restoreBool, restoreRef]);
 }
 
 export interface RovingOptions {

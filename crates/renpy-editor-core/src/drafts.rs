@@ -2,7 +2,6 @@
 use crate::resolve_game_dir;
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -68,24 +67,7 @@ pub fn write_draft(root: &Path, group: &str, id: &str, body: Option<&str>) -> Re
     if data["id"] != id || data["version"] != 1 {
         return Err("작업 파일 형식 오류".into());
     }
-    let temp = dir.join(format!(
-        ".{id}-{}.tmp",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    ));
-    let mut out = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .open(&temp)
-        .map_err(|e| e.to_string())?;
-    let result = out.write_all(text.as_bytes()).and_then(|_| out.sync_all());
-    drop(out);
-    result.and_then(|_| fs::rename(&temp, target)).map_err(|e| {
-        let _ = fs::remove_file(temp);
-        e.to_string()
-    })
+    crate::write_text_atomic(&target, text)
 }
 #[test]
 fn project_round_trip() {

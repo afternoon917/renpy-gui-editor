@@ -58,9 +58,18 @@ export function DesktopMenuBar({ menus, ariaLabel = "주 메뉴 바" }: DesktopM
   useEffect(() => {
     if (!openId || !openMenu) return;
     const itemsNow = openMenu.items.filter(isActionItem);
-    const targetIdx = openToLast
-      ? Math.max(0, itemsNow.length - 1)
-      : Math.max(0, itemsNow.findIndex((i) => !i.disabled));
+    let targetIdx = 0;
+    if (openToLast) {
+      for (let i = itemsNow.length - 1; i >= 0; i--) {
+        if (!itemsNow[i].disabled) {
+          targetIdx = i;
+          break;
+        }
+      }
+    } else {
+      const first = itemsNow.findIndex((i) => !i.disabled);
+      targetIdx = first >= 0 ? first : 0;
+    }
     setActiveIdx(targetIdx);
 
     const timer = window.setTimeout(() => {
@@ -75,13 +84,16 @@ export function DesktopMenuBar({ menus, ariaLabel = "주 메뉴 바" }: DesktopM
       setOpenId(null);
     };
     const onResize = () => setOpenId(null);
+    const onBlur = () => setOpenId(null);
 
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("resize", onResize);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("blur", onBlur);
     };
   }, [openId, openToLast]);
 
@@ -135,6 +147,7 @@ export function DesktopMenuBar({ menus, ariaLabel = "주 메뉴 바" }: DesktopM
     if (e.key === "Escape" && openId !== null) {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopPropagation();
       closeAndRestore(id);
     }
   };
@@ -144,6 +157,7 @@ export function DesktopMenuBar({ menus, ariaLabel = "주 메뉴 바" }: DesktopM
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopPropagation();
       closeAndRestore();
       return;
     }
@@ -255,7 +269,7 @@ export function DesktopMenuBar({ menus, ariaLabel = "주 메뉴 바" }: DesktopM
                   }}
                   onClick={() => {
                     if (item.disabled) return;
-                    closeAndRestore(openMenu.id);
+                    setOpenId(null);
                     item.onSelect();
                   }}
                   className={`ui-menu-item w-full text-left flex items-center gap-2 px-2.5 py-1 text-[11px] ${

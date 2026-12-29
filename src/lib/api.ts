@@ -129,6 +129,34 @@ const DEFAULT_SETTINGS: EditorSettings = {
   rpyc_prefetch_enabled: true,
 };
 
+const browserObjectUrls = new Set<string>();
+
+function registerBrowserObjectUrl(url: string): string {
+  browserObjectUrls.add(url);
+  return url;
+}
+
+function revokeBrowserObjectUrl(url: string | null | undefined): void {
+  if (url && browserObjectUrls.delete(url)) {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function revokeAllBrowserObjectUrls(): void {
+  for (const url of browserObjectUrls) {
+    URL.revokeObjectURL(url);
+  }
+  browserObjectUrls.clear();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", revokeAllBrowserObjectUrls);
+}
+
+function encodePathSegments(path: string): string {
+  return path.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+}
+
 export function assetUrl(absOrRelPath: string | null | undefined, _gamePath?: string): string | null {
   if (!absOrRelPath) return null;
   if (absOrRelPath.startsWith("blob:") || absOrRelPath.startsWith("data:")) {
@@ -138,8 +166,8 @@ export function assetUrl(absOrRelPath: string | null | undefined, _gamePath?: st
     return convertFileSrc(absOrRelPath);
   }
   // Browser fallback serves mirrored sample project from /sample-project/game/...
-  if (absOrRelPath.startsWith("/sample-project/")) return encodeURI(absOrRelPath);
-  return encodeURI(`/sample-project/game/${absOrRelPath.replace(/^\/+/, "")}`);
+  if (absOrRelPath.startsWith("/sample-project/")) return encodePathSegments(absOrRelPath);
+  return encodePathSegments(`/sample-project/game/${absOrRelPath.replace(/^\/+/, "")}`);
 }
 
 function buildBrowserScriptSummaries(): ScriptSummary[] {
@@ -205,7 +233,7 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
       tag,
       attrs,
       explicit_def: false,
-      is_gui: rel.startsWith("gui/"),
+      is_gui: rel.toLowerCase().startsWith("gui/"),
     };
   });
 
@@ -218,6 +246,7 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
   const characters = extractCharactersFromFiles(
     Object.fromEntries(Array.from(browserFiles.entries()).filter(([k]) => !k.startsWith("tl/"))),
   );
+  revokeAllBrowserObjectUrls();
   browserIndex = {
     root_path: "/sample-project",
     game_path: "/sample-project/game",
@@ -442,7 +471,7 @@ export async function importBrowserFiles(
     for (const file of files) {
       const rel = uniqueBrowserRelPath(existing, targetSubdir || "images", file.name);
       existing.add(rel);
-      const url = URL.createObjectURL(file);
+      const url = registerBrowserObjectUrl(URL.createObjectURL(file));
       const { spec, tag, attrs } = deriveImageSpec(rel);
       nextImages.push({
         rel_path: rel,
@@ -451,7 +480,7 @@ export async function importBrowserFiles(
         tag,
         attrs,
         explicit_def: false,
-        is_gui: rel.startsWith("gui/"),
+        is_gui: rel.toLowerCase().startsWith("gui/"),
       });
       added.push(rel);
     }
@@ -463,7 +492,7 @@ export async function importBrowserFiles(
     for (const file of files) {
       const rel = uniqueBrowserRelPath(existing, targetSubdir || "audio", file.name);
       existing.add(rel);
-      const url = URL.createObjectURL(file);
+      const url = registerBrowserObjectUrl(URL.createObjectURL(file));
       const base = rel.split("/").pop() ?? rel;
       const stem = base.replace(/\.[^.]+$/, "");
       nextAudio.push({ rel_path: rel, abs_path: url, name: stem });
@@ -484,7 +513,6 @@ export async function parseScriptContent(content: string) {
 export async function applyBlockEdit(relPath: string, content: string, edit: BlockEditPatch): Promise<ScriptFilePayload> {
   if (isTauri()) return invoke<ScriptFilePayload>("apply_block_edit", { relPath, content, edit });
   const updated = applyEditPatch(content, edit);
-  browserFiles.set(relPath, updated);
   return { rel_path: relPath, content: updated, blocks: parseScript(updated) };
 }
 
@@ -571,7 +599,7 @@ export async function pickFontFile(): Promise<string | null> {
     directory: false,
     multiple: false,
     title: "프로젝트 기본 폰트 선택",
-    filters: [{ name: "폰트 파일", extensions: ["ttf", "otf", "ttc", "woff", "woff2"] }],
+    filters: [{ name: "폰트 파일", extensions: ["ttf", "otf", "ttc"] }],
   });
   return typeof selected === "string" ? selected : null;
 }
@@ -864,6 +892,7 @@ export async function applyProjectGuiDesign(
         : `data:image/png;base64,${asset.base64_png}`;
       const existingIdx = nextImages.findIndex((i) => i.rel_path === asset.rel_path);
       if (existingIdx >= 0) {
+        revokeBrowserObjectUrl(nextImages[existingIdx].abs_path);
         nextImages[existingIdx] = { ...nextImages[existingIdx], abs_path: dataUrl };
       } else {
         const { spec, tag, attrs } = deriveImageSpec(asset.rel_path);
@@ -914,10 +943,16 @@ export async function restoreProjectGuiBackup(projectRoot: string): Promise<stri
     let nextImages = [...browserIndex.images];
     for (const [rel, origUrl] of Object.entries(bak.images)) {
       if (origUrl === null) {
+        for (const img of nextImages) {
+          if (img.rel_path === rel) revokeBrowserObjectUrl(img.abs_path);
+        }
         nextImages = nextImages.filter((i) => i.rel_path !== rel);
       } else {
         const idx = nextImages.findIndex((i) => i.rel_path === rel);
-        if (idx >= 0) nextImages[idx] = { ...nextImages[idx], abs_path: origUrl };
+        if (idx >= 0) {
+          revokeBrowserObjectUrl(nextImages[idx].abs_path);
+          nextImages[idx] = { ...nextImages[idx], abs_path: origUrl };
+        }
       }
       restored.push(`game/${rel}`);
     }

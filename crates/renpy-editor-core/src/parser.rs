@@ -13,6 +13,9 @@ fn leading_spaces(line: &str) -> usize {
 }
 
 fn split_lines_preserve(source: &str) -> (Vec<&str>, &'static str, bool) {
+    if source.is_empty() {
+        return (Vec::new(), "\n", false);
+    }
     let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
     let ends_with_newline = source.ends_with('\n');
     let mut lines: Vec<&str> = source.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
@@ -20,6 +23,20 @@ fn split_lines_preserve(source: &str) -> (Vec<&str>, &'static str, bool) {
         lines.pop();
     }
     (lines, newline, ends_with_newline)
+}
+
+fn split_patch_lines(text: &str) -> Vec<String> {
+    let trimmed = if let Some(s) = text.strip_suffix("\r\n") {
+        s
+    } else if let Some(s) = text.strip_suffix('\n') {
+        s
+    } else {
+        text
+    };
+    trimmed
+        .split('\n')
+        .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
+        .collect()
 }
 
 fn join_lines(lines: &[String], newline: &str, ends_with_newline: bool) -> String {
@@ -34,7 +51,7 @@ fn join_lines(lines: &[String], newline: &str, ends_with_newline: bool) -> Strin
 }
 
 /// Parses a double- or single-quoted string starting at `s[0]`, returning (unescaped, bytes_consumed).
-fn parse_quoted_string(s: &str) -> Option<(String, usize)> {
+pub(crate) fn parse_quoted_string(s: &str) -> Option<(String, usize)> {
     let mut chars = s.char_indices();
     let (_, quote) = chars.next()?;
     if quote != '"' && quote != '\'' {
@@ -83,12 +100,12 @@ pub fn escape_renpy_string(s: &str) -> String {
     out
 }
 
-/// Splits `with <transition>` from the end of a statement (outside quotes).
-fn split_with_clause(s: &str) -> (&str, Option<String>) {
+/// Finds the last occurrence of an ASCII needle outside single/double quotes.
+fn rfind_outside_quotes(s: &str, needle: &[u8]) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut in_quote: Option<u8> = None;
     let mut escaped = false;
-    let mut last_with: Option<usize> = None;
+    let mut found: Option<usize> = None;
     let mut i = 0;
     while i < bytes.len() {
         let b = bytes[i];
@@ -111,14 +128,19 @@ fn split_with_clause(s: &str) -> (&str, Option<String>) {
             i += 1;
             continue;
         }
-        if s[i..].starts_with(" with ") {
-            last_with = Some(i);
-            i += 6;
+        if bytes[i..].starts_with(needle) {
+            found = Some(i);
+            i += needle.len();
             continue;
         }
         i += 1;
     }
-    if let Some(idx) = last_with {
+    found
+}
+
+/// Splits `with <transition>` from the end of a statement (outside quotes).
+fn split_with_clause(s: &str) -> (&str, Option<String>) {
+    if let Some(idx) = rfind_outside_quotes(s, b" with ") {
         let head = s[..idx].trim();
         let trans = s[idx + 6..].trim();
         if !trans.is_empty() {
@@ -128,7 +150,7 @@ fn split_with_clause(s: &str) -> (&str, Option<String>) {
     (s.trim(), None)
 }
 
-fn strip_inline_comment(s: &str) -> &str {
+pub(crate) fn strip_inline_comment(s: &str) -> &str {
     let bytes = s.as_bytes();
     let mut in_quote: Option<u8> = None;
     let mut escaped = false;
@@ -178,10 +200,13 @@ fn parse_define_character(trimmed: &str) -> Option<BlockKind> {
     let name_src = inner.strip_prefix("_(").map(|x| x.trim_start()).unwrap_or(inner);
     let (display_name, _consumed) = if name_src.starts_with('"') || name_src.starts_with('\'') {
         parse_quoted_string(name_src)?
-    } else if inner.starts_with("None") {
-        (String::new(), 4)
     } else {
-        return None;
+        let after_none = inner.strip_prefix("None")?;
+        if after_none.is_empty() || after_none.starts_with([',', ' ', '\t']) {
+            (String::new(), 4)
+        } else {
+            return None;
+        }
     };
     let color = extract_keyword_string(inner, "color");
     let image_tag = extract_keyword_string(inner, "image");
@@ -302,7 +327,7 @@ fn parse_dialogue(trimmed: &str) -> Option<BlockKind> {
         "if", "elif", "else", "while", "for", "return", "define", "default", "image", "play",
         "stop", "queue", "scene", "show", "hide", "label", "jump", "call", "menu", "python",
         "init", "screen", "transform", "style", "text", "textbutton", "add", "use", "window",
-        "pause", "voice", "$", "import", "from", "class", "def", "pass", "renpy",
+        "pause", "voice", "with", "$", "import", "from", "class", "def", "pass", "renpy",
     ];
     if KEYWORDS.contains(&speaker) || speaker.ends_with(':') || speaker.contains('=') {
         return None;
@@ -310,12 +335,12 @@ fn parse_dialogue(trimmed: &str) -> Option<BlockKind> {
     if !speaker
         .chars()
         .next()
-        .map(|c| c.is_ascii_alphabetic() || c == '_')
+        .map(|c| c.is_alphabetic() || c == '_')
         .unwrap_or(false)
     {
         return None;
     }
-    if !speaker.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    if !speaker.chars().all(|c| c.is_alphanumeric() || c == '_') {
         return None;
     }
     let attrs: Vec<String> = prefix_tokens[1..]
@@ -378,8 +403,8 @@ fn parse_single_statement(trimmed: &str) -> BlockKind {
     if let Some(rest) = no_comment.strip_prefix("show ") {
         if !rest.starts_with("screen ") && !rest.starts_with("text ") && !rest.ends_with(':') {
             let (body, transition) = split_with_clause(rest);
-            let (spec, position) = if let Some((s, p)) = body.rsplit_once(" at ") {
-                (s.trim(), Some(p.trim().to_string()))
+            let (spec, position) = if let Some(idx) = rfind_outside_quotes(body, b" at ") {
+                (body[..idx].trim(), Some(body[idx + 4..].trim().to_string()))
             } else {
                 (body.trim(), None)
             };
@@ -498,11 +523,9 @@ fn parse_menu_block(lines: &[&str], start_idx: usize, menu_indent: usize) -> (Sc
             if (trimmed.starts_with('"') || trimmed.starts_with('\'')) && trimmed.ends_with(':') {
                 if let Some((text, consumed)) = parse_quoted_string(trimmed) {
                     let after = trimmed[consumed..].trim();
-                    let condition = if let Some(rest) = after.strip_prefix("if ") {
-                        Some(rest.strip_suffix(':').unwrap_or(rest).trim().to_string())
-                    } else {
-                        None
-                    };
+                    let condition = after
+                        .strip_prefix("if ")
+                        .map(|rest| rest.strip_suffix(':').unwrap_or(rest).trim().to_string());
                     let mut c_end = j;
                     let mut jump_target = None;
                     let mut call_target = None;
@@ -563,6 +586,7 @@ fn parse_menu_block(lines: &[&str], start_idx: usize, menu_indent: usize) -> (Sc
 }
 
 pub fn parse_script(source: &str) -> Vec<ScriptBlock> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let (lines, _nl, _ewn) = split_lines_preserve(source);
     let mut blocks = Vec::new();
     let mut i = 0usize;
@@ -570,6 +594,7 @@ pub fn parse_script(source: &str) -> Vec<ScriptBlock> {
     while i < lines.len() {
         let line = lines[i];
         let trimmed = line.trim();
+        let no_comment = strip_inline_comment(trimmed).trim();
         let ind = leading_spaces(line);
 
         if trimmed.is_empty() {
@@ -578,21 +603,35 @@ pub fn parse_script(source: &str) -> Vec<ScriptBlock> {
         }
 
         // Group indented python / init python / screen / transform / style blocks as a single RawCode block.
-        let is_non_story_block = trimmed == "python:"
-            || (trimmed.starts_with("python ") && trimmed.ends_with(':'))
-            || (trimmed.starts_with("init ") && trimmed.contains("python") && trimmed.ends_with(':'))
-            || (trimmed.starts_with("screen ") && trimmed.ends_with(':'))
-            || (trimmed.starts_with("transform ") && trimmed.ends_with(':'))
-            || (trimmed.starts_with("style ") && trimmed.ends_with(':'));
+        let is_non_story_block = no_comment == "python:"
+            || (no_comment.starts_with("python ") && no_comment.ends_with(':'))
+            || (no_comment.starts_with("init ") && no_comment.contains("python") && no_comment.ends_with(':'))
+            || (no_comment.starts_with("screen ") && no_comment.ends_with(':'))
+            || (no_comment.starts_with("transform ") && no_comment.ends_with(':'))
+            || (no_comment.starts_with("style ") && no_comment.ends_with(':'));
         if is_non_story_block {
             let start = i;
             let mut end = i;
             i += 1;
             while i < lines.len() {
                 let lt = lines[i].trim();
-                if lt.is_empty() {
-                    i += 1;
-                    continue;
+                if lt.is_empty() || lt.starts_with('#') {
+                    let mut look = i + 1;
+                    let mut next_is_inside = false;
+                    while look < lines.len() {
+                        let next_t = lines[look].trim();
+                        if !next_t.is_empty() && !next_t.starts_with('#') {
+                            next_is_inside = leading_spaces(lines[look]) > ind;
+                            break;
+                        }
+                        look += 1;
+                    }
+                    if next_is_inside {
+                        end = i;
+                        i += 1;
+                        continue;
+                    }
+                    break;
                 }
                 if leading_spaces(lines[i]) <= ind {
                     break;
@@ -606,13 +645,13 @@ pub fn parse_script(source: &str) -> Vec<ScriptBlock> {
                 indent: ind,
                 raw_text: lines[start..=end].join("\n"),
                 kind: BlockKind::RawCode {
-                    summary: trimmed.to_string(),
+                    summary: no_comment.to_string(),
                 },
             });
             continue;
         }
 
-        if trimmed == "menu:" || (trimmed.starts_with("menu ") && trimmed.ends_with(':')) {
+        if no_comment == "menu:" || (no_comment.starts_with("menu ") && no_comment.ends_with(':')) {
             let (menu_block, next_i) = parse_menu_block(&lines, i, ind);
             blocks.push(menu_block);
             i = next_i;
@@ -642,7 +681,11 @@ pub fn format_block(kind: &BlockKind, indent: usize) -> String {
             color,
             image_tag,
         } => {
-            let mut args = format!("\"{}\"", escape_renpy_string(display_name));
+            let mut args = if display_name.is_empty() {
+                "None".to_string()
+            } else {
+                format!("\"{}\"", escape_renpy_string(display_name))
+            };
             if let Some(c) = color.as_deref().filter(|s| !s.trim().is_empty()) {
                 args.push_str(&format!(", color=\"{}\"", escape_renpy_string(c.trim())));
             }
@@ -762,12 +805,14 @@ pub fn format_block(kind: &BlockKind, indent: usize) -> String {
                     .map(|c| format!(" if {}", c.trim()))
                     .unwrap_or_default();
                 out.push(format!("{child_pad}\"{}\"{cond}:", escape_renpy_string(&ch.text)));
-                if let Some(call_t) = ch.call_target.as_deref().filter(|v| !v.trim().is_empty()) {
-                    out.push(format!("{body_pad}call {}", call_t.trim()));
+                let call_opt = ch.call_target.as_deref().map(str::trim).filter(|v| !v.is_empty());
+                let jump_opt = ch.jump_target.as_deref().map(str::trim).filter(|v| !v.is_empty());
+                if let Some(call_t) = call_opt {
+                    out.push(format!("{body_pad}call {call_t}"));
                 }
-                if let Some(jump_t) = ch.jump_target.as_deref().filter(|v| !v.trim().is_empty()) {
-                    out.push(format!("{body_pad}jump {}", jump_t.trim()));
-                } else if ch.call_target.is_none() {
+                if let Some(jump_t) = jump_opt {
+                    out.push(format!("{body_pad}jump {jump_t}"));
+                } else if call_opt.is_none() {
                     out.push(format!("{body_pad}pass"));
                 }
             }
@@ -789,10 +834,7 @@ pub fn patch_block(source: &str, start_line: usize, end_line: usize, replacement
         ));
     }
     let mut owned: Vec<String> = lines.iter().map(|s| (*s).to_string()).collect();
-    let repl_lines: Vec<String> = replacement
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
-        .collect();
+    let repl_lines = split_patch_lines(replacement);
     owned.splice((start_line - 1)..end_line, repl_lines);
     Ok(join_lines(&owned, newline, ends_with_newline))
 }
@@ -801,10 +843,7 @@ pub fn insert_lines_after(source: &str, after_line: usize, text: &str) -> String
     let (lines, newline, ends_with_newline) = split_lines_preserve(source);
     let mut owned: Vec<String> = lines.iter().map(|s| (*s).to_string()).collect();
     let pos = after_line.min(owned.len());
-    let new_lines: Vec<String> = text
-        .split('\n')
-        .map(|l| l.strip_suffix('\r').unwrap_or(l).to_string())
-        .collect();
+    let new_lines = split_patch_lines(text);
     owned.splice(pos..pos, new_lines);
     join_lines(&owned, newline, ends_with_newline || !owned.is_empty())
 }

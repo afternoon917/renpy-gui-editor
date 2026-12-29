@@ -4,6 +4,7 @@ import * as api from "../lib/api";
 import { formatFileSize, slugifyBuildName } from "../lib/projectHelpers";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
+import { saveDraft, useBench } from "../store/workbench";
 import { SilkIcon } from "./SilkIcon";
 import { SectionCard } from "./ui/SectionCard";
 
@@ -69,9 +70,10 @@ export function ProjectHubModal() {
   };
 
   const handleZipSelected = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || busy) return;
     setError(null);
     setBusy(true);
+    const prevStatus = useEditorStore.getState().statusMessage;
     const ok = await importProjectZip(file);
     setBusy(false);
     if (ok) {
@@ -79,14 +81,32 @@ export function ProjectHubModal() {
       setProjectHubOpen(false);
     } else {
       const msg = useEditorStore.getState().statusMessage;
-      setError(msg || "ZIP 프로젝트 가져오기에 실패했습니다.");
+      if (msg && msg !== prevStatus && msg.includes("실패")) {
+        setError(msg);
+      }
     }
   };
 
   const handleExportProjectZip = async (rootPath: string, name: string) => {
+    if (busy) return;
     setError(null);
     setBusy(true);
     try {
+      const editorState = useEditorStore.getState();
+      if (editorState.projectIndex?.root_path === rootPath && editorState.dirty) {
+        const ok = await editorState.saveActiveFile();
+        if (!ok || useEditorStore.getState().dirty) {
+          setError("미저장 스크립트를 저장하지 못해 ZIP 백업을 중단했습니다.");
+          return;
+        }
+      }
+      if (useBench.getState().root === rootPath && useBench.getState().dirty) {
+        const ok = await saveDraft();
+        if (!ok) {
+          setError("미저장 디자인 시안을 저장하지 못해 ZIP 백업을 중단했습니다.");
+          return;
+        }
+      }
       const defaultName = `${slugifyBuildName(name)}-source.zip`;
       const res = await api.exportProjectZipDownload(rootPath, defaultName, false);
       setStatus(`ZIP 백업 완료: ${res.file_count}개 파일 (${formatFileSize(res.size_bytes)})`);
@@ -102,6 +122,7 @@ export function ProjectHubModal() {
   };
 
   const handleDelete = async (rootPath: string, name: string) => {
+    if (busy) return;
     if (!window.confirm(`‘${name}’ 프로젝트를 내장 보관함에서 완전히 삭제할까요?\n(먼저 ZIP 백업을 권장합니다.)`)) {
       return;
     }
@@ -117,15 +138,22 @@ export function ProjectHubModal() {
   };
 
   const handleOpenLocalFolder = async () => {
-    const picked = await api.pickProjectFolder();
-    if (!picked) return;
-    await openProjectPath(picked);
-    setProjectHubOpen(false);
+    if (busy) return;
+    setBusy(true);
+    try {
+      const picked = await api.pickProjectFolder();
+      if (!picked) return;
+      if (await openProjectPath(picked)) {
+        setProjectHubOpen(false);
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-black/45 flex items-center justify-center p-4"
+      className="studio-modal-backdrop z-[90] bg-black/45 flex items-center justify-center p-4"
       onClick={() => {
         if (!busy) setProjectHubOpen(false);
       }}
@@ -135,7 +163,7 @@ export function ProjectHubModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="project-hub-title"
-        className="window w-full max-w-[760px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+        className="window w-full max-w-[760px] max-h-[calc(88dvh/var(--ui-css-zoom,1))] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="title-bar shrink-0">
@@ -197,7 +225,12 @@ export function ProjectHubModal() {
               disabled={busy}
               className="win98-btn-compact"
               onClick={() => {
-                void openSample().then(() => setProjectHubOpen(false));
+                if (busy) return;
+                setBusy(true);
+                void openSample().then((ok) => {
+                  setBusy(false);
+                  if (ok) setProjectHubOpen(false);
+                });
               }}
             >
               <SilkIcon name="book_open" size={13} />
@@ -284,7 +317,12 @@ export function ProjectHubModal() {
                           disabled={busy}
                           className="win98-btn-compact win98-btn-primary"
                           onClick={() => {
-                            void openProjectPath(item.root_path).then(() => setProjectHubOpen(false));
+                            if (busy) return;
+                            setBusy(true);
+                            void openProjectPath(item.root_path).then((ok) => {
+                              setBusy(false);
+                              if (ok) setProjectHubOpen(false);
+                            });
                           }}
                         >
                           열기

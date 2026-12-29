@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { autocompletion } from "@codemirror/autocomplete";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, indentWithTab } from "@codemirror/commands";
 import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -100,6 +100,8 @@ export function GuiCssEditor({
   const viewRef = useRef<EditorView | null>(null);
   const themeCompRef = useRef(new Compartment());
   const readOnlyCompRef = useRef(new Compartment());
+  const syncingRef = useRef(false);
+  const tabFocusModeRef = useRef(false);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
@@ -111,7 +113,6 @@ export function GuiCssEditor({
         lineNumbers(),
         highlightActiveLine(),
         highlightSelectionMatches(),
-        history(),
         search({ top: true }),
         indentUnit.of("  "),
         guiCssLanguage,
@@ -121,8 +122,48 @@ export function GuiCssEditor({
           syntaxHighlighting(isDark ? darkCssHighlight : lightCssHighlight),
         ]),
         readOnlyCompRef.current.of(EditorState.readOnly.of(readOnly)),
-        keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
+        keymap.of([
+          {
+            key: "Mod-z",
+            run: () => {
+              useEditorStore.getState().undo();
+              return true;
+            },
+          },
+          {
+            key: "Mod-y",
+            run: () => {
+              useEditorStore.getState().redo();
+              return true;
+            },
+          },
+          {
+            key: "Mod-Shift-z",
+            run: () => {
+              useEditorStore.getState().redo();
+              return true;
+            },
+          },
+          {
+            key: "Mod-m",
+            run: () => {
+              tabFocusModeRef.current = !tabFocusModeRef.current;
+              useEditorStore.getState().setStatus(
+                tabFocusModeRef.current ? "Tab 키로 다음 영역 이동 모드" : "Tab 키로 들여쓰기 모드",
+              );
+              return true;
+            },
+          },
+          {
+            key: "Tab",
+            run: (view) => (tabFocusModeRef.current ? false : indentWithTab.run!(view)),
+            shift: (view) => (tabFocusModeRef.current ? false : indentWithTab.shift!(view)),
+          },
+          ...searchKeymap.filter((b) => b.key !== "Mod-g" && b.key !== "Mod-Shift-l"),
+          ...defaultKeymap,
+        ]),
         EditorView.updateListener.of((u) => {
+          if (syncingRef.current) return;
           if (u.docChanged) {
             onChangeRef.current(u.state.doc.toString());
           }
@@ -163,9 +204,14 @@ export function GuiCssEditor({
     if (!view) return;
     const cur = view.state.doc.toString();
     if (cur === value) return;
+    const prevSel = view.state.selection.main;
+    const clamp = (p: number) => Math.max(0, Math.min(p, value.length));
+    syncingRef.current = true;
     view.dispatch({
       changes: { from: 0, to: cur.length, insert: value },
+      selection: { anchor: clamp(prevSel.anchor), head: clamp(prevSel.head) },
     });
+    syncingRef.current = false;
   }, [value]);
 
   // Scroll to matching selector when user clicks a component on the 16:9 stage.

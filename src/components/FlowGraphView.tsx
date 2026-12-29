@@ -234,7 +234,9 @@ function FlowGraphInner() {
     return { nodes: rfNodes, edges: rfEdges };
   }, [graph, isDark]);
 
-  const activeEdge = edges.find((e) => e.id === (hoveredEdgeId ?? selectedEdgeId)) ?? null;
+  const activeEdge = edges.find((e) => e.id === (selectedEdgeId ?? hoveredEdgeId)) ?? null;
+  const activeNode =
+    !activeEdge && selected ? graph?.nodes.find((n) => n.id === selected) ?? null : null;
   const edgeKindBadge = (d: FlowEdgeData) => {
     if (d.broken) return "깨진 점프";
     if (d.kind === "menu") return "선택지";
@@ -243,12 +245,22 @@ function FlowGraphInner() {
     return "jump";
   };
 
+  useEffect(() => {
+    if (!graph || !prevProjectRef.current) return;
+    if (!viewports.has(prevProjectRef.current)) {
+      const id = window.requestAnimationFrame(() => void fitView({ duration: 150 }));
+      return () => window.cancelAnimationFrame(id);
+    }
+  }, [graph, fitView]);
+
   const matches = nodes.filter(n => n.data.label_name.toLowerCase().includes(query.trim().toLowerCase()));
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e) || isTextInputElement(e.target)) return;
-    if (e.key === "Escape" && selectedEdgeId) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape" && (selectedEdgeId || selection)) {
       e.preventDefault();
       setSelectedEdgeId(null);
+      setSelection(undefined);
       return;
     }
     if (e.key === "Enter" && selectedEdgeId) {
@@ -351,6 +363,7 @@ function FlowGraphInner() {
           onPaneClick={() => {
             setSelection(undefined);
             setSelectedEdgeId(null);
+            setHoveredEdgeId(null);
           }}
           onNodeClick={(_e, node) => {
             setSelection(node.id);
@@ -444,7 +457,7 @@ function FlowGraphInner() {
           <div
             role="status"
             aria-label="선택된 연결 상세"
-            className="absolute bottom-2.5 left-2.5 z-30 ui-hud-pill max-w-[calc(100%-185px)] px-2.5 py-1.5 flex items-center gap-2 text-[11px]"
+            className="absolute bottom-2.5 left-2.5 z-30 ui-hud-pill max-w-[min(380px,calc(100%-185px))] px-2.5 py-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]"
           >
             <span
               className={`ui-status-pill !py-0 !min-h-[18px] text-[10px] shrink-0 ${
@@ -454,7 +467,7 @@ function FlowGraphInner() {
               {edgeKindBadge(activeEdge.data)}
             </span>
             {activeEdge.data.fullLabel && (
-              <span className="font-semibold text-[var(--ui-text)] truncate" title={activeEdge.data.fullLabel}>
+              <span className="font-semibold text-[var(--ui-text)] whitespace-normal break-words" title={activeEdge.data.fullLabel}>
                 “{activeEdge.data.fullLabel}”
               </span>
             )}
@@ -471,6 +484,51 @@ function FlowGraphInner() {
                 이동
               </button>
             )}
+            {selectedEdgeId && (
+              <button
+                type="button"
+                aria-label="연결 고정 해제"
+                title="고정 해제 (Esc)"
+                className="win98-btn-compact !min-h-[20px] !min-w-[20px] !px-1 text-[10px] shrink-0"
+                onClick={() => {
+                  setSelectedEdgeId(null);
+                  setHoveredEdgeId(null);
+                }}
+              >
+                ×
+              </button>
+            )}
+          </div>
+        )}
+        {activeNode && (
+          <div
+            role="status"
+            aria-label="선택된 라벨 상세"
+            className="absolute bottom-2.5 left-2.5 z-30 ui-hud-pill max-w-[min(360px,calc(100%-185px))] px-2.5 py-1.5 flex items-center gap-2 text-[11px]"
+          >
+            <SilkIcon name={activeNode.missing ? "exclamation" : activeNode.is_ending ? "flag_red" : "flag_purple"} size={12} />
+            <span className="font-mono font-semibold text-[var(--ui-text)] truncate">{activeNode.label_name}</span>
+            <span className="font-mono text-[10px] ui-muted shrink-0">
+              {activeNode.file}:{activeNode.line}
+            </span>
+            {!activeNode.missing && (
+              <button
+                type="button"
+                className="win98-btn-compact !min-h-[20px] !px-2 text-[10px] shrink-0"
+                onClick={() => void openFile(activeNode.file, activeNode.line)}
+              >
+                이동
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="라벨 선택 해제"
+              title="선택 해제 (Esc)"
+              className="win98-btn-compact !min-h-[20px] !min-w-[20px] !px-1 text-[10px] shrink-0"
+              onClick={() => setSelection(undefined)}
+            >
+              ×
+            </button>
           </div>
         )}
       </div>

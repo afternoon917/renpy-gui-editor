@@ -383,6 +383,17 @@ export function AssetBrowserGrid({
                         >
                           이동
                         </button>
+                        <button
+                          type="button"
+                          aria-label={`${base} 폴더 이동 메뉴`}
+                          className="touch-only-action win98-btn-compact !min-h-[22px] !min-w-[24px] !px-1 text-[10.5px]"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onRequestMove("image", img.rel_path);
+                          }}
+                        >
+                          ⋯
+                        </button>
                       </div>
                     </div>
                   </article>
@@ -438,6 +449,17 @@ export function AssetBrowserGrid({
                         onClick={() => onRequestMove("audio", aud.rel_path)}
                       >
                         이동
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${base} 폴더 이동 메뉴`}
+                        className="touch-only-action win98-btn-compact !min-h-[24px] !min-w-[24px] !px-1 text-[10.5px]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRequestMove("audio", aud.rel_path);
+                        }}
+                      >
+                        ⋯
                       </button>
                     </div>
                   </article>

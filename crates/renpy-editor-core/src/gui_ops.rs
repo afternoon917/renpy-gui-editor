@@ -113,17 +113,21 @@ pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     if bytes.is_empty() {
         return Ok(Vec::new());
     }
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return Err("Base64 데이터 길이가 올바르지 않습니다.".to_string());
     }
 
-    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
-    for chunk in bytes.chunks_exact(4) {
+    let chunks = bytes.as_chunks::<4>().0;
+    let mut out = Vec::with_capacity(chunks.len() * 3);
+    for (idx, chunk) in chunks.iter().enumerate() {
         let a = base64_val(chunk[0]).ok_or_else(|| "잘못된 Base64 문자가 포함되어 있습니다.".to_string())?;
         let b = base64_val(chunk[1]).ok_or_else(|| "잘못된 Base64 문자가 포함되어 있습니다.".to_string())?;
         let c_pad = chunk[2] == b'=';
         let d_pad = chunk[3] == b'=';
 
+        if (c_pad || d_pad) && idx + 1 != chunks.len() {
+            return Err("잘못된 Base64 패딩 위치입니다.".to_string());
+        }
         if c_pad && !d_pad {
             return Err("잘못된 Base64 패딩입니다.".to_string());
         }
@@ -282,6 +286,9 @@ pub fn apply_project_gui_design(
     if req.patch_gui_rpy {
         for entry in &req.gui_rpy_defines {
             validate_define_key(&entry.key)?;
+            if entry.rhs.contains('\n') || entry.rhs.contains('\r') {
+                return Err(format!("gui.rpy 변수 값에 줄바꿈을 포함할 수 없습니다: {}", entry.key));
+            }
         }
     }
 
@@ -346,8 +353,18 @@ pub fn apply_project_gui_design(
         let mut manifest: GuiBackupManifest = serde_json::from_str(&raw)
             .map_err(|e| format!("백업 목록 형식 오류: {e}"))?;
         let mut changed = false;
+        let path_matches = |list: &[String], candidate: &str| {
+            #[cfg(windows)]
+            {
+                list.iter().any(|p| p.eq_ignore_ascii_case(candidate))
+            }
+            #[cfg(not(windows))]
+            {
+                list.iter().any(|p| p == candidate)
+            }
+        };
         for (rel, _) in &decoded_pngs {
-            if manifest.backed_up_pngs.contains(rel) || manifest.created_pngs.contains(rel) {
+            if path_matches(&manifest.backed_up_pngs, rel) || path_matches(&manifest.created_pngs, rel) {
                 continue;
             }
             let src = game_dir.join(rel);

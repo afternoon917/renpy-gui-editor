@@ -1,6 +1,8 @@
 import {boxTop,position,type DragKind} from "../lib/guiPosition";
 import { type CSSProperties, useMemo, useEffect, useRef, useState } from "react";
 import { assetUrl, downloadBlobOrSave } from "../lib/api";
+import { isImeComposing } from "../lib/a11y";
+import { getCssZoomFactor } from "../lib/uiScale";
 import {
   backgroundToCss,
   computeContrastRatio,
@@ -203,17 +205,26 @@ export function GuiStagePreview({
       }
     });
     ro.observe(el);
-    setStageWidthPx(el.getBoundingClientRect().width || 720);
+    setStageWidthPx(el.clientWidth || 720);
     return () => ro.disconnect();
   }, [screen]);
 
-  // Regenerate 21+ PNGs when viewing asset sheet
+  const visualRenderKey = useMemo(() => {
+    const strippedOverrides = Object.fromEntries(
+      Object.entries(spec.slotOverrides).map(([k, v]) => [k, { ...v, borders: undefined }]),
+    );
+    return JSON.stringify({ ...spec, slotOverrides: strippedOverrides });
+  }, [spec]);
+  const latestSpecRef = useRef(spec);
+  latestSpecRef.current = spec;
+
+  // Regenerate 21+ PNGs when viewing asset sheet (border-only edits update guides without full re-render)
   useEffect(() => {
     if (screen !== "assets") return;
     let alive = true;
     setRenderingAssets(true);
     const t = window.setTimeout(() => {
-      void renderAllGuiSkinPngs(spec)
+      void renderAllGuiSkinPngs(latestSpecRef.current)
         .then((list) => {
           if (alive) setAssets(list);
         })
@@ -226,7 +237,7 @@ export function GuiStagePreview({
       alive = false;
       window.clearTimeout(t);
     };
-  }, [spec, screen]);
+  }, [visualRenderKey, screen]);
 
   function cancel(){
     dragStateRef.current=null;panStart.current=null;adjust.current=null;preview(null);setDragInfo(null)
@@ -240,7 +251,10 @@ export function GuiStagePreview({
 
   },[screen,dragEnabled])
   useEffect(()=>{
-    const esc=(e:KeyboardEvent)=>{if(e.key==="Escape")cancel()}
+    const esc=(e:KeyboardEvent)=>{
+      if(isImeComposing(e))return
+      if(e.key==="Escape")cancel()
+    }
     window.addEventListener("keydown",esc)
     return ()=>window.removeEventListener("keydown",esc)
   },[])
@@ -256,9 +270,10 @@ export function GuiStagePreview({
   }
   const onStagePointerMove=(e:React.PointerEvent<HTMLDivElement>)=>{
     const rect=e.currentTarget.getBoundingClientRect()
+    const z=getCssZoomFactor()
     if(panStart.current){
-      const x=rect.width*(1-1/zoom)/2,y=rect.height*(1-1/zoom)/2
-      setPan({x:Math.min(x,Math.max(-x,e.clientX-panStart.current.x)),y:Math.min(y,Math.max(-y,e.clientY-panStart.current.y))});return
+      const x=(rect.width/z)*(1-1/zoom)/2,y=(rect.height/z)*(1-1/zoom)/2
+      setPan({x:Math.min(x,Math.max(-x,e.clientX/z-panStart.current.x)),y:Math.min(y,Math.max(-y,e.clientY/z-panStart.current.y))});return
     }
     const ds=dragStateRef.current
     if(!ds||!dragEnabled)return
@@ -464,7 +479,7 @@ export function GuiStagePreview({
               imageWidth={activeSliceAsset.width}
               imageHeight={activeSliceAsset.height}
               borders={activeSliceAsset.borders}
-              onChange={(next) => {
+              onChange={(next, continuing) => {
                 const sid = activeSliceAsset.slotId!;
                 onUpdateSpec((prev) => ({
                   ...prev,
@@ -476,7 +491,7 @@ export function GuiStagePreview({
                       borders: next,
                     },
                   },
-                }));
+                }), continuing);
               }}
               onResetAuto={() => {
                 const sid = activeSliceAsset.slotId!;
@@ -494,46 +509,58 @@ export function GuiStagePreview({
           <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2">
             {assets.map((asset) => {
               const isSelected = asset.slotId && asset.slotId === slicingSlot;
-              const [bl, bt, br, bb] = asset.borders ?? [0, 0, 0, 0];
+              const liveBorders = asset.slotId && asset.borders ? getEffectiveSlotBorders(spec, asset.slotId) : asset.borders;
+              const [bl, bt, br, bb] = liveBorders ?? [0, 0, 0, 0];
+              const canSlice = Boolean(asset.slotId && asset.borders);
               return (
                 <div
                   key={asset.relPath}
-                  role={asset.slotId && asset.borders ? "button" : undefined}
-                  tabIndex={asset.slotId && asset.borders ? 0 : undefined}
-                  onKeyDown={e => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      e.currentTarget.click();
-                    }
-                  }}
-                  onClick={() => {
-                    if (!asset.slotId || !asset.borders) return;
-                    setSlicingSlot(asset.slotId);
-                    sheet.current?.scrollTo(0, 0);
-                  }}
                   className={`win98-inset p-2 space-y-1.5 bg-[var(--ui-surface)] ${
-                    asset.slotId && asset.borders ? "cursor-pointer" : ""
-                  } ${isSelected ? "ring-2 ring-[var(--ui-accent)]" : ""}`}
+                    isSelected ? "ring-2 ring-[var(--ui-accent)]" : ""
+                  }`}
                 >
-                  <div
-                    className="relative h-[68px] flex items-center justify-center overflow-hidden border border-[var(--ui-border)]"
-                    style={{
-                      backgroundImage:
-                        "linear-gradient(45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.2) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.2) 75%)",
-                      backgroundSize: "12px 12px",
-                      backgroundPosition: "0 0, 0 6px, 6px -6px, -6px 0",
-                    }}
-                  >
-                    <img src={asset.dataUrl} alt={asset.relPath} className="max-w-full max-h-full object-contain" />
-                    {showAssetGuides && asset.borders && (
-                      <div className="absolute inset-0 pointer-events-none">
-                        <span className="absolute inset-y-0 border-l border-dashed border-pink-400" style={{ left: `${(bl / asset.width) * 100}%` }} />
-                        <span className="absolute inset-y-0 border-l border-dashed border-pink-400" style={{ right: `${(br / asset.width) * 100}%` }} />
-                        <span className="absolute inset-x-0 border-t border-dashed border-cyan-300" style={{ top: `${(bt / asset.height) * 100}%` }} />
-                        <span className="absolute inset-x-0 border-t border-dashed border-cyan-300" style={{ bottom: `${(bb / asset.height) * 100}%` }} />
+                  {canSlice ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSlicingSlot(asset.slotId!);
+                        sheet.current?.scrollTo(0, 0);
+                      }}
+                      className="win98-plain-btn w-full text-left space-y-1.5 cursor-pointer block"
+                    >
+                      <div
+                        className="relative h-[68px] flex items-center justify-center overflow-hidden border border-[var(--ui-border)]"
+                        style={{
+                          backgroundImage:
+                            "linear-gradient(45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.2) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.2) 75%)",
+                          backgroundSize: "12px 12px",
+                          backgroundPosition: "0 0, 0 6px, 6px -6px, -6px 0",
+                        }}
+                      >
+                        <img src={asset.dataUrl} alt={asset.relPath} className="max-w-full max-h-full object-contain" />
+                        {showAssetGuides && liveBorders && (
+                          <div className="absolute inset-0 pointer-events-none">
+                            <span className="absolute inset-y-0 border-l border-dashed border-pink-400" style={{ left: `${(bl / asset.width) * 100}%` }} />
+                            <span className="absolute inset-y-0 border-l border-dashed border-pink-400" style={{ right: `${(br / asset.width) * 100}%` }} />
+                            <span className="absolute inset-x-0 border-t border-dashed border-cyan-300" style={{ top: `${(bt / asset.height) * 100}%` }} />
+                            <span className="absolute inset-x-0 border-t border-dashed border-cyan-300" style={{ bottom: `${(bb / asset.height) * 100}%` }} />
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
+                    </button>
+                  ) : (
+                    <div
+                      className="relative h-[68px] flex items-center justify-center overflow-hidden border border-[var(--ui-border)]"
+                      style={{
+                        backgroundImage:
+                          "linear-gradient(45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(-45deg, rgba(148,163,184,0.2) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(148,163,184,0.2) 75%), linear-gradient(-45deg, transparent 75%, rgba(148,163,184,0.2) 75%)",
+                        backgroundSize: "12px 12px",
+                        backgroundPosition: "0 0, 0 6px, 6px -6px, -6px 0",
+                      }}
+                    >
+                      <img src={asset.dataUrl} alt={asset.relPath} className="max-w-full max-h-full object-contain" />
+                    </div>
+                  )}
                   <div className="flex items-start justify-between gap-1 text-[10px]">
                     <div className="min-w-0">
                       <div className="font-semibold truncate">{asset.label}</div>
@@ -670,10 +697,10 @@ export function GuiStagePreview({
               aria-label="게임 화면"
               data-select={dragEnabled&&!["quick","slots","colors"].includes(section)?selected:""}
               onPointerDown={e=>{
-                if(zoom>1){panStart.current={x:e.clientX-pan.x,y:e.clientY-pan.y};e.target instanceof Element&&e.target.setPointerCapture(e.pointerId)}
+                if(zoom>1){const z=getCssZoomFactor();panStart.current={x:e.clientX/z-pan.x,y:e.clientY/z-pan.y};e.target instanceof Element&&e.target.setPointerCapture(e.pointerId)}
               }}
               onKeyDown={e=>{
-                if(!dragEnabled||["quick","slots","colors"].includes(section)||!e.key.startsWith("Arrow")||e.ctrlKey||e.altKey)return
+                if(isImeComposing(e)||!dragEnabled||["quick","slots","colors"].includes(section)||!e.key.startsWith("Arrow")||e.ctrlKey||e.metaKey||e.altKey)return
                 e.preventDefault();e.stopPropagation()
                 const step=e.shiftKey?10:1
                 const result=position(base,selected,e.key==="ArrowLeft"?-step:e.key==="ArrowRight"?step:0,e.key==="ArrowUp"?-step:e.key==="ArrowDown"?step:0)

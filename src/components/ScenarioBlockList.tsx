@@ -254,21 +254,22 @@ export function ScenarioBlockList() {
 
   useEffect(() => {
     if (focusRequest?.target !== "blocks") return;
-    const targetIdx = selectedBlockIndex ?? 0;
+    const targetIdx = useEditorStore.getState().selectedBlockIndex ?? 0;
     const el = listRef.current?.querySelector<HTMLElement>(`[data-block-idx="${targetIdx}"]`);
     el?.focus();
-  }, [focusRequest, selectedBlockIndex]);
+    useUiOverlayStore.getState().clearFocusRequest();
+  }, [focusRequest]);
 
   const currentBlock = selectedBlockIndex !== null ? blocks[selectedBlockIndex] : undefined;
   const insertAfter = currentBlock?.end_line ?? cursorLine;
   const insertIndent = currentBlock?.kind.type === "label" ? currentBlock.indent + 4 : (currentBlock?.indent ?? 4);
 
   const quickInsert = async (kind: BlockKind, indentOverride?: number) => {
-    await applyEdit(
+    const ok = await applyEdit(
       { op: "insert_kind_after", after_line: insertAfter, indent: indentOverride ?? insertIndent, kind },
       insertAfter + 1,
     );
-    announce("새 블록이 삽입되었습니다");
+    if (ok) announce("새 블록이 삽입되었습니다");
   };
 
   const firstBg = projectIndex?.images.find((i) => !i.is_gui && i.tag === "bg")?.spec ?? "bg lecturehall";
@@ -282,8 +283,9 @@ export function ScenarioBlockList() {
     void applyEdit(
       { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: prev.start_line - 1 },
       prev.start_line,
-    );
-    announce("블록을 위로 이동했습니다");
+    ).then((ok) => {
+      if (ok) announce("블록을 위로 이동했습니다");
+    });
   };
 
   const moveBlockDown = (idx: number) => {
@@ -298,8 +300,9 @@ export function ScenarioBlockList() {
     void applyEdit(
       { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: next.end_line },
       next.start_line,
-    );
-    announce("블록을 아래로 이동했습니다");
+    ).then((ok) => {
+      if (ok) announce("블록을 아래로 이동했습니다");
+    });
   };
 
   const duplicateBlock = (idx: number) => {
@@ -308,8 +311,9 @@ export function ScenarioBlockList() {
     void applyEdit(
       { op: "insert_after", after_line: block.end_line, text: block.raw_text },
       block.end_line + 1,
-    );
-    announce("블록이 복제되었습니다");
+    ).then((ok) => {
+      if (ok) announce("블록이 복제되었습니다");
+    });
   };
 
   const deleteBlock = (idx: number) => {
@@ -318,8 +322,9 @@ export function ScenarioBlockList() {
     void applyEdit(
       { op: "delete", start_line: block.start_line, end_line: block.end_line },
       Math.max(1, block.start_line - 1),
-    );
-    announce("블록이 삭제되었습니다 (Ctrl+Z로 되돌리기)");
+    ).then((ok) => {
+      if (ok) announce("블록이 삭제되었습니다 (Ctrl+Z로 되돌리기)");
+    });
   };
 
   const focusInspectorFor = (idx: number) => {

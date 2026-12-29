@@ -38,6 +38,7 @@ export async function applyUiScale(scale: number): Promise<void> {
       const { getCurrentWebview } = await import("@tauri-apps/api/webview");
       await getCurrentWebview().setZoom(clamped);
       document.documentElement.style.zoom = "";
+      document.documentElement.style.setProperty("--ui-css-zoom", "1");
       return;
     } catch {
       // Fallback to CSS zoom if WebView zoom is unavailable
@@ -45,4 +46,5 @@ export async function applyUiScale(scale: number): Promise<void> {
   }
 
   document.documentElement.style.zoom = clamped === 1 ? "" : String(clamped);
+  document.documentElement.style.setProperty("--ui-css-zoom", clamped === 1 ? "1" : String(clamped));
 }

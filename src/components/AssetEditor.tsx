@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useBench, updateDraft } from "../store/workbench";
+import { useBench, setMediaHistory, updateDraft } from "../store/workbench";
 import type { ImageEdit } from "../lib/imageEdit";
 import type { AudioEditSpec } from "../lib/assetEdit";
 import { assetUrl, isTauri } from "../lib/api";
@@ -104,15 +104,29 @@ export function useEdits<T extends ImageEdit | AudioEditSpec>(initial: T) {
   const drag = useRef<null | boolean>(null);
   const value = list[pos];
   const original = useRef(initial);
+  const isDefaultValue = JSON.stringify(value) === JSON.stringify(original.current);
+
   useEffect(() => {
     const { current } = useBench.getState();
     if (!current || current.data.kind === "gui") return;
     if (!current.data.settings) {
-      const loaded={ ...current, data: { ...current.data, settings: value } }
-      useBench.setState({ current:loaded });
-    } else if (JSON.stringify(current.data.settings) !== JSON.stringify(value))
-      updateDraft({ ...current.data, settings: value });
-  }, [value]);
+      const loaded = { ...current, data: { ...current.data, settings: value } };
+      useBench.setState({ current: loaded });
+    } else if (JSON.stringify(current.data.settings) !== JSON.stringify(value)) {
+      updateDraft({ ...current.data, settings: value }, isDefaultValue);
+    }
+  }, [value, isDefaultValue]);
+
+  useEffect(() => {
+    setMediaHistory({
+      canUndo: pos > 0,
+      canRedo: pos < list.length - 1,
+      undo: () => setPos((p) => Math.max(0, p - 1)),
+      redo: () => setPos((p) => Math.min(list.length - 1, p + 1)),
+    });
+    return () => setMediaHistory(null);
+  }, [pos, list.length]);
+
   function change(patch: Partial<T>) {
     const replace = drag.current === true;
     const next = [...list.slice(0, pos + (replace ? 0 : 1)), { ...value, ...patch }].slice(-51);
@@ -120,19 +134,18 @@ export function useEdits<T extends ImageEdit | AudioEditSpec>(initial: T) {
     setPos(next.length - 1);
     if (drag.current !== null) drag.current = true;
   }
+  const clearDrag = () => {
+    drag.current = null;
+  };
   const gesture = {
     onPointerDownCapture: () => {
       drag.current = false;
+      window.addEventListener("pointerup", clearDrag, { once: true });
+      window.addEventListener("pointercancel", clearDrag, { once: true });
     },
-    onPointerUpCapture: () => {
-      drag.current = null;
-    },
-    onPointerCancelCapture: () => {
-      drag.current = null;
-    },
-    onKeyDownCapture: () => {
-      drag.current = null;
-    },
+    onPointerUpCapture: clearDrag,
+    onPointerCancelCapture: clearDrag,
+    onKeyDownCapture: clearDrag,
   };
   const history = (
     <>

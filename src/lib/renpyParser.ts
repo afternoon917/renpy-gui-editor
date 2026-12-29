@@ -32,11 +32,19 @@ function leadingSpaces(line: string): number {
 }
 
 function splitLinesPreserve(source: string): { lines: string[]; newline: string; endsWithNewline: boolean } {
+  if (source.length === 0) {
+    return { lines: [], newline: "\n", endsWithNewline: false };
+  }
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const endsWithNewline = source.endsWith("\n");
   const lines = source.split("\n").map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
   if (endsWithNewline) lines.pop();
   return { lines, newline, endsWithNewline };
+}
+
+function splitPatchLines(text: string): string[] {
+  const trimmed = text.endsWith("\r\n") ? text.slice(0, -2) : text.endsWith("\n") ? text.slice(0, -1) : text;
+  return trimmed.split("\n").map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
 }
 
 function joinLines(lines: string[], newline: string, endsWithNewline: boolean): string {
@@ -98,10 +106,10 @@ function stripInlineComment(s: string): string {
   return s.trimEnd();
 }
 
-function splitWithClause(s: string): [string, string | null] {
+function rfindOutsideQuotes(s: string, needle: string): number {
   let quote: string | null = null;
   let escaped = false;
-  let lastWith = -1;
+  let found = -1;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
     if (escaped) {
@@ -114,11 +122,16 @@ function splitWithClause(s: string): [string, string | null] {
       continue;
     }
     if (ch === '"' || ch === "'") quote = ch;
-    else if (s.startsWith(" with ", i)) {
-      lastWith = i;
-      i += 5;
+    else if (s.startsWith(needle, i)) {
+      found = i;
+      i += needle.length - 1;
     }
   }
+  return found;
+}
+
+function splitWithClause(s: string): [string, string | null] {
+  const lastWith = rfindOutsideQuotes(s, " with ");
   if (lastWith >= 0) {
     const trans = s.slice(lastWith + 6).trim();
     if (trans) return [s.slice(0, lastWith).trim(), trans];
@@ -127,8 +140,10 @@ function splitWithClause(s: string): [string, string | null] {
 }
 
 function extractKeywordString(args: string, key: string): string | null {
-  const m = args.match(new RegExp(`${key}\\s*=\\s*(['"])(.*?)\\1`));
-  return m ? m[2] : null;
+  const m = args.match(new RegExp(`\\b${key}\\s*=\\s*(['"])((?:\\\\.|[^\\\\])*?)\\1`));
+  if (!m) return null;
+  const parsed = parseQuotedString(m[1] + m[2] + m[1]);
+  return parsed ? parsed.value : m[2];
 }
 
 export function normalizeSpec(s: string): string {
@@ -136,7 +151,7 @@ export function normalizeSpec(s: string): string {
 }
 
 export function deriveImageSpec(relPath: string): { spec: string; tag: string; attrs: string[] } {
-  const stripped = relPath.startsWith("images/") ? relPath.slice(7) : relPath;
+  const stripped = relPath.slice(0, 7).toLowerCase() === "images/" ? relPath.slice(7) : relPath;
   const dot = stripped.lastIndexOf(".");
   const noExt = dot >= 0 ? stripped.slice(0, dot) : stripped;
   const parts = noExt.normalize("NFC").toLowerCase().replace(/[/_-]+/g, " ").split(/\s+/).filter(Boolean);
@@ -156,10 +171,14 @@ function parseDialogue(noComment: string): Extract<BlockKind, { type: "dialogue"
     if (qIdx > 0) {
       const prefix = body.slice(0, qIdx).trim().split(/\s+/);
       const speaker = prefix[0];
-      if (!KEYWORDS.has(speaker) && /^[A-Za-z_][A-Za-z0-9_]*$/.test(speaker)) {
+      if (!KEYWORDS.has(speaker) && !speaker.endsWith(":") && !speaker.includes("=") && /^[\p{L}_][\p{L}\p{N}_]*$/u.test(speaker)) {
         const q = parseQuotedString(body.slice(qIdx));
         if (q && body.slice(qIdx + q.consumed).trim() === "") {
-          const attrs = prefix.slice(1).filter((t) => !t.startsWith("("));
+          const attrs: string[] = [];
+          for (const t of prefix.slice(1)) {
+            if (t.startsWith("(")) break;
+            attrs.push(t);
+          }
           return { type: "dialogue", speaker, attrs, text: q.value, transition };
         }
       }
@@ -185,12 +204,18 @@ function parseSingle(trimmed: string): BlockKind {
       if (varName && !varName.includes(".") && !varName.includes(" ") && rhs.startsWith("Character(") && rhs.endsWith(")")) {
         const inner = rhs.slice(10, -1).trim();
         const nameSrc = inner.startsWith("_(") ? inner.slice(2).trimStart() : inner;
-        const parsed = parseQuotedString(nameSrc);
-        if (parsed) {
+        let displayName: string | null = null;
+        if (nameSrc.startsWith('"') || nameSrc.startsWith("'")) {
+          const parsed = parseQuotedString(nameSrc);
+          if (parsed) displayName = parsed.value;
+        } else if (inner.startsWith("None") && (inner.length === 4 || /[, \t]/.test(inner[4]))) {
+          displayName = "";
+        }
+        if (displayName !== null) {
           return {
             type: "define_character",
             var_name: varName,
-            display_name: parsed.value,
+            display_name: displayName,
             color: extractKeywordString(inner, "color"),
             image_tag: extractKeywordString(inner, "image"),
           };
@@ -213,7 +238,7 @@ function parseSingle(trimmed: string): BlockKind {
     const rest = noComment.slice(5);
     if (!rest.startsWith("screen ") && !rest.startsWith("text ") && !rest.endsWith(":")) {
       const [body, transition] = splitWithClause(rest);
-      const atIdx = body.lastIndexOf(" at ");
+      const atIdx = rfindOutsideQuotes(body, " at ");
       if (atIdx >= 0) {
         return { type: "show", image_spec: body.slice(0, atIdx).trim(), position: body.slice(atIdx + 4).trim(), transition };
       }
@@ -257,16 +282,29 @@ function parseSingle(trimmed: string): BlockKind {
     const q = parseQuotedString(after);
     if (q) {
       const tail = after.slice(q.consumed).trim().split(/\s+/).filter(Boolean);
-      const fiIdx = tail.indexOf("fadein");
-      const foIdx = tail.indexOf("fadeout");
-      const loopAudio = tail.includes("loop") ? true : tail.includes("noloop") ? false : null;
+      let fadein: string | null = null;
+      let fadeout: string | null = null;
+      let loopAudio: boolean | null = null;
+      for (let ti = 0; ti < tail.length; ti++) {
+        if (tail[ti] === "fadein") {
+          fadein = tail[ti + 1] ?? null;
+          ti += 1;
+        } else if (tail[ti] === "fadeout") {
+          fadeout = tail[ti + 1] ?? null;
+          ti += 1;
+        } else if (tail[ti] === "loop") {
+          loopAudio = true;
+        } else if (tail[ti] === "noloop") {
+          loopAudio = false;
+        }
+      }
       return {
         type: "audio",
         action,
         channel,
         file: q.value,
-        fadein: fiIdx >= 0 ? (tail[fiIdx + 1] ?? null) : null,
-        fadeout: foIdx >= 0 ? (tail[foIdx + 1] ?? null) : null,
+        fadein,
+        fadeout,
         loop_audio: loopAudio,
       };
     }
@@ -287,13 +325,15 @@ function parseSingle(trimmed: string): BlockKind {
 }
 
 export function parseScript(source: string): ScriptBlock[] {
-  const { lines } = splitLinesPreserve(source);
+  const cleanSource = source.startsWith("\uFEFF") ? source.slice(1) : source;
+  const { lines } = splitLinesPreserve(cleanSource);
   const blocks: ScriptBlock[] = [];
   let i = 0;
 
   while (i < lines.length) {
     const line = lines[i];
     const trimmed = line.trim();
+    const noComment = stripInlineComment(trimmed).trim();
     const indent = leadingSpaces(line);
     if (!trimmed) {
       i += 1;
@@ -301,20 +341,35 @@ export function parseScript(source: string): ScriptBlock[] {
     }
 
     const isNonStoryBlock =
-      trimmed === "python:" ||
-      (trimmed.startsWith("python ") && trimmed.endsWith(":")) ||
-      (trimmed.startsWith("init ") && trimmed.includes("python") && trimmed.endsWith(":")) ||
-      (trimmed.startsWith("screen ") && trimmed.endsWith(":")) ||
-      (trimmed.startsWith("transform ") && trimmed.endsWith(":")) ||
-      (trimmed.startsWith("style ") && trimmed.endsWith(":"));
+      noComment === "python:" ||
+      (noComment.startsWith("python ") && noComment.endsWith(":")) ||
+      (noComment.startsWith("init ") && noComment.includes("python") && noComment.endsWith(":")) ||
+      (noComment.startsWith("screen ") && noComment.endsWith(":")) ||
+      (noComment.startsWith("transform ") && noComment.endsWith(":")) ||
+      (noComment.startsWith("style ") && noComment.endsWith(":"));
     if (isNonStoryBlock) {
       const start = i;
       let end = i;
       i += 1;
       while (i < lines.length) {
-        if (!lines[i].trim()) {
-          i += 1;
-          continue;
+        const lt = lines[i].trim();
+        if (!lt || lt.startsWith("#")) {
+          let look = i + 1;
+          let inside = false;
+          while (look < lines.length) {
+            const nt = lines[look].trim();
+            if (nt && !nt.startsWith("#")) {
+              inside = leadingSpaces(lines[look]) > indent;
+              break;
+            }
+            look += 1;
+          }
+          if (inside) {
+            end = i;
+            i += 1;
+            continue;
+          }
+          break;
         }
         if (leadingSpaces(lines[i]) <= indent) break;
         end = i;
@@ -325,12 +380,12 @@ export function parseScript(source: string): ScriptBlock[] {
         end_line: end + 1,
         indent,
         raw_text: lines.slice(start, end + 1).join("\n"),
-        kind: { type: "raw_code", summary: trimmed },
+        kind: { type: "raw_code", summary: noComment },
       });
       continue;
     }
 
-    if (trimmed === "menu:" || (trimmed.startsWith("menu ") && trimmed.endsWith(":"))) {
+    if (noComment === "menu:" || (noComment.startsWith("menu ") && noComment.endsWith(":"))) {
       let end = i;
       let k = i + 1;
       while (k < lines.length) {
@@ -441,7 +496,7 @@ export function formatBlock(kind: BlockKind, indent: number): string {
   const pad = " ".repeat(indent);
   switch (kind.type) {
     case "define_character": {
-      const parts = [`"${escapeRenpyString(kind.display_name)}"`];
+      const parts = [kind.display_name ? `"${escapeRenpyString(kind.display_name)}"` : "None"];
       if (kind.color?.trim()) parts.push(`color="${escapeRenpyString(kind.color.trim())}"`);
       if (kind.image_tag?.trim()) parts.push(`image="${escapeRenpyString(kind.image_tag.trim())}"`);
       return `${pad}define ${kind.var_name} = Character(${parts.join(", ")})`;
@@ -499,21 +554,30 @@ export function formatBlock(kind: BlockKind, indent: number): string {
 export function applyEditPatch(source: string, patch: BlockEditPatch): string {
   const { lines, newline, endsWithNewline } = splitLinesPreserve(source);
   if (patch.op === "replace" || patch.op === "replace_kind") {
+    if (patch.start_line < 1 || patch.end_line < patch.start_line || patch.end_line > lines.length) {
+      throw new Error(`Invalid line range ${patch.start_line}..=${patch.end_line} for file with ${lines.length} lines`);
+    }
     const repl = patch.op === "replace" ? patch.replacement : formatBlock(patch.kind, patch.indent);
-    const replLines = repl.split("\n").map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+    const replLines = splitPatchLines(repl);
     lines.splice(patch.start_line - 1, patch.end_line - patch.start_line + 1, ...replLines);
     return joinLines(lines, newline, endsWithNewline);
   }
   if (patch.op === "insert_after" || patch.op === "insert_kind_after") {
     const text = patch.op === "insert_after" ? patch.text : formatBlock(patch.kind, patch.indent);
-    const add = text.split("\n").map((l) => (l.endsWith("\r") ? l.slice(0, -1) : l));
+    const add = splitPatchLines(text);
     const pos = Math.min(Math.max(0, patch.after_line), lines.length);
     lines.splice(pos, 0, ...add);
     return joinLines(lines, newline, endsWithNewline || lines.length > 0);
   }
   if (patch.op === "delete") {
+    if (patch.start_line < 1 || patch.end_line < patch.start_line || patch.end_line > lines.length) {
+      throw new Error(`Invalid delete range ${patch.start_line}..=${patch.end_line} for file with ${lines.length} lines`);
+    }
     lines.splice(patch.start_line - 1, patch.end_line - patch.start_line + 1);
     return joinLines(lines, newline, endsWithNewline);
+  }
+  if (patch.src_start < 1 || patch.src_end < patch.src_start || patch.src_end > lines.length) {
+    throw new Error(`Invalid move source range ${patch.src_start}..=${patch.src_end}`);
   }
   if (patch.target_after_line >= patch.src_start && patch.target_after_line < patch.src_end) {
     return source;
@@ -565,6 +629,7 @@ function applySpeakerHighlight(
   speaker: string | null | undefined,
   attrs: string[],
 ) {
+  if (speaker === "extend") return;
   state.characters.forEach((c) => {
     c.speaking = false;
   });
@@ -573,7 +638,11 @@ function applySpeakerHighlight(
     const def = index.characters.find((c) => c.var_name === speaker);
     state.speaker_name = def?.display_name ?? speaker;
     state.speaker_color = def?.color ?? null;
-    const tag = def?.image_tag ? normalizeSpec(def.image_tag) : def?.display_name ? normalizeSpec(def.display_name) : null;
+    const tag = def?.image_tag?.trim()
+      ? normalizeSpec(def.image_tag)
+      : def?.display_name?.trim()
+        ? normalizeSpec(def.display_name)
+        : null;
     if (tag) {
       const st = state.characters.find((c) => c.tag === tag);
       if (st) {
@@ -738,6 +807,14 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
   return state;
 }
 
+function normalizeFlowTarget(raw: string): string | null {
+  const t = raw.trim();
+  if (!t || t.startsWith("expression ")) return null;
+  const head = t.split(/\s+/)[0] ?? "";
+  const cleaned = head.split("(")[0].trim();
+  return cleaned || null;
+}
+
 function cleanFlowPreviewText(raw: string, maxChars = 240): string {
   const normalized = raw.replace(/\{[^}]*\}/g, "").replace(/\s+/g, " ").trim();
   const chars = Array.from(normalized);
@@ -750,6 +827,7 @@ function cleanFlowPreviewText(raw: string, maxChars = 240): string {
 export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGraph {
   const nodes: FlowNode[] = [];
   const labelToId = new Map<string, string>();
+  const usedNodeIds = new Set<string>();
   const lastDialogue = new Map<number, string>();
   const pending: { src: string; target: string; kind: string; label: string | null; file: string; line: number }[] = [];
   const endingEdges: { src: string; endId: string; line: number }[] = [];
@@ -762,7 +840,12 @@ export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGrap
     for (const b of blocks) {
       const k = b.kind;
       if (k.type === "label") {
-        const id = `label:${k.name}`;
+        const baseId = `label:${k.name}`;
+        let id = baseId;
+        if (usedNodeIds.has(id)) {
+          id = `label:${k.name}@${relPath}:L${b.start_line}`;
+        }
+        usedNodeIds.add(id);
         if (!labelToId.has(k.name)) labelToId.set(k.name, id);
         currentIdx = nodes.length;
         nodes.push({
@@ -787,11 +870,13 @@ export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGrap
           lastDialogue.set(currentIdx, cleaned);
         }
       } else if (k.type === "jump" && currentIdx !== null) {
-        pending.push({ src: nodes[currentIdx].id, target: k.target, kind: "jump", label: null, file: relPath, line: b.start_line });
+        const t = normalizeFlowTarget(k.target);
+        if (t) pending.push({ src: nodes[currentIdx].id, target: t, kind: "jump", label: null, file: relPath, line: b.start_line });
       } else if (k.type === "call" && currentIdx !== null) {
-        pending.push({ src: nodes[currentIdx].id, target: k.target, kind: "call", label: null, file: relPath, line: b.start_line });
+        const t = normalizeFlowTarget(k.target);
+        if (t) pending.push({ src: nodes[currentIdx].id, target: t, kind: "call", label: null, file: relPath, line: b.start_line });
       } else if (k.type === "return" && currentIdx !== null) {
-        const endId = `end:${nodes[currentIdx].label_name}:L${b.start_line}`;
+        const endId = `end:${relPath}:${nodes[currentIdx].label_name}:L${b.start_line}`;
         if (!endingIds.has(endId)) {
           endingIds.add(endId);
           const srcId = nodes[currentIdx].id;
@@ -812,10 +897,13 @@ export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGrap
       } else if (k.type === "menu" && currentIdx !== null) {
         nodes[currentIdx].has_menu = true;
         for (const ch of k.choices) {
-          if (ch.call_target) {
-            pending.push({ src: nodes[currentIdx].id, target: ch.call_target, kind: "menu", label: ch.text, file: relPath, line: ch.start_line });
-          } else if (ch.jump_target) {
-            pending.push({ src: nodes[currentIdx].id, target: ch.jump_target, kind: "menu", label: ch.text, file: relPath, line: ch.start_line });
+          const callT = ch.call_target ? normalizeFlowTarget(ch.call_target) : null;
+          if (callT) {
+            pending.push({ src: nodes[currentIdx].id, target: callT, kind: "menu", label: ch.text, file: relPath, line: ch.start_line });
+          }
+          const jumpT = ch.jump_target ? normalizeFlowTarget(ch.jump_target) : null;
+          if (jumpT) {
+            pending.push({ src: nodes[currentIdx].id, target: jumpT, kind: "menu", label: ch.text, file: relPath, line: ch.start_line });
           }
         }
       }

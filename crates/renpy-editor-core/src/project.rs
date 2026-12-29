@@ -5,7 +5,7 @@ use unicode_normalization::UnicodeNormalization;
 use walkdir::WalkDir;
 
 use crate::model::{AudioAsset, BlockKind, CharacterDef, ImageAsset, LabelRef, ProjectIndex, ScriptSummary};
-use crate::parser::parse_script;
+use crate::parser::{parse_quoted_string, parse_script};
 
 /// Strip Windows extended-length verbatim path prefixes (`\\?\` and `\\?\UNC\`)
 /// produced by `std::fs::canonicalize()` so external tools like Ren'Py can safely
@@ -23,15 +23,19 @@ pub fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
 
 pub fn resolve_game_dir(root_path: &Path) -> Result<(PathBuf, PathBuf), String> {
     let root_path = strip_windows_verbatim_prefix(root_path);
-    if !root_path.exists() {
-        return Err(format!("경로가 존재하지 않습니다: {}", root_path.display()));
+    if !root_path.is_dir() {
+        return Err(format!("디렉터리가 존재하지 않습니다: {}", root_path.display()));
     }
     let game_candidate = root_path.join("game");
     if game_candidate.is_dir() {
         return Ok((root_path, game_candidate));
     }
     if root_path.file_name().and_then(|s| s.to_str()) == Some("game") && root_path.is_dir() {
-        let parent = root_path.parent().unwrap_or(&root_path).to_path_buf();
+        let parent = root_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
         return Ok((parent, root_path));
     }
     // Fallback: treat root itself as game dir if it contains .rpy files directly
@@ -73,7 +77,11 @@ pub fn normalize_spec(s: &str) -> String {
 /// Example: `images/bg classroom.png` -> `("bg classroom", "bg", ["classroom"])`
 /// Example: `images/eileen/happy.png` -> `("eileen happy", "eileen", ["happy"])`
 pub fn derive_image_spec(rel_path: &str) -> (String, String, Vec<String>) {
-    let stripped = rel_path.strip_prefix("images/").unwrap_or(rel_path);
+    let stripped = if rel_path.len() >= 7 && rel_path[..7].eq_ignore_ascii_case("images/") {
+        &rel_path[7..]
+    } else {
+        rel_path
+    };
     let no_ext = match stripped.rfind('.') {
         Some(idx) => &stripped[..idx],
         None => stripped,
@@ -97,8 +105,10 @@ pub fn derive_image_spec(rel_path: &str) -> (String, String, Vec<String>) {
 }
 
 pub fn read_text_lossy(path: &Path) -> Result<String, String> {
-    let raw = fs::read_to_string(path)
+    let bytes = fs::read(path)
         .map_err(|e| format!("파일을 읽을 수 없습니다 ({}): {e}", path.display()))?;
+    let raw = String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
     // Strip UTF-8 BOM if present
     Ok(raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string())
 }
@@ -179,25 +189,27 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
                     }
                     BlockKind::DefineImage { tag, attrs, expr } => {
                         let expr_trim = expr.trim();
-                        if (expr_trim.starts_with('"') && expr_trim.ends_with('"'))
-                            || (expr_trim.starts_with('\'') && expr_trim.ends_with('\''))
-                        {
-                            let inner = &expr_trim[1..expr_trim.len() - 1];
-                            let img_full = game_dir.join(inner);
-                            let full_spec = if attrs.is_empty() {
-                                tag.clone()
-                            } else {
-                                format!("{tag} {}", attrs.join(" "))
-                            };
-                            images.push(ImageAsset {
-                                rel_path: inner.replace('\\', "/"),
-                                abs_path: img_full.to_string_lossy().to_string(),
-                                spec: normalize_spec(&full_spec),
-                                tag: normalize_spec(tag),
-                                attrs: attrs.iter().map(|a| normalize_spec(a)).collect(),
-                                explicit_def: true,
-                                is_gui: inner.replace('\\', "/").starts_with("gui/"),
-                            });
+                        if expr_trim.len() >= 2 {
+                            if let Some((inner, consumed)) = parse_quoted_string(expr_trim) {
+                                if expr_trim[consumed..].trim().is_empty() {
+                                    let img_full = game_dir.join(&inner);
+                                    let full_spec = if attrs.is_empty() {
+                                        tag.clone()
+                                    } else {
+                                        format!("{tag} {}", attrs.join(" "))
+                                    };
+                                    let rel_norm = inner.replace('\\', "/");
+                                    images.push(ImageAsset {
+                                        rel_path: rel_norm.clone(),
+                                        abs_path: img_full.to_string_lossy().to_string(),
+                                        spec: normalize_spec(&full_spec),
+                                        tag: normalize_spec(tag),
+                                        attrs: attrs.iter().map(|a| normalize_spec(a)).collect(),
+                                        explicit_def: true,
+                                        is_gui: rel_norm.to_lowercase().starts_with("gui/"),
+                                    });
+                                }
+                            }
                         }
                     }
                     _ => {}
@@ -260,8 +272,10 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
 
 pub fn resolve_image_asset<'a>(index: &'a ProjectIndex, spec: &str) -> Option<&'a ImageAsset> {
     if let Some(path) = spec.strip_prefix("expression ") {
-        if let Ok(rel_path) = serde_json::from_str::<String>(path.trim()) {
-            return index.images.iter().find(|image| image.rel_path == rel_path);
+        let trimmed = path.trim();
+        if let Some((rel_path, _consumed)) = parse_quoted_string(trimmed) {
+            let norm_rel = rel_path.replace('\\', "/");
+            return index.images.iter().find(|image| image.rel_path == norm_rel);
         }
     }
     let norm = normalize_spec(spec);
@@ -272,8 +286,7 @@ pub fn resolve_image_asset<'a>(index: &'a ProjectIndex, spec: &str) -> Option<&'
     if let Some(found) = index
         .images
         .iter()
-        .filter(|img| img.explicit_def && img.spec == norm)
-        .next()
+        .find(|img| img.explicit_def && img.spec == norm)
         .or_else(|| index.images.iter().find(|img| !img.is_gui && img.spec == norm))
         .or_else(|| index.images.iter().find(|img| img.spec == norm))
     {
@@ -354,10 +367,14 @@ pub fn unique_dest_path(dir: &Path, file_name: &str) -> PathBuf {
 }
 
 /// Writes UTF-8 text atomically via a unique same-directory temp file + sync_all + rename.
-/// Cleans up the temp file on failure so the original target remains untouched.
+/// Includes a monotonic sequence counter to avoid same-tick collisions and Windows rename retries
+/// for transient Defender / indexer / OneDrive locks.
 pub fn write_text_atomic(target: &Path, content: &str) -> Result<(), String> {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
     let parent = target
         .parent()
@@ -374,7 +391,8 @@ pub fn write_text_atomic(target: &Path, content: &str) -> Result<(), String> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let temp = parent.join(format!(".{file_name}.{pid}.{nanos}.tmp"));
+    let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp = parent.join(format!(".{file_name}.{pid}.{nanos}.{seq}.tmp"));
 
     let mut out = fs::OpenOptions::new()
         .create_new(true)
@@ -389,8 +407,38 @@ pub fn write_text_atomic(target: &Path, content: &str) -> Result<(), String> {
         return Err(format!("임시 파일 쓰기 실패: {e}"));
     }
 
-    fs::rename(&temp, target).map_err(|e| {
+    #[cfg(windows)]
+    {
+        const BACKOFF_MS: [u64; 4] = [15, 30, 60, 100];
+        let mut last_err = None;
+        for attempt in 0..=BACKOFF_MS.len() {
+            match fs::rename(&temp, target) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    let retryable = e.kind() == std::io::ErrorKind::PermissionDenied
+                        || matches!(e.raw_os_error(), Some(5) | Some(32));
+                    if retryable && attempt < BACKOFF_MS.len() {
+                        std::thread::sleep(std::time::Duration::from_millis(BACKOFF_MS[attempt]));
+                        last_err = Some(e);
+                        continue;
+                    }
+                    let _ = fs::remove_file(&temp);
+                    return Err(format!("파일 저장 교체 실패: {e}"));
+                }
+            }
+        }
         let _ = fs::remove_file(&temp);
-        format!("파일 저장 교체 실패: {e}")
-    })
+        return Err(format!(
+            "파일 저장 교체 실패: {}",
+            last_err.map(|e| e.to_string()).unwrap_or_default()
+        ));
+    }
+
+    #[cfg(not(windows))]
+    {
+        fs::rename(&temp, target).map_err(|e| {
+            let _ = fs::remove_file(&temp);
+            format!("파일 저장 교체 실패: {e}")
+        })
+    }
 }

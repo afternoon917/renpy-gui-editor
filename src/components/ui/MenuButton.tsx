@@ -132,6 +132,7 @@ export function MenuButton({
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopPropagation();
       closeAndRestore();
       return;
     }
@@ -216,7 +217,7 @@ export function MenuButton({
                   }}
                   onClick={() => {
                     if (item.disabled) return;
-                    closeAndRestore();
+                    setOpen(false);
                     item.onSelect();
                   }}
                   className={`ui-menu-item w-full text-left flex items-center gap-2 px-2.5 py-1 text-[11px] ${

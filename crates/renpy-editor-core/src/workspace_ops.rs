@@ -22,7 +22,7 @@ const MAX_ZIP_UNCOMPRESSED_BYTES: u64 = 512 * 1024 * 1024; // 512 MiB
 const ALLOWED_ASSET_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "avif", "svg", "ogg", "opus", "mp3", "wav", "flac",
 ];
-const ALLOWED_FONT_EXTS: &[&str] = &["ttf", "otf", "ttc", "woff", "woff2"];
+const ALLOWED_FONT_EXTS: &[&str] = &["ttf", "otf", "ttc"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManagedProjectInfo {
@@ -134,20 +134,21 @@ pub fn export_project_zip_to_file(
                 .map_err(|e| format!("저장 폴더를 생성할 수 없습니다: {e}"))?;
         }
     }
-    let dest_canon = {
-        let parent_canon = dest_zip_path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .and_then(|p| p.canonicalize().ok())
-            .map(|p| strip_windows_verbatim_prefix(&p));
-        match (parent_canon, dest_zip_path.file_name()) {
-            (Some(p), Some(n)) => p.join(n),
-            _ => dest_zip_path.to_path_buf(),
-        }
-    };
-
     let zip_file =
         File::create(dest_zip_path).map_err(|e| format!("ZIP 파일을 만들 수 없습니다: {e}"))?;
+    let dest_canon = strip_windows_verbatim_prefix(
+        &dest_zip_path.canonicalize().unwrap_or_else(|_| {
+            let parent_canon = dest_zip_path
+                .parent()
+                .map(|p| if p.as_os_str().is_empty() { Path::new(".") } else { p })
+                .and_then(|p| p.canonicalize().ok())
+                .map(|p| strip_windows_verbatim_prefix(&p));
+            match (parent_canon, dest_zip_path.file_name()) {
+                (Some(p), Some(n)) => p.join(n),
+                _ => dest_zip_path.to_path_buf(),
+            }
+        }),
+    );
     let (_, file_count) = write_project_zip(project_root, Some(&dest_canon), include_rpyc, zip_file)?;
     let size_bytes = fs::metadata(dest_zip_path).map(|m| m.len()).unwrap_or(0);
     Ok((file_count, size_bytes))
@@ -233,9 +234,7 @@ pub fn list_managed_projects(projects_dir: &Path) -> Result<Vec<ManagedProjectIn
 }
 
 fn sanitize_folder_stem(raw: &str) -> String {
-    let base = raw
-        .trim()
-        .trim_end_matches(|c: char| c == ' ' || c == '.');
+    let base = raw.trim().trim_end_matches([' ', '.']);
     let stripped = base
         .strip_suffix(".zip")
         .or_else(|| base.strip_suffix(".ZIP"))
@@ -318,6 +317,19 @@ fn should_skip_imported_parts(parts: &[String]) -> bool {
     false
 }
 
+struct DirCleanupGuard<'a> {
+    dir: &'a Path,
+    active: bool,
+}
+
+impl Drop for DirCleanupGuard<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = fs::remove_dir_all(self.dir);
+        }
+    }
+}
+
 pub fn import_project_zip_bytes(
     projects_dir: &Path,
     archive_name: &str,
@@ -371,7 +383,7 @@ pub fn import_project_zip_bytes(
         if parts.len() >= 3 && parts[1].eq_ignore_ascii_case("game") {
             has_nested_game_dir = true;
         }
-        if parts.len() >= 1 {
+        if !parts.is_empty() {
             top_dirs.insert(parts[0].clone());
         }
         if parts
@@ -407,6 +419,10 @@ pub fn import_project_zip_bytes(
     let dest_root = unique_project_dir(projects_dir, &desired_name);
     fs::create_dir_all(&dest_root)
         .map_err(|e| format!("대상 프로젝트 폴더를 생성할 수 없습니다: {e}"))?;
+    let mut cleanup_guard = DirCleanupGuard {
+        dir: &dest_root,
+        active: true,
+    };
 
     let wrap_into_game = !has_root_game_dir && single_wrapper.is_none();
 
@@ -439,25 +455,26 @@ pub fn import_project_zip_bytes(
         let mut entry = archive
             .by_index(idx)
             .map_err(|e| format!("ZIP 항목 열기 실패 ({clean_rel}): {e}"))?;
+        let remaining = MAX_ZIP_UNCOMPRESSED_BYTES.saturating_sub(extracted_bytes);
         let mut buf = Vec::new();
-        let mut limited = entry.by_ref().take(MAX_ZIP_UNCOMPRESSED_BYTES + 1);
+        let mut limited = entry.by_ref().take(remaining.saturating_add(1));
         limited
             .read_to_end(&mut buf)
             .map_err(|e| format!("ZIP 파일 읽기 실패 ({clean_rel}): {e}"))?;
         extracted_bytes = extracted_bytes.saturating_add(buf.len() as u64);
         if extracted_bytes > MAX_ZIP_UNCOMPRESSED_BYTES {
-            let _ = fs::remove_dir_all(&dest_root);
             return Err("ZIP 압축 해제 용량이 허용 한도(512 MB)를 초과했습니다.".to_string());
         }
         fs::write(&out_path, &buf).map_err(|e| format!("파일 쓰기 실패 ({clean_rel}): {e}"))?;
     }
 
     if !dest_root.join("game").is_dir() {
-        let _ = fs::remove_dir_all(&dest_root);
         return Err("압축 해제 후 game/ 폴더를 찾을 수 없습니다.".to_string());
     }
 
-    scan_project(&dest_root)
+    let index = scan_project(&dest_root)?;
+    cleanup_guard.active = false;
+    Ok(index)
 }
 
 pub fn delete_managed_project(projects_dir: &Path, project_root: &Path) -> Result<(), String> {

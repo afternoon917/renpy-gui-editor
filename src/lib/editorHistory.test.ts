@@ -154,4 +154,79 @@ describe("unified undo/redo and save announcements", () => {
     expect(useEditorStore.getState().content).toBe(contentC);
     expect(useEditorStore.getState().dirty).toBe(false);
   });
+
+  it("separates edits across different lines within 500ms and preserves undo on same-file label jump", async () => {
+    const base = 'label start:\n    "A"\n    "B"\n    return\n';
+    useEditorStore.setState({
+      content: base,
+      savedContent: base,
+      undoStack: [],
+      redoStack: [],
+      cursorLine: 2,
+      cursorCol: 6,
+      dirty: false,
+    });
+
+    // Edit line 2 ("A" -> "X")
+    const line2Edit = 'label start:\n    "X"\n    "B"\n    return\n';
+    useEditorStore.getState().setContentFromEditor(line2Edit);
+    expect(useEditorStore.getState().undoStack).toHaveLength(1);
+
+    // Edit line 3 ("B" -> "Y") immediately (<500ms) -> MUST NOT coalesce
+    useEditorStore.setState({ cursorLine: 3, cursorCol: 6 });
+    const line3Edit = 'label start:\n    "X"\n    "Y"\n    return\n';
+    useEditorStore.getState().setContentFromEditor(line3Edit);
+    expect(useEditorStore.getState().undoStack).toHaveLength(2);
+
+    // Save then jump inside same file (PDF 4-1) -> MUST preserve undoStack
+    await useEditorStore.getState().saveActiveFile();
+    expect(useEditorStore.getState().dirty).toBe(false);
+    const jumped = await useEditorStore.getState().openFile("script.rpy", 4);
+    expect(jumped).toBe(true);
+    expect(useEditorStore.getState().undoStack).toHaveLength(2);
+    expect(useEditorStore.getState().cursorLine).toBe(4);
+
+    // Undo restores line 3 edit & caret
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().content).toBe(line2Edit);
+    expect(useEditorStore.getState().cursorLine).toBe(3);
+    expect(useEditorStore.getState().selectionRestore).not.toBeNull();
+
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().content).toBe(base);
+    expect(useEditorStore.getState().cursorLine).toBe(2);
+  });
+
+  it("coalesces IME composing bursts and keeps paste/selection-replace edits separate", () => {
+    const base = 'label start:\n    ""\n';
+    useEditorStore.setState({
+      content: base,
+      savedContent: base,
+      undoStack: [],
+      redoStack: [],
+      cursorLine: 2,
+      cursorCol: 6,
+    });
+
+    const step1 = 'label start:\n    "ㅎ"\n';
+    useEditorStore.getState().setContentFromEditor(step1, {
+      from: 18, to: 18, insertedLen: 1, deletedLen: 0, kind: "type", composing: true, selectionAnchor: 19, selectionHead: 19,
+    });
+    const step2 = 'label start:\n    "하"\n';
+    useEditorStore.getState().setContentFromEditor(step2, {
+      from: 18, to: 19, insertedLen: 1, deletedLen: 1, kind: "type", composing: true, selectionAnchor: 19, selectionHead: 19,
+    });
+    const step3 = 'label start:\n    "한"\n';
+    useEditorStore.getState().setContentFromEditor(step3, {
+      from: 18, to: 19, insertedLen: 1, deletedLen: 1, kind: "type", composing: false, selectionAnchor: 19, selectionHead: 19,
+    });
+    expect(useEditorStore.getState().undoStack).toHaveLength(1);
+
+    // Selection replace (deletedLen > 0 && insertedLen > 0) / paste ("other") must create separate step
+    const step4 = 'label start:\n    "안녕"\n';
+    useEditorStore.getState().setContentFromEditor(step4, {
+      from: 18, to: 19, insertedLen: 2, deletedLen: 1, kind: "other", composing: false, selectionAnchor: 20, selectionHead: 20,
+    });
+    expect(useEditorStore.getState().undoStack).toHaveLength(2);
+  });
 });

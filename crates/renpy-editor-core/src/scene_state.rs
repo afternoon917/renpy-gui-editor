@@ -24,6 +24,9 @@ fn apply_speaker_highlight(
     speaker: Option<&str>,
     attrs: &[String],
 ) {
+    if speaker == Some("extend") {
+        return;
+    }
     for ch in &mut state.characters {
         ch.speaking = false;
     }

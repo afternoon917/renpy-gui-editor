@@ -33,13 +33,52 @@ export function SceneTimeline() {
   useEffect(() => {
     if (focusRequest?.target === "timeline") {
       trackRef.current?.focus();
+      useUiOverlayStore.getState().clearFocusRequest();
     }
   }, [focusRequest]);
+
+  useEffect(() => {
+    setHovered(null);
+  }, [cursorLine]);
 
   const data = useMemo(
     () => buildTimelineData(blocks, cursorLine, timelineScope, timelineFilter),
     [blocks, cursorLine, timelineScope, timelineFilter],
   );
+
+  const dataRef = useRef(data);
+  dataRef.current = data;
+
+  useEffect(() => {
+    const el = trackRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) return; // Allow Ctrl+Wheel UI Scale!
+      e.preventDefault();
+      const forward = e.deltaY > 0 || e.deltaX > 0;
+      const d = dataRef.current;
+      const state = useEditorStore.getState();
+      if (e.shiftKey) {
+        state.setCursorLine(
+          forward
+            ? Math.min(d.rangeEndLine, state.cursorLine + 1)
+            : Math.max(d.rangeStartLine, state.cursorLine - 1),
+        );
+      } else {
+        const pool = d.flags;
+        if (forward) {
+          const next = pool.find((f) => f.line > state.cursorLine);
+          if (next) state.setCursorLine(next.line);
+        } else {
+          const prev = [...pool].reverse().find((f) => f.line < state.cursorLine);
+          if (prev) state.setCursorLine(prev.line);
+          else if (pool[0]) state.setCursorLine(pool[0].line);
+        }
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   const playheadPct = useMemo(() => {
     const span = Math.max(1, data.rangeEndLine - data.rangeStartLine);
@@ -323,28 +362,12 @@ export function SceneTimeline() {
         aria-valuetext={`${data.scopeLabel}, ${cursorLine}번 줄${activeFlag ? `, ${activeFlag.title}` : ""}`}
         title="←/→: 이벤트 이동 · Shift+←/→: 1줄 · ↑/↓: 시각 전환 · Space: 재생 · S: 범위 · V: 필터"
         onKeyDown={onTrackKeyDown}
-        onWheel={(e) => {
-          if (e.ctrlKey || e.metaKey) return; // Allow Ctrl+Wheel UI Scale!
-          e.preventDefault();
-          const forward = e.deltaY > 0 || e.deltaX > 0;
-          if (e.shiftKey) {
-            const cur = useEditorStore.getState().cursorLine;
-            setCursorLine(
-              forward
-                ? Math.min(data.rangeEndLine, cur + 1)
-                : Math.max(data.rangeStartLine, cur - 1),
-            );
-          } else {
-            if (forward) jumpNextFlag(false);
-            else jumpPrevFlag(false);
-          }
-        }}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();
           openTimelineMenu(e.clientX, e.clientY, e.currentTarget);
         }}
-        className="relative h-[34px] shrink-0 win98-inset overflow-visible cursor-ew-resize mx-0.5 ui-focus-inset"
+        className="relative h-[34px] shrink-0 win98-inset overflow-visible cursor-ew-resize mx-0.5 ui-focus-inset touch-pan-y"
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           if ((e.target as HTMLElement).closest("[data-flag-pin='1']")) return;
@@ -358,6 +381,12 @@ export function SceneTimeline() {
           scrubAtClientX(e.clientX);
         }}
         onPointerUp={() => {
+          draggingRef.current = false;
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+        }}
+        onLostPointerCapture={() => {
           draggingRef.current = false;
         }}
       >
@@ -393,8 +422,12 @@ export function SceneTimeline() {
                 e.stopPropagation();
                 openTimelineMenu(e.clientX, e.clientY, e.currentTarget, flag);
               }}
-              onMouseEnter={() => setHovered(flag)}
-              onMouseLeave={() => setHovered((cur) => (cur?.id === flag.id ? null : cur))}
+              onPointerEnter={(e) => {
+                if (e.pointerType !== "touch") setHovered(flag);
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType !== "touch") setHovered((cur) => (cur?.id === flag.id ? null : cur));
+              }}
               style={{ left: `${flag.pct}%`, backgroundColor: active ? "#ff3b30" : flag.color }}
               className="win98-plain-btn absolute bottom-[11px] -translate-x-1/2 w-[3px] h-[7px] opacity-80 hover:opacity-100 hover:w-[5px] z-10"
               title={`L${flag.line} · ${flag.title}: ${flag.detail}`}
@@ -416,8 +449,12 @@ export function SceneTimeline() {
                 e.stopPropagation();
                 openTimelineMenu(e.clientX, e.clientY, e.currentTarget, flag);
               }}
-              onMouseEnter={() => setHovered(flag)}
-              onMouseLeave={() => setHovered((cur) => (cur?.id === flag.id ? null : cur))}
+              onPointerEnter={(e) => {
+                if (e.pointerType !== "touch") setHovered(flag);
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType !== "touch") setHovered((cur) => (cur?.id === flag.id ? null : cur));
+              }}
               style={{ left: `${flag.pct}%` }}
               className={`win98-plain-btn absolute top-[1px] -translate-x-1/2 z-20 flex flex-col items-center transition-transform ${
                 active ? "scale-110 z-30" : "hover:scale-110 hover:z-30"

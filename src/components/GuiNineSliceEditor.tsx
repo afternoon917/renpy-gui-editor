@@ -8,7 +8,7 @@ interface GuiNineSliceEditorProps {
   imageWidth: number;
   imageHeight: number;
   borders: [number, number, number, number];
-  onChange: (next: [number, number, number, number]) => void;
+  onChange: (next: [number, number, number, number], continuing?: boolean) => void;
   onResetAuto: () => void;
 }
 
@@ -25,6 +25,7 @@ export function GuiNineSliceEditor({
   onResetAuto,
 }: GuiNineSliceEditorProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const hasMovedRef = useRef(false);
   const [dragging, setDragging] = useState<DragEdge | null>(null);
   const [bLeft, bTop, bRight, bBottom] = borders;
 
@@ -52,16 +53,22 @@ export function GuiNineSliceEditor({
     else if (dragging === "right") next[2] = (1 - rx) * safeW;
     else if (dragging === "top") next[1] = ry * safeH;
     else if (dragging === "bottom") next[3] = (1 - ry) * safeH;
-    onChange(clampBorders(next));
+    const continuing = hasMovedRef.current;
+    hasMovedRef.current = true;
+    onChange(clampBorders(next), continuing);
   };
 
   const startDrag = (edge: DragEdge) => (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
+    hasMovedRef.current = false;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(edge);
   };
 
-  const stopDrag = () => setDragging(null);
+  const stopDrag = () => {
+    hasMovedRef.current = false;
+    setDragging(null);
+  };
 
   const leftPct = (bLeft / safeW) * 100;
   const rightPct = (bRight / safeW) * 100;
@@ -98,7 +105,7 @@ export function GuiNineSliceEditor({
             onPointerMove={handlePointerMove}
             onPointerUp={stopDrag}
             onPointerCancel={stopDrag}
-            className="relative w-full overflow-hidden border border-[var(--ui-border-strong)] select-none"
+            className="relative w-full overflow-hidden border border-[var(--ui-border-strong)] select-none touch-none"
             style={{
               aspectRatio: `${safeW} / ${Math.max(36, safeH)}`,
               maxHeight: "220px",
@@ -116,7 +123,7 @@ export function GuiNineSliceEditor({
               aria-label="9-Slice 왼쪽 분할선"
               onPointerDown={startDrag("left")}
               onPointerUp={stopDrag}
-              className="absolute inset-y-0 w-3 -ml-1.5 cursor-ew-resize bg-transparent group z-10"
+              className="absolute inset-y-0 w-3 -ml-1.5 cursor-ew-resize bg-transparent group z-10 touch-none"
               style={{ left: `${leftPct}%` }}
               title={`Left: ${bLeft}px`}
             >
@@ -128,7 +135,7 @@ export function GuiNineSliceEditor({
               aria-label="9-Slice 오른쪽 분할선"
               onPointerDown={startDrag("right")}
               onPointerUp={stopDrag}
-              className="absolute inset-y-0 w-3 -mr-1.5 cursor-ew-resize bg-transparent group z-10"
+              className="absolute inset-y-0 w-3 -mr-1.5 cursor-ew-resize bg-transparent group z-10 touch-none"
               style={{ right: `${rightPct}%` }}
               title={`Right: ${bRight}px`}
             >
@@ -140,7 +147,7 @@ export function GuiNineSliceEditor({
               aria-label="9-Slice 위쪽 분할선"
               onPointerDown={startDrag("top")}
               onPointerUp={stopDrag}
-              className="absolute inset-x-0 h-3 -mt-1.5 cursor-ns-resize bg-transparent group z-10"
+              className="absolute inset-x-0 h-3 -mt-1.5 cursor-ns-resize bg-transparent group z-10 touch-none"
               style={{ top: `${topPct}%` }}
               title={`Top: ${bTop}px`}
             >
@@ -152,7 +159,7 @@ export function GuiNineSliceEditor({
               aria-label="9-Slice 아래쪽 분할선"
               onPointerDown={startDrag("bottom")}
               onPointerUp={stopDrag}
-              className="absolute inset-x-0 h-3 -mb-1.5 cursor-ns-resize bg-transparent group z-10"
+              className="absolute inset-x-0 h-3 -mb-1.5 cursor-ns-resize bg-transparent group z-10 touch-none"
               style={{ bottom: `${bottomPct}%` }}
               title={`Bottom: ${bBottom}px`}
             >

@@ -1,4 +1,4 @@
-import {initBench,leaveDraft,remapMovedAssetDraft,saveDraft,syncGui,useBench} from "./workbench";
+import {clearCurrentRecovery,initBench,leaveDraft,remapMovedAssetDraft,saveDraft,syncGui,useBench} from "./workbench";
 import { create } from "zustand";
 import * as api from "../lib/api";
 import { applyUiTheme } from "../lib/themeEngine";
@@ -54,6 +54,25 @@ export type SidebarTab = "files" | "images" | "audio" | "characters";
 export type SettingsTab = "theme" | "layout" | "engine";
 export type SidebarActionKind = "new-script" | "new-translation" | "import-image" | "import-audio";
 
+export interface HistoryEntry {
+  content: string;
+  cursorLine: number;
+  cursorCol: number;
+  selectionAnchor?: number;
+  selectionHead?: number;
+}
+
+export interface CodeEditMeta {
+  from: number;
+  to: number;
+  insertedLen: number;
+  deletedLen: number;
+  kind: "type" | "delete" | "other";
+  composing: boolean;
+  selectionAnchor: number;
+  selectionHead: number;
+}
+
 const CHECKLIST_KEY = "renpy-studio-learn-checklist-v1";
 
 function loadChecklist(): string[] {
@@ -82,11 +101,12 @@ interface EditorState {
   savedContent: string;
   blocks: ScriptBlock[];
   dirty: boolean;
-  undoStack: string[];
-  redoStack: string[];
+  undoStack: HistoryEntry[];
+  redoStack: HistoryEntry[];
   cursorLine: number;
   cursorCol: number;
   jumpRequest: { line: number; token: number } | null;
+  selectionRestore: { anchor: number; head: number; token: number } | null;
   selectedBlockIndex: number | null;
   sceneState: SceneState | null;
   graph: FlowGraph | null;
@@ -131,9 +151,9 @@ interface EditorState {
   projectFonts: string[];
 
   init: () => Promise<void>;
-  openProjectPath: (path: string) => Promise<void>;
-  openSample: () => Promise<void>;
-  openFile: (relPath: string, jumpLine?: number, force?: boolean) => Promise<void>;
+  openProjectPath: (path: string) => Promise<boolean>;
+  openSample: (force?: boolean) => Promise<boolean>;
+  openFile: (relPath: string, jumpLine?: number, force?: boolean) => Promise<boolean>;
   createNewProject: (options: NewProjectOptions, useSdkGenerateGui: boolean) => Promise<boolean>;
   refreshManagedProjects: () => Promise<void>;
   importProjectZip: (file: File) => Promise<boolean>;
@@ -147,11 +167,11 @@ interface EditorState {
     orig: CharacterDef,
     next: { display_name: string; color: string | null; image_tag: string | null },
   ) => Promise<boolean>;
-  setContentFromEditor: (next: string) => void;
+  setContentFromEditor: (next: string, meta?: CodeEditMeta) => void;
   applyEdit: (patch: BlockEditPatch, focusLine?: number) => Promise<boolean>;
   saveWorkspace: () => Promise<void>;
   exportDesign: () => Promise<void>;
-  saveActiveFile: () => Promise<void>;
+  saveActiveFile: () => Promise<boolean>;
   undo: () => void;
   redo: () => void;
   setCursorLine: (line: number, fromCodeEditor?: boolean) => void;
@@ -160,12 +180,13 @@ interface EditorState {
   refreshScene: () => Promise<void>;
   refreshGraph: () => Promise<void>;
   refreshProjectIndex: () => Promise<void>;
-  preloadAllScripts: (idx: ProjectIndex) => Promise<void>;
+  preloadAllScripts: (idx: ProjectIndex, loadSeq?: number) => Promise<void>;
 
   setWorkspace: (tab: WorkspaceTab) => void;
   setEditorMode: (mode: EditorMode) => void;
   setSidebarTab: (tab: SidebarTab) => void;
   triggerSidebarAction: (kind: SidebarActionKind) => void;
+  clearSidebarAction: () => void;
   setSelectedCharacterVar: (varName: string | null) => void;
   setConsoleOpen: (open: boolean) => void;
   setSettingsOpen: (open: boolean) => void;
@@ -201,7 +222,7 @@ interface EditorState {
   toggleChecklistItem: (id: string) => void;
   insertSnippetAndFocus: (snippet: string) => Promise<void>;
 
-  loadProjectGuiDesign: () => Promise<void>;
+  loadProjectGuiDesign: (loadSeq?: number) => Promise<void>;
   setActiveGuiDesign: (spec: GuiThemeSpec, cssOverride?: string, continuing?: boolean) => void;
   setActiveGuiCss: (css: string) => void;
   toggleGuiPreviewSync: () => void;
@@ -217,8 +238,96 @@ interface EditorState {
 
 let parseTimer: number | null = null;
 let sceneTimer: number | null = null;
-let lastCodeEditAt = 0;
+let parseSeq = 0;
+let sceneSeq = 0;
+let openFileSeq = 0;
+let projectLoadSeq = 0;
+let graphSeq = 0;
+let guiLoadSeq = 0;
+let saveSeq = 0;
+let activeSavePromise: Promise<boolean> | null = null;
+let saveQueued = false;
+let launchingGame = false;
+let initDone = false;
+let runnerUnlisten: (() => void) | null = null;
+let exportUnlisten: (() => void) | null = null;
+let lastGuiCssEditAt = 0;
+
+interface EditBurstState {
+  at: number;
+  kind: "type" | "delete" | "other";
+  endPos: number;
+  line: number;
+  composing: boolean;
+  hasMeta: boolean;
+}
+let lastEditBurst: EditBurstState | null = null;
 const UNDO_COALESCE_MS = 500;
+
+function cancelEditorTimers() {
+  if (parseTimer !== null) {
+    window.clearTimeout(parseTimer);
+    parseTimer = null;
+  }
+  if (sceneTimer !== null) {
+    window.clearTimeout(sceneTimer);
+    sceneTimer = null;
+  }
+  parseSeq += 1;
+  sceneSeq += 1;
+}
+
+function resetEditBurst() {
+  lastEditBurst = null;
+}
+
+function firstDiffLine(a: string, b: string): { line: number; singleLineOnly: boolean } {
+  const aLines = a.split("\n");
+  const bLines = b.split("\n");
+  if (aLines.length !== bLines.length) return { line: -1, singleLineOnly: false };
+  let diffIdx = -1;
+  for (let i = 0; i < aLines.length; i++) {
+    if (aLines[i] !== bLines[i]) {
+      if (diffIdx >= 0) return { line: -1, singleLineOnly: false };
+      diffIdx = i + 1;
+    }
+  }
+  return { line: diffIdx, singleLineOnly: diffIdx >= 1 };
+}
+
+function lineColToOffset(text: string, line: number, col: number): number {
+  const lines = text.split("\n");
+  const safeLine = Math.max(1, Math.min(line, lines.length));
+  let offset = 0;
+  for (let i = 0; i < safeLine - 1; i++) {
+    offset += lines[i].length + 1;
+  }
+  return offset + Math.max(0, Math.min(col - 1, lines[safeLine - 1].length));
+}
+
+function projectResetFields(idx: ProjectIndex, statusMessage: string): Partial<EditorState> {
+  return {
+    projectIndex: idx,
+    activeFile: null,
+    dirty: false,
+    content: "",
+    savedContent: "",
+    blocks: [],
+    undoStack: [],
+    redoStack: [],
+    allScriptContents: {},
+    selectedBlockIndex: null,
+    sceneState: null,
+    graph: null,
+    selectedCharacterVar: null,
+    selectionRestore: null,
+    activeWorkspace: "editor",
+    autoPlaying: false,
+    exportArtifacts: [],
+    exportLastResult: null,
+    statusMessage,
+  };
+}
 
 export const useEditorStore = create<EditorState>((set, get) => ({
   projectIndex: null,
@@ -233,6 +342,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   cursorLine: 1,
   cursorCol: 1,
   jumpRequest: null,
+  selectionRestore: null,
   selectedBlockIndex: null,
   sceneState: null,
   graph: null,
@@ -291,75 +401,111 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   projectFonts: [],
 
   init: async () => {
-    const [settings, runtimeCaps] = await Promise.all([
-      api.getSettings(),
-      api.getRuntimeCapabilities(),
-    ]);
-    set({ settings, runtimeCaps });
-    if (runtimeCaps.is_mobile) {
-      useLayoutStore.getState().applyDefaultPresetIfUnset("tablet-16x10");
-    }
-    await api.subscribeRunnerEvents(
-      (stream, line) => get().pushLog(stream, line),
-      () => set({ running: false }),
-    );
-    await api.subscribeExportDone((ev) => {
-      set({
-        running: false,
-        exportRunning: false,
-        exportArtifacts: ev.artifacts,
-        exportLastResult: ev,
-        statusMessage: ev.message,
+    if (initDone) return;
+    initDone = true;
+    try {
+      const [settings, runtimeCaps] = await Promise.all([
+        api.getSettings(),
+        api.getRuntimeCapabilities(),
+      ]);
+      set({ settings, runtimeCaps });
+      if (runtimeCaps.is_mobile) {
+        useLayoutStore.getState().applyDefaultPresetIfUnset("tablet-16x10");
+      }
+      runnerUnlisten?.();
+      exportUnlisten?.();
+      const runnerUnsubs = await api.subscribeRunnerEvents(
+        (stream, line) => get().pushLog(stream, line),
+        () => set({ running: false }),
+      );
+      runnerUnlisten = () => {
+        for (const fn of runnerUnsubs) fn();
+      };
+      exportUnlisten = await api.subscribeExportDone((ev) => {
+        set({
+          running: false,
+          exportRunning: false,
+          exportArtifacts: ev.artifacts,
+          exportLastResult: ev,
+          statusMessage: ev.message,
+        });
       });
-    });
-    await get().openSample();
-    void get().refreshManagedProjects();
+      await get().openSample(true);
+      void get().refreshManagedProjects();
+    } catch (e) {
+      initDone = false;
+      get().pushLog("stderr", String(e));
+      set({ statusMessage: `초기화 실패: ${String(e)}` });
+    }
   },
 
-  preloadAllScripts: async (idx: ProjectIndex) => {
+  preloadAllScripts: async (idx: ProjectIndex, loadSeq = projectLoadSeq) => {
     const contents: Record<string, string> = {};
     for (const sc of idx.scripts) {
+      if (loadSeq !== projectLoadSeq || get().projectIndex?.root_path !== idx.root_path) return;
       if (sc.rel_path.startsWith("tl/")) continue;
       try {
         const f = await api.readScriptFile(idx.root_path, sc.rel_path);
+        if (loadSeq !== projectLoadSeq || get().projectIndex?.root_path !== idx.root_path) return;
         contents[sc.rel_path] = f.content;
       } catch {
         // skip unreadable scripts
       }
     }
-    set({ allScriptContents: contents });
+    if (loadSeq !== projectLoadSeq || get().projectIndex?.root_path !== idx.root_path) return;
+    set((s) => ({
+      allScriptContents: {
+        ...contents,
+        ...s.allScriptContents,
+        ...(s.activeFile ? { [s.activeFile]: s.content } : {}),
+      },
+    }));
   },
 
   openProjectPath: async (path: string) => {
-    if (!await leaveDraft()) return;
-    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 프로젝트를 열까요?")) return;
+    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 프로젝트를 열까요?")) return false;
+    if (!await leaveDraft()) return false;
+    const seq = ++projectLoadSeq;
+    cancelEditorTimers();
+    resetEditBurst();
     try {
       const idx = await api.openProject(path);
-      set({ projectIndex: idx, activeFile: null, dirty: false, content: "", blocks: [], allScriptContents: {}, graph: null, statusMessage: `프로젝트 열림: ${idx.name}` });
+      if (seq !== projectLoadSeq) return false;
+      set(projectResetFields(idx, `프로젝트 열림: ${idx.name}`));
       const preferred =
         idx.scripts.find((s) => s.rel_path.toLowerCase() === "script.rpy") ?? idx.scripts[0];
       if (preferred) {
-        await get().openFile(preferred.rel_path);
+        await get().openFile(preferred.rel_path, 1, true);
+        if (seq !== projectLoadSeq) return false;
       }
-      void get().preloadAllScripts(idx);
-      await get().loadProjectGuiDesign();
+      void get().preloadAllScripts(idx, seq);
+      await get().loadProjectGuiDesign(seq);
+      if (seq !== projectLoadSeq) return false;
       await get().refreshGraph();
+      return true;
     } catch (e) {
+      if (seq !== projectLoadSeq) return false;
       get().pushLog("stderr", String(e));
       set({ consoleOpen: true, statusMessage: `열기 실패: ${String(e)}` });
+      return false;
     }
   },
 
-  openSample: async () => {
-    if (!await leaveDraft()) return;
-    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 예제를 열까요?")) return;
+  openSample: async (force = false) => {
+    if (!force && get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 예제를 열까요?")) return false;
+    if (!force && !await leaveDraft()) return false;
+    const seq = ++projectLoadSeq;
+    cancelEditorTimers();
+    resetEditBurst();
     try {
       const idx = await api.openSampleProject();
-      set({ projectIndex: idx, activeFile: null, dirty: false, content: "", blocks: [], allScriptContents: {}, graph: null, statusMessage: `공식 예제 로드됨: ${idx.name}` });
+      if (seq !== projectLoadSeq) return false;
+      set(projectResetFields(idx, `공식 예제 로드됨: ${idx.name}`));
       const preferred =
         idx.scripts.find((s) => s.rel_path.toLowerCase() === "script.rpy") ?? idx.scripts[0];
       if (preferred) {
         const file = await api.readScriptFile(idx.root_path, preferred.rel_path);
+        if (seq !== projectLoadSeq) return false;
         // Land on first visible character scene (e.g. `show sylvie green normal` / Sylvie speaking)
         const firstShow = file.blocks.find((b) => b.kind.type === "show");
         const firstDialogueAfterShow = file.blocks.find(
@@ -367,95 +513,123 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         );
         const initialLine = firstDialogueAfterShow?.start_line ?? firstShow?.start_line ?? 1;
         const selIdx = file.blocks.findIndex((b) => b.start_line === initialLine);
-        set({
+        set((s) => ({
           activeFile: file.rel_path,
           content: file.content,
           savedContent: file.content,
           blocks: file.blocks,
+          allScriptContents: { ...s.allScriptContents, [file.rel_path]: file.content },
           dirty: false,
           undoStack: [],
           redoStack: [],
           cursorLine: initialLine,
-          jumpRequest: { line: initialLine, token: 1 },
+          cursorCol: 1,
+          jumpRequest: { line: initialLine, token: (s.jumpRequest?.token ?? 0) + 1 },
           selectedBlockIndex: selIdx >= 0 ? selIdx : 0,
-        });
+        }));
         await get().refreshScene();
+        if (seq !== projectLoadSeq) return false;
       }
-      void get().preloadAllScripts(idx);
-      await get().loadProjectGuiDesign();
+      void get().preloadAllScripts(idx, seq);
+      await get().loadProjectGuiDesign(seq);
+      if (seq !== projectLoadSeq) return false;
       await get().refreshGraph();
+      return true;
     } catch (e) {
+      if (seq !== projectLoadSeq) return false;
       get().pushLog("stderr", String(e));
       set({ statusMessage: `예제 로드 실패: ${String(e)}` });
+      return false;
     }
   },
 
   openFile: async (relPath: string, jumpLine?: number, force = false) => {
     const idx = get().projectIndex;
-    if (!idx) return;
-    if (get().activeFile === relPath && get().dirty) {
+    if (!idx) return false;
+    // Same-file jump preserves undo/redo stack (PDF 4-1)
+    if (!force && get().activeFile === relPath) {
       set({ activeWorkspace: "editor", autoPlaying: false });
-      if (jumpLine) get().setCursorLine(jumpLine);
-      return;
+      if (jumpLine) get().setCursorPos(jumpLine, 1, false);
+      return true;
     }
-    if (!force && get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 다른 파일을 열까요?")) return;
-    const file = await api.readScriptFile(idx.root_path, relPath);
-    lastCodeEditAt = 0;
-    const targetLine = jumpLine ?? 1;
-    const matchIdx = file.blocks.findIndex((b) => targetLine >= b.start_line && targetLine <= b.end_line);
-    set((s) => ({
-      activeFile: file.rel_path,
-      content: file.content,
-      savedContent: file.content,
-      blocks: file.blocks,
-      allScriptContents: { ...s.allScriptContents, [relPath]: file.content },
-      dirty: false,
-      undoStack: [],
-      redoStack: [],
-      cursorLine: targetLine,
-      selectedBlockIndex: matchIdx >= 0 ? matchIdx : null,
-      jumpRequest: { line: targetLine, token: (s.jumpRequest?.token ?? 0) + 1 },
-      activeWorkspace: "editor",
-      autoPlaying: false,
-    }));
-    await get().refreshScene();
+    if (!force && get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 다른 파일을 열까요?")) {
+      return false;
+    }
+    const seq = ++openFileSeq;
+    const root = idx.root_path;
+    const prevActive = get().activeFile;
+    const prevSaved = get().savedContent;
+    const wasDirty = get().dirty;
+    try {
+      const file = await api.readScriptFile(root, relPath);
+      if (seq !== openFileSeq || get().projectIndex?.root_path !== root) return false;
+      if (!force && !wasDirty && get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 다른 파일을 열까요?")) {
+        return false;
+      }
+      cancelEditorTimers();
+      resetEditBurst();
+      const targetLine = jumpLine ?? 1;
+      const matchIdx = file.blocks.findIndex((b) => targetLine >= b.start_line && targetLine <= b.end_line);
+      set((s) => {
+        const nextContents = { ...s.allScriptContents, [relPath]: file.content };
+        if (prevActive && prevActive !== relPath && s.activeFile === prevActive) {
+          nextContents[prevActive] = prevSaved;
+        }
+        return {
+          activeFile: file.rel_path,
+          content: file.content,
+          savedContent: file.content,
+          blocks: file.blocks,
+          allScriptContents: nextContents,
+          dirty: false,
+          undoStack: [],
+          redoStack: [],
+          cursorLine: targetLine,
+          cursorCol: 1,
+          selectedBlockIndex: matchIdx >= 0 ? matchIdx : null,
+          selectionRestore: null,
+          jumpRequest: { line: targetLine, token: (s.jumpRequest?.token ?? 0) + 1 },
+          activeWorkspace: "editor",
+          autoPlaying: false,
+        };
+      });
+      await get().refreshScene();
+      return true;
+    } catch (e) {
+      if (seq !== openFileSeq || get().projectIndex?.root_path !== root) return false;
+      const msg = e instanceof Error ? e.message : String(e);
+      get().pushLog("stderr", msg);
+      set({ statusMessage: `파일 열기 실패: ${msg}` });
+      return false;
+    }
   },
 
   createNewProject: async (options: NewProjectOptions, useSdkGenerateGui: boolean) => {
-    if (!await leaveDraft()) return false;
     if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 새 프로젝트를 생성할까요?")) {
       return false;
     }
+    if (!await leaveDraft()) return false;
+    const seq = ++projectLoadSeq;
+    cancelEditorTimers();
+    resetEditBurst();
     try {
       const idx = await api.createNewProject(options, useSdkGenerateGui);
-      set({
-        projectIndex: idx,
-        activeFile: null,
-        dirty: false,
-        content: "",
-        savedContent: "",
-        blocks: [],
-        undoStack: [],
-        redoStack: [],
-        allScriptContents: {},
-        graph: null,
-        selectedCharacterVar: null,
-        activeWorkspace: "editor",
-        exportArtifacts: [],
-        exportLastResult: null,
-        statusMessage: `새 프로젝트 생성됨: ${idx.name}`,
-      });
+      if (seq !== projectLoadSeq) return false;
+      set(projectResetFields(idx, `새 프로젝트 생성됨: ${idx.name}`));
       const preferred =
         idx.scripts.find((s) => s.rel_path.toLowerCase() === "script.rpy") ?? idx.scripts[0];
       if (preferred) {
         await get().openFile(preferred.rel_path, 1, true);
+        if (seq !== projectLoadSeq) return false;
       }
-      void get().preloadAllScripts(idx);
-      await get().loadProjectGuiDesign();
+      void get().preloadAllScripts(idx, seq);
+      await get().loadProjectGuiDesign(seq);
+      if (seq !== projectLoadSeq) return false;
       void get().refreshManagedProjects();
       await get().refreshGraph();
       return true;
     } catch (e) {
+      if (seq !== projectLoadSeq) return false;
       const msg = e instanceof Error ? e.message : String(e);
       set({ statusMessage: `새 프로젝트 생성 실패: ${msg}` });
       get().pushLog("stderr", msg);
@@ -473,38 +647,31 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   importProjectZip: async (file: File) => {
-    if (!await leaveDraft()) return false;
     if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 ZIP 프로젝트를 가져올까요?")) {
       return false;
     }
+    if (!await leaveDraft()) return false;
+    const seq = ++projectLoadSeq;
+    cancelEditorTimers();
+    resetEditBurst();
     try {
       const idx = await api.importProjectZipFile(file);
-      set({
-        projectIndex: idx,
-        activeFile: null,
-        dirty: false,
-        content: "",
-        savedContent: "",
-        blocks: [],
-        undoStack: [],
-        redoStack: [],
-        allScriptContents: {},
-        graph: null,
-        selectedCharacterVar: null,
-        activeWorkspace: "editor",
-        statusMessage: `ZIP 프로젝트 가져옴: ${idx.name}`,
-      });
+      if (seq !== projectLoadSeq) return false;
+      set(projectResetFields(idx, `ZIP 프로젝트 가져옴: ${idx.name}`));
       const preferred =
         idx.scripts.find((s) => s.rel_path.toLowerCase() === "script.rpy") ?? idx.scripts[0];
       if (preferred) {
         await get().openFile(preferred.rel_path, 1, true);
+        if (seq !== projectLoadSeq) return false;
       }
-      void get().preloadAllScripts(idx);
-      await get().loadProjectGuiDesign();
+      void get().preloadAllScripts(idx, seq);
+      await get().loadProjectGuiDesign(seq);
+      if (seq !== projectLoadSeq) return false;
       void get().refreshManagedProjects();
       await get().refreshGraph();
       return true;
     } catch (e) {
+      if (seq !== projectLoadSeq) return false;
       const msg = e instanceof Error ? e.message : String(e);
       set({ statusMessage: `ZIP 가져오기 실패: ${msg}` });
       get().pushLog("stderr", msg);
@@ -513,11 +680,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   deleteManagedProject: async (rootPath: string) => {
+    const wasActive = get().projectIndex?.root_path === rootPath;
     try {
+      if (wasActive) {
+        cancelEditorTimers();
+        resetEditBurst();
+        await clearCurrentRecovery();
+        set({ dirty: false });
+      }
       await api.deleteManagedProject(rootPath);
       await get().refreshManagedProjects();
-      if (get().projectIndex?.root_path === rootPath) {
-        await get().openSample();
+      if (wasActive) {
+        await get().openSample(true);
       }
       set({ statusMessage: "내장 보관함에서 프로젝트를 삭제했습니다." });
       return true;
@@ -537,6 +711,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     try {
       const created = await api.createScriptFile(idx.root_path, relPath, initialContent);
+      if (get().projectIndex?.root_path !== idx.root_path) return false;
       set((s) => ({
         allScriptContents: { ...s.allScriptContents, [created.rel_path]: created.content },
         statusMessage: `새 파일 생성됨: ${created.rel_path}`,
@@ -577,8 +752,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       }
       if (api.isTauri() && get().runtimeCaps.can_pick_directory) {
         const picked = await api.pickAssetFiles(kind);
-        if (picked.length === 0) return 0;
+        if (picked.length === 0 || get().projectIndex?.root_path !== idx.root_path) return 0;
         const res = await api.importAssetFiles(idx.root_path, picked, targetSubdir);
+        if (get().projectIndex?.root_path !== idx.root_path) return 0;
         set({
           projectIndex: res.index,
           statusMessage: `${kind === "image" ? "이미지" : "오디오"} ${res.added.length}개 추가됨 (${targetSubdir || "game/"})`,
@@ -600,6 +776,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!idx) return null;
     try {
       const res = await api.createAssetFolder(idx.root_path, relFolder);
+      if (get().projectIndex?.root_path !== idx.root_path) return null;
       set({
         projectIndex: res.index,
         statusMessage: `폴더 생성됨: ${res.folder}`,
@@ -618,12 +795,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!idx) return null;
     try {
       const res = await api.moveAssetFile(idx.root_path, fromRel, targetFolder);
+      if (get().projectIndex?.root_path !== idx.root_path) return null;
       set({
         projectIndex: res.index,
         statusMessage: res.from === res.to ? "같은 폴더입니다" : `이동됨: ${res.to}`,
       });
       if (res.from !== res.to) {
         await remapMovedAssetDraft(kind, res.from, res.to);
+        if (get().projectIndex?.root_path !== idx.root_path) return res.to;
         await get().refreshScene();
       }
       return res.to;
@@ -638,10 +817,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   updateCharacterDef: async (orig: CharacterDef, next) => {
     const { projectIndex, activeFile } = get();
     if (!projectIndex) return false;
-    const patch: BlockEditPatch = {
+    const makePatch = (startLine: number, endLine: number): BlockEditPatch => ({
       op: "replace_kind",
-      start_line: orig.line,
-      end_line: orig.line,
+      start_line: startLine,
+      end_line: endLine,
       indent: 0,
       kind: {
         type: "define_character",
@@ -650,25 +829,51 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         color: next.color?.trim() || null,
         image_tag: next.image_tag?.trim() || null,
       },
-    };
+    });
     try {
+      let updatedLine = orig.line;
       if (orig.file === activeFile) {
-        await get().applyEdit(patch, get().cursorLine);
+        const liveBlock = get().blocks.find(
+          (b) => b.kind.type === "define_character" && b.kind.var_name === orig.var_name,
+        );
+        const start = liveBlock?.start_line ?? orig.line;
+        const end = liveBlock?.end_line ?? orig.line;
+        updatedLine = start;
+        const ok = await get().applyEdit(makePatch(start, end), get().cursorLine);
+        if (!ok) return false;
       } else {
         const filePayload = await api.readScriptFile(projectIndex.root_path, orig.file);
-        const updated = await api.applyBlockEdit(orig.file, filePayload.content, patch);
+        if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
+        const liveBlock = filePayload.blocks.find(
+          (b) => b.kind.type === "define_character" && b.kind.var_name === orig.var_name,
+        );
+        const start = liveBlock?.start_line ?? orig.line;
+        const end = liveBlock?.end_line ?? orig.line;
+        updatedLine = start;
+        const updated = await api.applyBlockEdit(orig.file, filePayload.content, makePatch(start, end));
+        if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
         await api.saveScriptFile(projectIndex.root_path, orig.file, updated.content);
+        if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
         set((s) => ({
           allScriptContents: { ...s.allScriptContents, [orig.file]: updated.content },
         }));
       }
-      const latestContents = get().allScriptContents;
-      const nonTl = Object.fromEntries(Object.entries(latestContents).filter(([k]) => !k.startsWith("tl/")));
-      const updatedChars = extractCharactersFromFiles(nonTl);
-      set((s) => ({
-        projectIndex: s.projectIndex ? { ...s.projectIndex, characters: updatedChars } : null,
-        statusMessage: `캐릭터 정의 업데이트됨: ${orig.var_name} (${orig.file}:L${orig.line})`,
-      }));
+      const modifiedContent = get().allScriptContents[orig.file];
+      const fileChars =
+        typeof modifiedContent === "string"
+          ? extractCharactersFromFiles({ [orig.file]: modifiedContent })
+          : [];
+      set((s) => {
+        if (!s.projectIndex || s.projectIndex.root_path !== projectIndex.root_path) return {};
+        const preserved = s.projectIndex.characters.filter((c) => c.file !== orig.file);
+        const merged = [...preserved, ...fileChars].sort(
+          (a, b) => a.file.localeCompare(b.file) || a.line - b.line,
+        );
+        return {
+          projectIndex: { ...s.projectIndex, characters: merged },
+          statusMessage: `캐릭터 정의 업데이트됨: ${orig.var_name} (${orig.file}:L${updatedLine})`,
+        };
+      });
       await get().refreshScene();
       return true;
     } catch (e) {
@@ -679,7 +884,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
-  setContentFromEditor: (next: string) => {
+  setContentFromEditor: (next: string, meta?: CodeEditMeta) => {
     const prev = get().content;
     const active = get().activeFile;
     if (next === prev) return;
@@ -688,27 +893,103 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const newlineChanged =
       next.includes("\n") !== prev.includes("\n") ||
       next.split("\n").length !== prev.split("\n").length;
-    const coalesce =
-      lastCodeEditAt > 0 &&
-      now - lastCodeEditAt < UNDO_COALESCE_MS &&
-      lineDelta <= 12 &&
-      !newlineChanged &&
-      get().undoStack.length > 0;
-    lastCodeEditAt = now;
+    const diff = firstDiffLine(prev, next);
+    const curLine = get().cursorLine;
+    const curCol = get().cursorCol;
+    const fallbackOff = lineColToOffset(prev, curLine, curCol);
+    const prevEntry: HistoryEntry = {
+      content: prev,
+      cursorLine: curLine,
+      cursorCol: curCol,
+      selectionAnchor: meta ? meta.from : fallbackOff,
+      selectionHead: meta ? meta.to : fallbackOff,
+    };
+
+    const hasHistory = get().undoStack.length > 0;
+    const burst = lastEditBurst;
+    let coalesce = false;
+    if (hasHistory && burst) {
+      if (
+        (meta?.composing === true && burst.composing) ||
+        (meta &&
+          !meta.composing &&
+          burst.composing &&
+          meta.kind === "type" &&
+          now - burst.at < UNDO_COALESCE_MS &&
+          Math.abs(meta.from - burst.endPos) <= 2)
+      ) {
+        coalesce = true;
+      } else if (meta) {
+        const isSingleKind =
+          (meta.kind === "type" || meta.kind === "delete") &&
+          !(meta.deletedLen > 0 && meta.insertedLen > 0);
+        const contiguous =
+          meta.kind === "type"
+            ? meta.from === burst.endPos
+            : meta.to === burst.endPos || meta.from === burst.endPos;
+        coalesce =
+          isSingleKind &&
+          burst.hasMeta &&
+          burst.kind === meta.kind &&
+          !burst.composing &&
+          !meta.composing &&
+          now - burst.at < UNDO_COALESCE_MS &&
+          !newlineChanged &&
+          lineDelta <= 12 &&
+          contiguous;
+      } else {
+        coalesce =
+          diff.singleLineOnly &&
+          !burst.hasMeta &&
+          burst.line === diff.line &&
+          now - burst.at < UNDO_COALESCE_MS &&
+          !newlineChanged &&
+          lineDelta <= 12;
+      }
+    }
+
+    lastEditBurst = {
+      at: now,
+      kind: meta?.kind ?? "other",
+      endPos: meta ? meta.from + meta.insertedLen : 0,
+      line: diff.singleLineOnly ? diff.line : curLine,
+      composing: Boolean(meta?.composing),
+      hasMeta: Boolean(meta),
+    };
+
     set((s) => ({
       content: next,
       allScriptContents: active ? { ...s.allScriptContents, [active]: next } : s.allScriptContents,
       dirty: next !== s.savedContent,
-      undoStack: coalesce ? s.undoStack : [...s.undoStack.slice(-49), prev],
+      undoStack: coalesce ? s.undoStack : [...s.undoStack.slice(-49), prevEntry],
       redoStack: [],
+      selectionRestore: null,
     }));
+
     if (parseTimer) window.clearTimeout(parseTimer);
+    const seq = ++parseSeq;
+    const snapRoot = get().projectIndex?.root_path;
+    const snapFile = active;
+    const snapContent = next;
     parseTimer = window.setTimeout(async () => {
-      const blocks = await api.parseScriptContent(get().content);
-      const line = get().cursorLine;
-      const sel = blocks.findIndex((b) => line >= b.start_line && line <= b.end_line);
-      set({ blocks, selectedBlockIndex: sel >= 0 ? sel : null });
-      await get().refreshScene();
+      parseTimer = null;
+      try {
+        const blocks = await api.parseScriptContent(snapContent);
+        if (
+          seq !== parseSeq ||
+          get().projectIndex?.root_path !== snapRoot ||
+          get().activeFile !== snapFile ||
+          get().content !== snapContent
+        ) {
+          return;
+        }
+        const line = get().cursorLine;
+        const sel = blocks.findIndex((b) => line >= b.start_line && line <= b.end_line);
+        set({ blocks, selectedBlockIndex: sel >= 0 ? sel : null });
+        await get().refreshScene();
+      } catch (e) {
+        if (seq === parseSeq) get().pushLog("stderr", String(e));
+      }
     }, 120);
   },
 
@@ -718,18 +999,31 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     try {
       const updated = await api.applyBlockEdit(activeFile, content, patch);
       if (get().content !== content || get().activeFile !== activeFile || get().projectIndex?.root_path !== projectIndex.root_path) return false;
-      lastCodeEditAt = 0;
-      const nextLine = focusLine ?? get().cursorLine;
+      cancelEditorTimers();
+      resetEditBurst();
+      const curLine = get().cursorLine;
+      const curCol = get().cursorCol;
+      const curOff = lineColToOffset(content, curLine, curCol);
+      const prevEntry: HistoryEntry = {
+        content,
+        cursorLine: curLine,
+        cursorCol: curCol,
+        selectionAnchor: curOff,
+        selectionHead: curOff,
+      };
+      const nextLine = focusLine ?? curLine;
       const sel = updated.blocks.findIndex((b) => nextLine >= b.start_line && nextLine <= b.end_line);
       set((s) => ({
         content: updated.content,
         blocks: updated.blocks,
         allScriptContents: { ...s.allScriptContents, [activeFile]: updated.content },
         dirty: updated.content !== s.savedContent,
-        undoStack: [...s.undoStack.slice(-49), content],
+        undoStack: [...s.undoStack.slice(-49), prevEntry],
         redoStack: [],
         cursorLine: nextLine,
+        cursorCol: 1,
         selectedBlockIndex: sel >= 0 ? sel : null,
+        selectionRestore: null,
         jumpRequest: { line: nextLine, token: (s.jumpRequest?.token ?? 0) + 1 },
         statusMessage: "스크립트에 반영됨 (저장하려면 Ctrl+S)",
       }));
@@ -745,118 +1039,226 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   saveWorkspace: async () => {
-    if(get().activeWorkspace==="gui"){await saveDraft();return}
-    await get().saveActiveFile()
+    if (get().activeWorkspace === "gui") {
+      await saveDraft();
+      return;
+    }
+    await get().saveActiveFile();
   },
   exportDesign: async () => {
-    const {activeWorkspace, activeGuiDesign, activeGuiCss} = get();
+    const { activeWorkspace, activeGuiDesign, activeGuiCss } = get();
     if (activeWorkspace === "gui" && activeGuiDesign) {
-      const blob = new Blob([exportThemePackJson(activeGuiDesign, activeGuiCss)], {type: "application/json"});
+      const blob = new Blob([exportThemePackJson(activeGuiDesign, activeGuiCss)], { type: "application/json" });
       try {
         if (await api.downloadBlobOrSave(blob, activeGuiDesign.presetId + ".renpy-gui.json", "화면 디자인", ["json"])) {
-          set({statusMessage: "디자인을 JSON 파일로 내보냈습니다."});
+          set({ statusMessage: "디자인을 JSON 파일로 내보냈습니다." });
         }
       } catch (err) {
-        set({statusMessage: "디자인 내보내기 실패 " + String(err)});
+        set({ statusMessage: "디자인 내보내기 실패 " + String(err) });
       }
       return;
     }
-    return get().saveActiveFile();
+    await get().saveActiveFile();
   },
 
   saveActiveFile: async () => {
-    const { projectIndex, activeFile, content } = get();
-    if (!projectIndex || !activeFile) return;
-    lastCodeEditAt = 0;
-    try {
-      const saved = await api.saveScriptFile(projectIndex.root_path, activeFile, content);
-      if (get().activeFile !== activeFile || get().projectIndex?.root_path !== projectIndex.root_path) return;
-      const editedDuringSave = get().content !== content;
-      const msg = editedDuringSave
-        ? `저장 후 추가 수정됨: ${activeFile}`
-        : !api.isTauri()
-          ? `임시 저장됨 (브라우저 세션): ${activeFile}`
-          : `저장 완료: ${activeFile}`;
-      set((s) => ({
-        blocks: s.content === content ? saved.blocks : s.blocks,
-        savedContent: content,
-        allScriptContents: { ...s.allScriptContents, [activeFile]: s.content },
-        dirty: s.content !== content,
-        statusMessage: msg,
-      }));
-      useUiOverlayStore.getState().announce(msg);
-      await get().refreshProjectIndex();
-      await get().refreshGraph();
-    } catch (e) {
-      const errMsg = `저장 실패: ${String(e)}`;
-      get().pushLog("stderr", String(e));
-      set({ consoleOpen: true, statusMessage: errMsg });
-      useUiOverlayStore.getState().announce(errMsg);
+    if (activeSavePromise) {
+      saveQueued = true;
+      return activeSavePromise;
     }
+    const runSaveOnce = async (): Promise<boolean> => {
+      const { projectIndex, activeFile, content } = get();
+      if (!projectIndex || !activeFile) return false;
+      const seq = ++saveSeq;
+      const root = projectIndex.root_path;
+      resetEditBurst();
+      let savedOk = false;
+      try {
+        const saved = await api.saveScriptFile(root, activeFile, content);
+        if (seq !== saveSeq || get().activeFile !== activeFile || get().projectIndex?.root_path !== root) {
+          return false;
+        }
+        const editedDuringSave = get().content !== content;
+        const msg = editedDuringSave
+          ? `저장 후 추가 수정됨: ${activeFile}`
+          : !api.isTauri()
+            ? `임시 저장됨 (브라우저 세션): ${activeFile}`
+            : `저장 완료: ${activeFile}`;
+        set((s) => ({
+          blocks: s.content === content ? saved.blocks : s.blocks,
+          savedContent: content,
+          allScriptContents: { ...s.allScriptContents, [activeFile]: s.content },
+          dirty: s.content !== content,
+          statusMessage: msg,
+        }));
+        useUiOverlayStore.getState().announce(msg);
+        savedOk = true;
+      } catch (e) {
+        const errMsg = `저장 실패: ${String(e)}`;
+        get().pushLog("stderr", String(e));
+        set({ consoleOpen: true, statusMessage: errMsg });
+        useUiOverlayStore.getState().announce(errMsg);
+        return false;
+      }
+      if (savedOk) {
+        try {
+          await get().refreshProjectIndex();
+          await get().refreshGraph();
+        } catch (refreshErr) {
+          get().pushLog("stderr", `저장 후 인덱스 갱신 실패: ${String(refreshErr)}`);
+        }
+      }
+      return savedOk;
+    };
+
+    activeSavePromise = (async () => {
+      try {
+        let ok = await runSaveOnce();
+        while (saveQueued) {
+          saveQueued = false;
+          if (get().dirty) {
+            ok = (await runSaveOnce()) && ok;
+          }
+        }
+        return ok;
+      } finally {
+        activeSavePromise = null;
+        saveQueued = false;
+      }
+    })();
+    return activeSavePromise;
   },
 
   undo: () => {
     if (get().activeWorkspace === "gui") {
-      if(useBench.getState().current?.data.kind!=="gui"){
-        document.querySelector<HTMLButtonElement>('.asset-modal [data-edit="undo"]')?.click();return
+      if (useBench.getState().current?.data.kind !== "gui") {
+        useBench.getState().mediaHistory?.undo();
+        return;
       }
-      if(!useBench.getState().editing)return
+      if (!useBench.getState().editing) return;
       const state = get();
       const entry = state.guiPast.at(-1);
-      if (entry) set({...entry, guiPast: state.guiPast.slice(0, -1), guiFuture: [...state.guiFuture, guiSnapshot(state)]});
-      if(entry)syncGui();
+      if (entry) {
+        set({
+          ...entry,
+          guiPast: state.guiPast.slice(0, -1),
+          guiFuture: [...state.guiFuture.slice(-29), guiSnapshot(state)],
+        });
+        syncGui();
+      }
       return;
     }
-    const { undoStack, content, activeFile } = get();
+    const { undoStack, content, activeFile, projectIndex, cursorLine, cursorCol } = get();
     if (undoStack.length === 0) return;
-    lastCodeEditAt = 0;
-    const prev = undoStack[undoStack.length - 1];
+    cancelEditorTimers();
+    resetEditBurst();
+    const target = undoStack[undoStack.length - 1];
+    const root = projectIndex?.root_path;
+    const curOff = lineColToOffset(content, cursorLine, cursorCol);
+    const currentEntry: HistoryEntry = {
+      content,
+      cursorLine,
+      cursorCol,
+      selectionAnchor: curOff,
+      selectionHead: curOff,
+    };
+    const targetFallback = lineColToOffset(target.content, target.cursorLine, target.cursorCol);
     set((s) => ({
-      content: prev,
-      allScriptContents: activeFile ? { ...s.allScriptContents, [activeFile]: prev } : s.allScriptContents,
-      dirty: prev !== s.savedContent,
-      undoStack: undoStack.slice(0, -1),
-      redoStack: [...s.redoStack.slice(-49), content],
+      content: target.content,
+      allScriptContents: activeFile ? { ...s.allScriptContents, [activeFile]: target.content } : s.allScriptContents,
+      dirty: target.content !== s.savedContent,
+      undoStack: s.undoStack.slice(0, -1),
+      redoStack: [...s.redoStack.slice(-49), currentEntry],
+      cursorLine: target.cursorLine,
+      cursorCol: target.cursorCol,
+      selectionRestore: {
+        anchor: target.selectionAnchor ?? targetFallback,
+        head: target.selectionHead ?? targetFallback,
+        token: (s.selectionRestore?.token ?? 0) + 1,
+      },
     }));
-    void api.parseScriptContent(prev).then((blocks) => {
-      if (get().content !== prev) return;
-      const line = get().cursorLine;
-      const sel = blocks.findIndex((b) => line >= b.start_line && line <= b.end_line);
-      set({ blocks, selectedBlockIndex: sel >= 0 ? sel : null });
-      void get().refreshScene();
-    });
+    const parseTarget = target.content;
+    void api.parseScriptContent(parseTarget)
+      .then((blocks) => {
+        if (
+          get().content !== parseTarget ||
+          get().activeFile !== activeFile ||
+          get().projectIndex?.root_path !== root
+        ) {
+          return;
+        }
+        const line = get().cursorLine;
+        const sel = blocks.findIndex((b) => line >= b.start_line && line <= b.end_line);
+        set({ blocks, selectedBlockIndex: sel >= 0 ? sel : null });
+        void get().refreshScene();
+      })
+      .catch((err) => get().pushLog("stderr", String(err)));
   },
 
   redo: () => {
     if (get().activeWorkspace === "gui") {
-      if(useBench.getState().current?.data.kind!=="gui"){
-        document.querySelector<HTMLButtonElement>('.asset-modal [data-edit="redo"]')?.click();return
+      if (useBench.getState().current?.data.kind !== "gui") {
+        useBench.getState().mediaHistory?.redo();
+        return;
       }
-      if(!useBench.getState().editing)return
+      if (!useBench.getState().editing) return;
       const state = get();
       const entry = state.guiFuture.at(-1);
-      if (entry) set({...entry, guiFuture: state.guiFuture.slice(0, -1), guiPast: [...state.guiPast, guiSnapshot(state)]});
-      if(entry)syncGui();
+      if (entry) {
+        set({
+          ...entry,
+          guiFuture: state.guiFuture.slice(0, -1),
+          guiPast: [...state.guiPast.slice(-29), guiSnapshot(state)],
+        });
+        syncGui();
+      }
       return;
     }
-    const { redoStack, content, activeFile } = get();
+    const { redoStack, content, activeFile, projectIndex, cursorLine, cursorCol } = get();
     if (redoStack.length === 0) return;
-    lastCodeEditAt = 0;
-    const next = redoStack[redoStack.length - 1];
+    cancelEditorTimers();
+    resetEditBurst();
+    const target = redoStack[redoStack.length - 1];
+    const root = projectIndex?.root_path;
+    const curOff = lineColToOffset(content, cursorLine, cursorCol);
+    const currentEntry: HistoryEntry = {
+      content,
+      cursorLine,
+      cursorCol,
+      selectionAnchor: curOff,
+      selectionHead: curOff,
+    };
+    const targetFallback = lineColToOffset(target.content, target.cursorLine, target.cursorCol);
     set((s) => ({
-      content: next,
-      allScriptContents: activeFile ? { ...s.allScriptContents, [activeFile]: next } : s.allScriptContents,
-      dirty: next !== s.savedContent,
-      undoStack: [...s.undoStack.slice(-49), content],
-      redoStack: redoStack.slice(0, -1),
+      content: target.content,
+      allScriptContents: activeFile ? { ...s.allScriptContents, [activeFile]: target.content } : s.allScriptContents,
+      dirty: target.content !== s.savedContent,
+      undoStack: [...s.undoStack.slice(-49), currentEntry],
+      redoStack: s.redoStack.slice(0, -1),
+      cursorLine: target.cursorLine,
+      cursorCol: target.cursorCol,
+      selectionRestore: {
+        anchor: target.selectionAnchor ?? targetFallback,
+        head: target.selectionHead ?? targetFallback,
+        token: (s.selectionRestore?.token ?? 0) + 1,
+      },
     }));
-    void api.parseScriptContent(next).then((blocks) => {
-      if (get().content !== next) return;
-      const line = get().cursorLine;
-      const sel = blocks.findIndex((b) => line >= b.start_line && line <= b.end_line);
-      set({ blocks, selectedBlockIndex: sel >= 0 ? sel : null });
-      void get().refreshScene();
-    });
+    const parseTarget = target.content;
+    void api.parseScriptContent(parseTarget)
+      .then((blocks) => {
+        if (
+          get().content !== parseTarget ||
+          get().activeFile !== activeFile ||
+          get().projectIndex?.root_path !== root
+        ) {
+          return;
+        }
+        const line = get().cursorLine;
+        const sel = blocks.findIndex((b) => line >= b.start_line && line <= b.end_line);
+        set({ blocks, selectedBlockIndex: sel >= 0 ? sel : null });
+        void get().refreshScene();
+      })
+      .catch((err) => get().pushLog("stderr", String(err)));
   },
 
   setCursorLine: (line: number, fromCodeEditor = false) => {
@@ -877,6 +1279,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }));
     if (sceneTimer) window.clearTimeout(sceneTimer);
     sceneTimer = window.setTimeout(() => {
+      sceneTimer = null;
       void get().refreshScene();
     }, 50);
   },
@@ -884,9 +1287,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   selectBlock: (idx: number) => {
     const b = get().blocks[idx];
     if (!b) return;
+    if (sceneTimer) {
+      window.clearTimeout(sceneTimer);
+      sceneTimer = null;
+    }
     set((s) => ({
       selectedBlockIndex: idx,
       cursorLine: b.start_line,
+      cursorCol: 1,
       jumpRequest: { line: b.start_line, token: (s.jumpRequest?.token ?? 0) + 1 },
       autoPlaying: false,
     }));
@@ -896,21 +1304,36 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   refreshScene: async () => {
     const { projectIndex, content, cursorLine } = get();
     if (!projectIndex) return;
-    const scene = await api.computeSceneState(projectIndex.root_path, content, cursorLine);
+    const seq = ++sceneSeq;
+    const root = projectIndex.root_path;
+    const scene = await api.computeSceneState(root, content, cursorLine);
+    if (
+      seq !== sceneSeq ||
+      get().projectIndex?.root_path !== root ||
+      get().content !== content ||
+      get().cursorLine !== cursorLine
+    ) {
+      return;
+    }
     set({ sceneState: scene });
   },
 
   refreshGraph: async () => {
     const idx = get().projectIndex;
     if (!idx) return;
-    const graph = await api.buildProjectGraph(idx.root_path);
+    const seq = ++graphSeq;
+    const root = idx.root_path;
+    const graph = await api.buildProjectGraph(root);
+    if (seq !== graphSeq || get().projectIndex?.root_path !== root) return;
     set({ graph });
   },
 
   refreshProjectIndex: async () => {
     const idx = get().projectIndex;
     if (!idx) return;
-    const nextIdx = await api.openProject(idx.root_path);
+    const root = idx.root_path;
+    const nextIdx = await api.openProject(root);
+    if (get().projectIndex?.root_path !== root) return;
     set({ projectIndex: nextIdx });
   },
 
@@ -929,6 +1352,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       sidebarActionRequest: { kind, token: (s.sidebarActionRequest?.token ?? 0) + 1 },
     }));
   },
+  clearSidebarAction: () => set({ sidebarActionRequest: null }),
   setSelectedCharacterVar: (varName) => set({ selectedCharacterVar: varName }),
   setConsoleOpen: (open) => {
     set({ consoleOpen: open });
@@ -1028,31 +1452,43 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   runGame: async () => {
     const { projectIndex, settings, dirty } = get();
-    if (!projectIndex) return;
-    if (dirty) await get().saveActiveFile();
-    if (get().dirty) return;
-    useLayoutStore.getState().ensurePaneVisible("console");
-    set({ consoleOpen: true, running: true });
+    if (!projectIndex || get().running || launchingGame) return;
+    launchingGame = true;
     try {
+      if (dirty) {
+        const ok = await get().saveActiveFile();
+        if (!ok || get().dirty) return;
+      }
+      if (get().projectIndex?.root_path !== projectIndex.root_path) return;
+      useLayoutStore.getState().ensurePaneVisible("console");
+      set({ consoleOpen: true, running: true });
       await api.runRenpyProject(projectIndex.root_path, settings.rust_accel_enabled);
     } catch (e) {
       set({ running: false });
       get().pushLog("stderr", String(e));
+    } finally {
+      launchingGame = false;
     }
   },
 
   lintGame: async () => {
     const { projectIndex, dirty } = get();
-    if (!projectIndex) return;
-    if (dirty) await get().saveActiveFile();
-    if (get().dirty) return;
-    useLayoutStore.getState().ensurePaneVisible("console");
-    set({ consoleOpen: true, running: true });
+    if (!projectIndex || get().running || launchingGame) return;
+    launchingGame = true;
     try {
+      if (dirty) {
+        const ok = await get().saveActiveFile();
+        if (!ok || get().dirty) return;
+      }
+      if (get().projectIndex?.root_path !== projectIndex.root_path) return;
+      useLayoutStore.getState().ensurePaneVisible("console");
+      set({ consoleOpen: true, running: true });
       await api.lintRenpyProject(projectIndex.root_path);
     } catch (e) {
       set({ running: false });
       get().pushLog("stderr", String(e));
+    } finally {
+      launchingGame = false;
     }
   },
 
@@ -1092,17 +1528,32 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   clearExportResult: () => set({ exportArtifacts: [], exportLastResult: null }),
 
   reloadConfigFilesIfOpen: async () => {
-    const { projectIndex, activeFile } = get();
+    const projectIndex = get().projectIndex;
     if (!projectIndex) return;
+    const root = projectIndex.root_path;
     for (const rel of ["options.rpy", "gui.rpy"]) {
       try {
-        const f = await api.readScriptFile(projectIndex.root_path, rel);
-        set((s) => ({
-          allScriptContents: { ...s.allScriptContents, [rel]: f.content },
-          ...(activeFile === rel
-            ? { content: f.content, savedContent: f.content, blocks: f.blocks, dirty: false }
-            : {}),
-        }));
+        const f = await api.readScriptFile(root, rel);
+        if (get().projectIndex?.root_path !== root) return;
+        let replacedActive = false;
+        set((s) => {
+          if (s.projectIndex?.root_path !== root) return {};
+          const shouldReplaceActive = s.activeFile === rel && !s.dirty;
+          if (shouldReplaceActive) replacedActive = true;
+          return {
+            allScriptContents:
+              s.activeFile === rel && s.dirty
+                ? s.allScriptContents
+                : { ...s.allScriptContents, [rel]: f.content },
+            ...(shouldReplaceActive
+              ? { content: f.content, savedContent: f.content, blocks: f.blocks, dirty: false }
+              : {}),
+          };
+        });
+        if (replacedActive) {
+          cancelEditorTimers();
+          resetEditBurst();
+        }
       } catch {
         // file may not exist
       }
@@ -1132,12 +1583,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { cursorLine, content } = get();
     const totalLines = content.split("\n").length;
     const afterLine = Math.min(Math.max(1, cursorLine), totalLines);
-    await get().applyEdit({ op: "insert_after", after_line: afterLine, text: snippet }, afterLine + 1);
+    const ok = await get().applyEdit({ op: "insert_after", after_line: afterLine, text: snippet }, afterLine + 1);
+    if (!ok) return;
     set({ activeWorkspace: "editor", statusMessage: "학습 예시 코드가 현재 줄 아래에 삽입되었습니다." });
   },
 
   loadProjectGuiDesign: async () => {
     const idx = get().projectIndex;
+    const seq = ++guiLoadSeq;
     if (!idx) {
       const preset = getGuiPreset("renpy-default");
       set({
@@ -1145,20 +1598,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         activeGuiCss: serializeGuiCss(preset),
         guiCssDiagnostics: [],
         guiHasBackup: false,
-        guiDesignDirty: false, guiPast: [], guiFuture: [],
+        guiDesignDirty: false,
+        guiPast: [],
+        guiFuture: [],
         projectFonts: [],
       });
       return;
     }
     try {
       const loaded = await api.readProjectGuiDesign(idx.root_path);
-      if(get().projectIndex?.root_path!==idx.root_path)return
-      let applied:Record<string,string>={}
+      if (seq !== guiLoadSeq || get().projectIndex?.root_path !== idx.root_path) return;
+      let applied: Record<string, string> = {};
       let spec: GuiThemeSpec;
       if (loaded.saved_design_json) {
         try {
-          const {studioApplied,...parsed}=JSON.parse(loaded.saved_design_json);
-          applied=studioApplied??{}
+          const { studioApplied, ...parsed } = JSON.parse(loaded.saved_design_json);
+          applied = studioApplied ?? {};
           spec = {
             ...hydrateGuiSpecFromRpy(loaded.gui_rpy_content),
             ...parsed,
@@ -1178,22 +1633,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         activeGuiCss: serializeGuiCss(spec),
         guiCssDiagnostics: [],
         guiHasBackup: loaded.has_backup,
-        guiDesignDirty: false, guiPast: [], guiFuture: [],
+        guiDesignDirty: false,
+        guiPast: [],
+        guiFuture: [],
         projectFonts: loaded.fonts,
       });
-      await initBench(idx.root_path,spec,applied);
+      await initBench(idx.root_path, spec, applied);
     } catch {
-      if(get().projectIndex?.root_path!==idx.root_path)return
+      if (seq !== guiLoadSeq || get().projectIndex?.root_path !== idx.root_path) return;
       const preset = getGuiPreset("renpy-default");
       set({
         activeGuiDesign: preset,
         activeGuiCss: serializeGuiCss(preset),
         guiCssDiagnostics: [],
         guiHasBackup: false,
-        guiDesignDirty: false, guiPast: [], guiFuture: [],
+        guiDesignDirty: false,
+        guiPast: [],
+        guiFuture: [],
         projectFonts: [],
       });
-      await initBench(idx.root_path,preset)
+      await initBench(idx.root_path, preset);
     }
   },
 
@@ -1201,7 +1660,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const nextCss = cssOverride ?? serializeGuiCss(spec);
     set({
       activeGuiDesign: spec,
-      guiPast: continuing ? get().guiPast : [...get().guiPast.slice(-29), guiSnapshot(get())], guiFuture: [],
+      guiPast: continuing ? get().guiPast : [...get().guiPast.slice(-29), guiSnapshot(get())],
+      guiFuture: [],
       activeGuiCss: nextCss,
       guiCssDiagnostics: cssOverride ? parseGuiCss(cssOverride, spec).diagnostics : [],
       guiDesignDirty: true,
@@ -1211,10 +1671,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   setActiveGuiCss: (css: string) => {
     if (css === get().activeGuiCss) return;
+    const now = Date.now();
+    const coalesce = now - lastGuiCssEditAt < UNDO_COALESCE_MS && get().guiPast.length > 0;
+    lastGuiCssEditAt = now;
     const current = get().activeGuiDesign ?? getGuiPreset("renpy-default");
     const { spec, diagnostics } = parseGuiCss(css, current);
     set({
-      guiPast: [...get().guiPast.slice(-29), guiSnapshot(get())], guiFuture: [],
+      guiPast: coalesce ? get().guiPast : [...get().guiPast.slice(-29), guiSnapshot(get())],
+      guiFuture: [],
       activeGuiCss: css,
       activeGuiDesign: spec,
       guiCssDiagnostics: diagnostics,
@@ -1235,17 +1699,22 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { projectIndex, activeGuiDesign } = get();
     if (!projectIndex || !activeGuiDesign) return false;
     try {
-      if(!await saveDraft()){set({statusMessage:useBench.getState().error||"시안 저장에 실패했습니다."});return false}
-      const {revision,applied}=useBench.getState()
-      const studioApplied={...applied}
-      if(opts.patchGuiRpy&&projectIndex.scripts.some(x=>x.rel_path==="gui.rpy"))studioApplied.variables=revision
-      if(opts.writePngAssets)studioApplied.images=revision
-      if(opts.writeStylesRpy)studioApplied.styles=revision
+      if (!await saveDraft()) {
+        set({ statusMessage: useBench.getState().error || "시안 저장에 실패했습니다." });
+        return false;
+      }
+      if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
+      const { revision, applied } = useBench.getState();
+      const studioApplied = { ...applied };
+      if (opts.patchGuiRpy && projectIndex.scripts.some((x) => x.rel_path === "gui.rpy")) studioApplied.variables = revision;
+      if (opts.writePngAssets) studioApplied.images = revision;
+      if (opts.writeStylesRpy) studioApplied.styles = revision;
       const defines = compileGuiDefines(activeGuiDesign);
       const stylesRpy = opts.writeStylesRpy ? compileGuiStylesRpy(activeGuiDesign) : null;
       const generated = opts.writePngAssets ? await renderAllGuiSkinPngs(activeGuiDesign) : [];
+      if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
       const result = await api.applyProjectGuiDesign(projectIndex.root_path, {
-        design_json: JSON.stringify({...activeGuiDesign,studioApplied}, null, 2),
+        design_json: JSON.stringify({ ...activeGuiDesign, studioApplied }, null, 2),
         gui_rpy_defines: defines,
         patch_gui_rpy: opts.patchGuiRpy,
         styles_rpy_content: stylesRpy,
@@ -1253,8 +1722,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         png_assets: generated.map((g) => ({ rel_path: g.relPath, base64_png: g.base64 })),
         write_png_assets: opts.writePngAssets,
       });
+      if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
       await get().reloadConfigFilesIfOpen();
+      if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
       await get().refreshProjectIndex();
+      if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
       set({
         guiHasBackup: true,
         guiDesignDirty: false,
@@ -1262,7 +1734,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           result.backup_created ? " · 원본 자동 백업됨" : ""
         }`,
       });
-      useBench.setState({applied:studioApplied})
+      useBench.setState({ applied: studioApplied });
       get().pushLog(
         "system",
         `[화면 디자인 적용] ${result.updated_files.length}개 파일 업데이트 (PNG ${result.png_count}장)${
@@ -1283,12 +1755,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!idx) return false;
     try {
       const restored = await api.restoreProjectGuiBackup(idx.root_path);
+      if (get().projectIndex?.root_path !== idx.root_path) return false;
       await get().reloadConfigFilesIfOpen();
+      if (get().projectIndex?.root_path !== idx.root_path) return false;
       await get().refreshProjectIndex();
-      useBench.setState({applied:{}});
+      if (get().projectIndex?.root_path !== idx.root_path) return false;
+      useBench.setState({ applied: {} });
       set({
         guiHasBackup: false,
-        guiDesignDirty: false, guiPast: [], guiFuture: [],
+        guiDesignDirty: false,
+        guiPast: [],
+        guiFuture: [],
         statusMessage: `원본 GUI 복원 완료 (${restored.length}개 항목)`,
       });
       get().pushLog("system", `[GUI 원본 복원] ${restored.length}개 파일 복원 완료`);
@@ -1309,8 +1786,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (!picked) {
         picked = await api.pickFontFile();
       }
-      if (!picked) return null;
+      if (!picked || get().projectIndex?.root_path !== idx.root_path) return null;
       const rel = await api.importProjectFont(idx.root_path, picked);
+      if (get().projectIndex?.root_path !== idx.root_path) return null;
       set((s) => ({
         projectFonts: s.projectFonts.includes(rel) ? s.projectFonts : [...s.projectFonts, rel].sort(),
         statusMessage: `폰트 추가됨: ${rel}`,
@@ -1328,6 +1806,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     if (!idx) return null;
     try {
       const rel = await api.importProjectFontFile(idx.root_path, file);
+      if (get().projectIndex?.root_path !== idx.root_path) return null;
       set((s) => ({
         projectFonts: s.projectFonts.includes(rel) ? s.projectFonts : [...s.projectFonts, rel].sort(),
         statusMessage: `폰트 추가됨: ${rel}`,

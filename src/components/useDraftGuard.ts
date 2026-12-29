@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { useEditorStore } from "../store/editorStore";
-import { isImeComposing } from "../lib/a11y";
+import { isImeComposing, isTextInputElement } from "../lib/a11y";
 
 /** Hold navigation while the inspector owns an uncommitted edit. */
 export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: boolean) {
@@ -32,6 +32,11 @@ export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: bo
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.type === "pointerdown") return;
+      if (event.type === "wheel") {
+        if (!target.closest("#pane-timeline")) return;
+        ask(() => {});
+        return;
+      }
       const button = target.closest<HTMLElement>("button,[role=option],[role=treeitem],[role=tab]");
       const row = target.closest<HTMLElement>("[data-block-idx]");
       const index = row?.dataset.blockIdx;
@@ -58,12 +63,23 @@ export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: bo
       if (isImeComposing(e)) return;
       if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
       const mod = e.ctrlKey || e.metaKey;
-      if (panel.current?.contains(e.target as Node) && !["F5", "F6"].includes(e.key)
-        && (!mod || ["a","c","v","x","y","z","enter","arrowleft","arrowright","arrowup","arrowdown","home","end","backspace","delete"].includes(e.key.toLowerCase()))) return;
+      const lower = e.key.toLowerCase();
+      const isUndoRedo = mod && (lower === "z" || lower === "y");
+      const inPanel = Boolean(panel.current?.contains(e.target as Node));
+      if (
+        inPanel &&
+        !["F5", "F6"].includes(e.key) &&
+        (!mod ||
+          (isUndoRedo
+            ? isTextInputElement(e.target)
+            : ["a", "c", "v", "x", "enter", "arrowleft", "arrowright", "arrowup", "arrowdown", "home", "end", "backspace", "delete"].includes(lower)))
+      ) {
+        return;
+      }
       if (["Control","Meta","Shift","Alt"].includes(e.key)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const isSave = mod && e.key.toLowerCase() === "s";
+      const isSave = mod && !e.shiftKey && lower === "s";
       ask(() => {
         if (isSave) void useEditorStore.getState().saveActiveFile();
         else window.dispatchEvent(new KeyboardEvent("keydown", e));
@@ -75,10 +91,12 @@ export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: bo
     };
     const events = ["pointerdown","click","dragstart","contextmenu"];
     events.forEach(name => window.addEventListener(name, outside, true));
+    window.addEventListener("wheel", outside, { capture: true, passive: false });
     window.addEventListener("keydown", key, true);
     window.addEventListener("beforeunload", unload);
     return () => {
       events.forEach(name => window.removeEventListener(name, outside, true));
+      window.removeEventListener("wheel", outside, { capture: true });
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("beforeunload", unload);
     };

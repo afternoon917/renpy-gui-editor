@@ -209,8 +209,57 @@ function escapeRenpyStr(s: string): string {
   return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "").replace(/\n/g, "\\n");
 }
 
+function stripCommentOutsideQuotes(s: string): string {
+  let quote: string | null = null;
+  let escaped = false;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "#") return s.slice(0, i).trimEnd();
+  }
+  return s.trimEnd();
+}
+
+function unescapePyLinear(inner: string): string {
+  let out = "";
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (ch === "\\" && i + 1 < inner.length) {
+      const next = inner[i + 1];
+      if (next === "n") out += "\n";
+      else if (next === "r") out += "\r";
+      else if (next === "t") out += "\t";
+      else if (next === '"' || next === "'" || next === "\\") out += next;
+      else out += "\\" + next;
+      i += 1;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function matchDefineRhs(trimmed: string, key: string): string | null {
+  if (!trimmed.startsWith("define ")) return null;
+  const afterDefine = trimmed.slice(7).trimStart();
+  if (!afterDefine.startsWith(key)) return null;
+  const afterKey = afterDefine.slice(key.length).trimStart();
+  if (!afterKey.startsWith("=")) return null;
+  return afterKey.slice(1).trim();
+}
+
 function escapeTripleStr(s: string): string {
-  return s.replace(/\\/g, "\\\\").replace(/"""/g, '\\"\\"\\"').replace(/\r/g, "");
+  const out = s.replace(/\\/g, "\\\\").replace(/"""/g, '\\"\\"\\"').replace(/\r/g, "");
+  return out.replace(/"+$/, (m) => '\\"'.repeat(m.length));
 }
 
 function unquotePy(raw: string): string {
@@ -218,49 +267,45 @@ function unquotePy(raw: string): string {
   const wrap = s.match(/^_\((.*)\)$/s);
   if (wrap) s = wrap[1].trim();
   if (s.startsWith('"""') && s.endsWith('"""') && s.length >= 6) {
-    return s.slice(3, -3).replace(/\\"\\"\\"/g, '"""').replace(/\\\\/g, "\\");
+    return unescapePyLinear(s.slice(3, -3));
   }
   if (s.startsWith("'''") && s.endsWith("'''") && s.length >= 6) {
-    return s.slice(3, -3).replace(/\\'\\'\\'/g, "'''").replace(/\\\\/g, "\\");
+    return unescapePyLinear(s.slice(3, -3));
   }
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     if (s.length >= 2) {
-      return s
-        .slice(1, -1)
-        .replace(/\\n/g, "\n")
-        .replace(/\\"/g, '"')
-        .replace(/\\'/g, "'")
-        .replace(/\\\\/g, "\\");
+      return unescapePyLinear(s.slice(1, -1));
     }
   }
   return s;
 }
 
 function extractDefine(text: string, key: string): string | null {
-  const prefix = `define ${key} =`;
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i += 1) {
     const trimmed = lines[i].replace(/\r$/, "").trim();
     if (trimmed.startsWith("#")) continue;
-    if (trimmed.startsWith(prefix)) {
-      let rhs = trimmed.slice(prefix.length).trim();
-      const marker = rhs.includes('"""') ? '"""' : rhs.includes("'''") ? "'''" : null;
-      if (marker && rhs.split(marker).length < 3) {
+    const rawRhs = matchDefineRhs(trimmed, key);
+    if (rawRhs !== null) {
+      const cleanRhs = stripCommentOutsideQuotes(rawRhs).trim();
+      const marker = cleanRhs.includes('"""') ? '"""' : cleanRhs.includes("'''") ? "'''" : null;
+      if (marker && cleanRhs.split(marker).length < 3) {
+        let buf = rawRhs;
         while (i + 1 < lines.length) {
           i += 1;
           const nextLine = lines[i].replace(/\r$/, "");
-          rhs += `\n${nextLine}`;
+          buf += `\n${nextLine}`;
           if (nextLine.includes(marker)) break;
         }
+        return buf;
       }
-      return rhs;
+      return cleanRhs;
     }
   }
   return null;
 }
 
 function upsertDefine(text: string, key: string, rhs: string): string {
-  const prefix = `define ${key} =`;
   const nl = text.includes("\r\n") ? "\r\n" : "\n";
   const rawLines = text.split("\n");
   const out: string[] = [];
@@ -268,13 +313,14 @@ function upsertDefine(text: string, key: string, rhs: string): string {
   for (let i = 0; i < rawLines.length; i += 1) {
     const line = rawLines[i].replace(/\r$/, "");
     const trimmed = line.trim();
-    if (!replaced && !trimmed.startsWith("#") && trimmed.startsWith(prefix)) {
-      const oldRhs = trimmed.slice(prefix.length).trim();
+    const rawOldRhs = !replaced && !trimmed.startsWith("#") ? matchDefineRhs(trimmed, key) : null;
+    if (rawOldRhs !== null) {
+      const cleanOldRhs = stripCommentOutsideQuotes(rawOldRhs).trim();
       const indent = line.slice(0, line.length - line.trimStart().length);
       out.push(`${indent}define ${key} = ${rhs}`);
       replaced = true;
-      const marker = oldRhs.includes('"""') ? '"""' : oldRhs.includes("'''") ? "'''" : null;
-      if (marker && oldRhs.split(marker).length < 3) {
+      const marker = cleanOldRhs.includes('"""') ? '"""' : cleanOldRhs.includes("'''") ? "'''" : null;
+      if (marker && cleanOldRhs.split(marker).length < 3) {
         while (i + 1 < rawLines.length) {
           i += 1;
           if (rawLines[i].includes(marker)) break;
@@ -488,7 +534,7 @@ export function generateBrowserStarterFiles(opts: NewProjectOptions): Record<str
     `define gui.game_menu_background = ${bgGame}`,
     'define gui.text_font = "DejaVuSans.ttf"',
     opts.language === "korean" || opts.language === "japanese"
-      ? '\ninit -1 python:\n    if renpy.loadable("SourceHanSansLite.ttf"):\n        gui.system_font = gui.text_font = gui.name_text_font = gui.interface_text_font = "SourceHanSansLite.ttf"'
+      ? '\ninit 1 python:\n    if renpy.loadable("SourceHanSansLite.ttf"):\n        gui.system_font = gui.text_font = gui.name_text_font = gui.interface_text_font = "SourceHanSansLite.ttf"'
       : "",
     "",
   ].join("\n");

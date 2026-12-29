@@ -43,6 +43,7 @@ interface UiOverlayState {
   activePane: DockPaneId;
   draggingDockPane: DockPaneId | null;
   announcement: string;
+  inspectorDirty: boolean;
 
   openPalette: (mode: Exclude<PaletteMode, null>) => void;
   closePalette: () => void;
@@ -55,8 +56,10 @@ interface UiOverlayState {
   }) => void;
   closeContextMenu: (restoreFocus?: boolean) => void;
   requestFocus: (target: FocusTarget) => void;
+  clearFocusRequest: () => void;
   setActivePane: (pane: DockPaneId) => void;
   setDraggingDockPane: (pane: DockPaneId | null) => void;
+  setInspectorDirty: (dirty: boolean) => void;
   announce: (msg: string) => void;
 }
 
@@ -67,6 +70,7 @@ export const useUiOverlayStore = create<UiOverlayState>((set, get) => ({
   activePane: "blocks",
   draggingDockPane: null,
   announcement: "",
+  inspectorDirty: false,
 
   openPalette: (mode) => set({ paletteMode: mode, contextMenu: null }),
   closePalette: () => set({ paletteMode: null }),
@@ -87,7 +91,10 @@ export const useUiOverlayStore = create<UiOverlayState>((set, get) => ({
     set({ contextMenu: null });
     if (restoreFocus && prev && prev.isConnected) {
       window.setTimeout(() => {
-        if (prev.isConnected) prev.focus();
+        const ae = document.activeElement;
+        if (prev.isConnected && (!ae || ae === document.body || ae === document.documentElement)) {
+          prev.focus();
+        }
       }, 0);
     }
   },
@@ -97,12 +104,20 @@ export const useUiOverlayStore = create<UiOverlayState>((set, get) => ({
       focusRequest: { target, token: (s.focusRequest?.token ?? 0) + 1 },
     })),
 
+  clearFocusRequest: () => {
+    if (get().focusRequest !== null) set({ focusRequest: null });
+  },
+
   setActivePane: (pane) => {
     if (get().activePane !== pane) set({ activePane: pane });
   },
 
   setDraggingDockPane: (pane) => {
     if (get().draggingDockPane !== pane) set({ draggingDockPane: pane });
+  },
+
+  setInspectorDirty: (dirty) => {
+    if (get().inspectorDirty !== dirty) set({ inspectorDirty: dirty });
   },
 
   announce: (msg) => {

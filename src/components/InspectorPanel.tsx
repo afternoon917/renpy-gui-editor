@@ -51,6 +51,13 @@ export function InspectorPanel() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const guard = useDraftGuard(panelRef, Boolean(editing));
+  const setInspectorDirty = useUiOverlayStore((s) => s.setInspectorDirty);
+  const clearFocusRequest = useUiOverlayStore((s) => s.clearFocusRequest);
+
+  useEffect(() => {
+    setInspectorDirty(editing !== null);
+    return () => setInspectorDirty(false);
+  }, [editing, setInspectorDirty]);
 
   const candidateImageTags = useMemo(
     () => listCandidateImageTags(projectIndex?.images ?? []),
@@ -109,7 +116,8 @@ export function InspectorPanel() {
     if (focusRequest?.target !== "inspector") return;
     const primary = panelRef.current?.querySelector<HTMLElement>('[data-inspector-primary="1"]');
     primary?.focus();
-  }, [focusRequest]);
+    clearFocusRequest();
+  }, [focusRequest, clearFocusRequest]);
 
   if (!block) {
     return (
@@ -256,8 +264,10 @@ export function InspectorPanel() {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      resetDrafts();
-      announce("변경 사항을 되돌렸습니다");
+      if (editing !== null) {
+        resetDrafts();
+        announce("변경 사항을 되돌렸습니다");
+      }
       requestFocus("blocks");
     }
   };
@@ -319,7 +329,10 @@ export function InspectorPanel() {
           id: "insp-code",
           label: "코드 편집기로 이동",
           icon: "bullet_go",
-          onSelect: () => requestFocus("code"),
+          onSelect: () => {
+            if (editing) guard.ask(() => requestFocus("code"));
+            else requestFocus("code");
+          },
         },
       ],
     });
@@ -351,7 +364,7 @@ export function InspectorPanel() {
               <select value={speakerDraft} onChange={(e) => setSpeakerDraft(e.target.value)} className="w-full h-[24px]">
                 <option value="">(나레이션)</option>
                 {(projectIndex?.characters ?? []).map((c) => (
-                  <option key={c.var_name} value={c.var_name}>
+                  <option key={`${c.file}:${c.var_name}:${c.line}`} value={c.var_name}>
                     {c.display_name} ({c.var_name})
                   </option>
                 ))}
@@ -433,8 +446,12 @@ export function InspectorPanel() {
               type="button"
               className="win98-btn-compact w-full"
               onClick={() => {
-                setSidebarTab("characters");
-                setSelectedCharacterVar(k.var_name);
+                const go = () => {
+                  setSidebarTab("characters");
+                  setSelectedCharacterVar(k.var_name);
+                };
+                if (editing) guard.ask(go);
+                else go();
               }}
             >
               <SilkIcon name="person_search" size={12} /> 탐색기 캐릭터 뷰어에서 스프라이트 보기
@@ -672,7 +689,18 @@ export function InspectorPanel() {
         <button type="button" className="win98-btn-compact" disabled={!editing || busy} onClick={resetDrafts} title="되돌리기 (Esc)">되돌리기</button>
         <button type="button" className="win98-btn-compact win98-btn-primary" disabled={!editing || busy} onClick={() => void applyDraft()} title="적용 (Ctrl+Enter)">적용 Ctrl+↵</button>
       </div>
-      <dialog ref={guard.dialog} className="draft-dialog" aria-label="미적용 변경 사항" onCancel={() => guard.finish(false)}>
+      <dialog
+        ref={guard.dialog}
+        className="draft-dialog"
+        aria-label="미적용 변경 사항"
+        onCancel={(e) => {
+          if (busy) {
+            e.preventDefault();
+            return;
+          }
+          guard.finish(false);
+        }}
+      >
         <strong>수정한 내용을 스크립트에 적용할까요?</strong>
         <p className="my-3">L{block.start_line} · 버리면 입력한 내용이 사라집니다.</p>
         <div className="flex justify-end gap-2">

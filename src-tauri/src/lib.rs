@@ -273,14 +273,42 @@ fn open_sample_project(app: AppHandle) -> Result<ProjectIndex, String> {
     Ok(index)
 }
 
+fn resolve_safe_script_path(game_dir: &Path, rel_path: &str) -> Result<(String, PathBuf), String> {
+    let clean_rel = sanitize_rel_path(rel_path)?;
+    let game_canon = strip_windows_verbatim_prefix(
+        &game_dir.canonicalize().map_err(|e| format!("게임 폴더 확인 실패: {e}"))?,
+    );
+    let full = game_canon.join(&clean_rel);
+    if full.exists() {
+        let full_canon = strip_windows_verbatim_prefix(
+            &full.canonicalize().map_err(|e| format!("파일 경로 확인 실패: {e}"))?,
+        );
+        if !full_canon.starts_with(&game_canon) {
+            return Err("프로젝트 game/ 폴더 외부 경로에는 접근할 수 없습니다.".to_string());
+        }
+        return Ok((clean_rel, full_canon));
+    }
+    if let Some(parent) = full.parent() {
+        if parent.exists() {
+            let parent_canon = strip_windows_verbatim_prefix(
+                &parent.canonicalize().map_err(|e| format!("상위 폴더 확인 실패: {e}"))?,
+            );
+            if !parent_canon.starts_with(&game_canon) {
+                return Err("프로젝트 game/ 폴더 외부 경로에는 저장할 수 없습니다.".to_string());
+            }
+        }
+    }
+    Ok((clean_rel, full))
+}
+
 #[tauri::command]
 fn read_script_file(project_root: String, rel_path: String) -> Result<ScriptFilePayload, String> {
     let (_root, game_dir) = resolve_game_dir(Path::new(&project_root))?;
-    let full = game_dir.join(&rel_path);
+    let (clean_rel, full) = resolve_safe_script_path(&game_dir, &rel_path)?;
     let content = read_text_lossy(&full)?;
     let blocks = parse_script(&content);
     Ok(ScriptFilePayload {
-        rel_path,
+        rel_path: clean_rel,
         content,
         blocks,
     })
@@ -293,11 +321,11 @@ fn save_script_file(
     content: String,
 ) -> Result<ScriptFilePayload, String> {
     let (_root, game_dir) = resolve_game_dir(Path::new(&project_root))?;
-    let full = game_dir.join(&rel_path);
+    let (clean_rel, full) = resolve_safe_script_path(&game_dir, &rel_path)?;
     write_text_atomic(&full, &content)?;
     let blocks = parse_script(&content);
     Ok(ScriptFilePayload {
-        rel_path,
+        rel_path: clean_rel,
         content,
         blocks,
     })
@@ -710,8 +738,9 @@ fn open_path_in_explorer(
         };
         #[cfg(windows)]
         {
+            let win_dir = dir.to_string_lossy().replace('/', "\\");
             Command::new("explorer.exe")
-                .arg(&dir)
+                .arg(win_dir)
                 .spawn()
                 .map_err(|e| format!("탐색기 열기 실패: {e}"))?;
         }

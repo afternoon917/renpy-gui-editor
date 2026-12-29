@@ -75,6 +75,7 @@ export function ContextMenu() {
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      e.nativeEvent.stopPropagation();
       closeContextMenu(true);
       return;
     }
@@ -143,7 +144,7 @@ export function ContextMenu() {
             }}
             onClick={() => {
               if (item.disabled) return;
-              closeContextMenu(true);
+              closeContextMenu(false);
               item.onSelect();
             }}
             className={`ui-menu-item w-full text-left flex items-center gap-2 px-2.5 py-1 text-[11px] ${

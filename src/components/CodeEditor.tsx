@@ -173,6 +173,10 @@ export function CodeEditor() {
   const jumpRequest = useEditorStore((s) => s.jumpRequest);
   const uiTheme = useEditorStore((s) => s.uiTheme);
   const setContentFromEditor = useEditorStore((s) => s.setContentFromEditor);
+  const lastJumpTokenRef = useRef<number | null>(null);
+  const lastRestoreTokenRef = useRef<number | null>(null);
+  const selectionRestore = useEditorStore((s) => s.selectionRestore);
+  const clearFocusRequest = useUiOverlayStore((s) => s.clearFocusRequest);
   const setCursorPos = useEditorStore((s) => s.setCursorPos);
   const setStatus = useEditorStore((s) => s.setStatus);
   const applyEdit = useEditorStore((s) => s.applyEdit);
@@ -206,8 +210,18 @@ export function CodeEditor() {
       return { from: word ? word.from : ctx.pos, options };
     };
 
+    const storeInit = useEditorStore.getState();
+    lastJumpTokenRef.current = storeInit.jumpRequest?.token ?? null;
+    const initDoc = storeInit.content;
+    const initLines = initDoc.split("\n");
+    const safeInitLine = Math.max(1, Math.min(storeInit.cursorLine, initLines.length));
+    let initPos = 0;
+    for (let i = 0; i < safeInitLine - 1; i++) initPos += initLines[i].length + 1;
+    initPos += Math.max(0, Math.min(storeInit.cursorCol - 1, initLines[safeInitLine - 1].length));
+
     const state = EditorState.create({
-      doc: useEditorStore.getState().content,
+      doc: initDoc,
+      selection: { anchor: initPos },
       extensions: [
         lineNumbers(),
         highlightActiveLine(),
@@ -293,7 +307,43 @@ export function CodeEditor() {
         }),
         EditorView.updateListener.of((update) => {
           if (syncingRef.current) return;
-          if (update.docChanged) setContentFromEditor(update.state.doc.toString());
+          if (update.docChanged) {
+            let changeCount = 0;
+            let firstFrom = 0;
+            let lastTo = 0;
+            let deletedLen = 0;
+            let insertedLen = 0;
+            update.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+              if (changeCount === 0) firstFrom = fromA;
+              lastTo = toA;
+              deletedLen += toA - fromA;
+              insertedLen += inserted.length;
+              changeCount += 1;
+            });
+            let kind: "type" | "delete" | "other" = "other";
+            if (changeCount === 1) {
+              const isType = update.transactions.some((tr) => tr.isUserEvent("input.type"));
+              const isDelete = update.transactions.some(
+                (tr) =>
+                  tr.isUserEvent("delete.backward") ||
+                  tr.isUserEvent("delete.forward") ||
+                  tr.isUserEvent("delete"),
+              );
+              if (isType) kind = "type";
+              else if (isDelete) kind = "delete";
+            }
+            const sel = update.state.selection.main;
+            setContentFromEditor(update.state.doc.toString(), {
+              from: firstFrom,
+              to: lastTo,
+              insertedLen,
+              deletedLen,
+              kind,
+              composing: update.view.composing,
+              selectionAnchor: sel.anchor,
+              selectionHead: sel.head,
+            });
+          }
           if (update.selectionSet || update.docChanged) {
             const head = update.state.selection.main.head;
             const lineObj = update.state.doc.lineAt(head);
@@ -305,6 +355,9 @@ export function CodeEditor() {
 
     const view = new EditorView({ state, parent: containerRef.current });
     viewRef.current = view;
+    if (safeInitLine > 1) {
+      view.dispatch({ effects: EditorView.scrollIntoView(initPos, { y: "center" }) });
+    }
     return () => {
       view.destroy();
       viewRef.current = null;
@@ -329,19 +382,50 @@ export function CodeEditor() {
     if (!view) return;
     const current = view.state.doc.toString();
     if (current === content) return;
-    const prevSel = view.state.selection.main;
     const clamp = (pos: number) => Math.max(0, Math.min(pos, content.length));
+    const restore = useEditorStore.getState().selectionRestore;
+    const shouldRestore = Boolean(restore && restore.token !== lastRestoreTokenRef.current);
+    const prevSel = view.state.selection.main;
+    const nextAnchor = shouldRestore && restore ? clamp(restore.anchor) : clamp(prevSel.anchor);
+    const nextHead = shouldRestore && restore ? clamp(restore.head) : clamp(prevSel.head);
+    if (shouldRestore && restore) {
+      lastRestoreTokenRef.current = restore.token;
+    }
     syncingRef.current = true;
     view.dispatch({
       changes: { from: 0, to: current.length, insert: content },
-      selection: { anchor: clamp(prevSel.anchor), head: clamp(prevSel.head) },
+      selection: { anchor: nextAnchor, head: nextHead },
+      ...(shouldRestore ? { effects: EditorView.scrollIntoView(nextHead, { y: "nearest" }) } : {}),
     });
     syncingRef.current = false;
-  }, [content]);
+    const lineObj = view.state.doc.lineAt(nextHead);
+    const nextCol = nextHead - lineObj.from + 1;
+    const st = useEditorStore.getState();
+    if (lineObj.number !== st.cursorLine || nextCol !== st.cursorCol) {
+      setCursorPos(lineObj.number, nextCol, true);
+    }
+  }, [content, setCursorPos]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !selectionRestore || selectionRestore.token === lastRestoreTokenRef.current) return;
+    lastRestoreTokenRef.current = selectionRestore.token;
+    const maxLen = view.state.doc.length;
+    const clamp = (pos: number) => Math.max(0, Math.min(pos, maxLen));
+    const nextHead = clamp(selectionRestore.head);
+    syncingRef.current = true;
+    view.dispatch({
+      selection: { anchor: clamp(selectionRestore.anchor), head: nextHead },
+      effects: EditorView.scrollIntoView(nextHead, { y: "nearest" }),
+    });
+    syncingRef.current = false;
+  }, [selectionRestore]);
 
   useEffect(() => {
     const view = viewRef.current;
     if (!view || !jumpRequest) return;
+    if (jumpRequest.token === lastJumpTokenRef.current) return;
+    lastJumpTokenRef.current = jumpRequest.token;
     const maxLine = view.state.doc.lines;
     const safeLine = Math.max(1, Math.min(jumpRequest.line, maxLine));
     const lineInfo = view.state.doc.line(safeLine);
@@ -378,11 +462,13 @@ export function CodeEditor() {
     if (!view || !focusRequest) return;
     if (focusRequest.target === "code") {
       view.focus();
+      clearFocusRequest();
     } else if (focusRequest.target === "code-search" || focusRequest.target === "code-replace") {
       view.focus();
       openSearchPanel(view);
+      clearFocusRequest();
     }
-  }, [focusRequest]);
+  }, [focusRequest, clearFocusRequest]);
 
   // APG Menu focus + outside click dismissal for DnD popup
   useEffect(() => {

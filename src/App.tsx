@@ -58,15 +58,48 @@ export function App() {
 
   const work=useBench()
   useEffect(()=>{
+    const canClose = async (): Promise<boolean> => {
+      if (useUiOverlayStore.getState().inspectorDirty) {
+        if (!window.confirm("속성 패널에 적용하지 않은 변경 사항이 있습니다. 저장하지 않고 종료할까요?")) {
+          return false;
+        }
+      }
+      const es = useEditorStore.getState();
+      if (es.dirty) {
+        const fname = es.activeFile ?? "스크립트";
+        if (window.confirm(`‘${fname}’의 변경 사항을 저장하고 종료할까요?`)) {
+          const ok = await es.saveActiveFile();
+          if (!ok) return false;
+        } else if (!window.confirm(`‘${fname}’의 저장하지 않은 변경 사항을 버리고 종료할까요?`)) {
+          return false;
+        }
+      }
+      return leaveDraft();
+    };
+
     if(api.isTauri()&&!/Android/i.test(navigator.userAgent)){
       let active=true
+      let checking=false
       const listener=import("@tauri-apps/api/window").then(({getCurrentWindow})=>getCurrentWindow().onCloseRequested(async e=>{
-        if(!active||!await leaveDraft())e.preventDefault()
+        if(!active)return
+        if(checking){e.preventDefault();return}
+        checking=true
+        try{
+          if(!await canClose())e.preventDefault()
+        }finally{
+          checking=false
+        }
       }))
       return ()=>{active=false;void listener.then(stop=>stop())}
     }
-    const guard=(e:BeforeUnloadEvent)=>{if(useBench.getState().dirty){void recover();e.preventDefault();e.returnValue=true}}
-    const flush=()=>{if(document.hidden)void recover()}
+    const guard=(e:BeforeUnloadEvent)=>{
+      const benchDirty=useBench.getState().dirty
+      const scriptDirty=useEditorStore.getState().dirty
+      const inspDirty=useUiOverlayStore.getState().inspectorDirty
+      if(benchDirty){void recover()}
+      if(benchDirty||scriptDirty||inspDirty){e.preventDefault();e.returnValue=true}
+    }
+    const flush=()=>{if(document.hidden&&useBench.getState().dirty)void recover()}
     window.addEventListener("beforeunload",guard)
     document.addEventListener("visibilitychange",flush)
     return ()=>{window.removeEventListener("beforeunload",guard);document.removeEventListener("visibilitychange",flush)}
@@ -112,6 +145,7 @@ export function App() {
     };
 
     const onGlobalContextMenu = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.closest("dialog[open]")) return;
       if (e.defaultPrevented) return;
       e.preventDefault();
       if (!isEditableTextControl(e.target)) return;
@@ -223,11 +257,28 @@ export function App() {
       const modalOpen = Boolean(
         es.settingsOpen || es.lightboxImage || os.paletteMode || es.newProjectOpen || es.projectHubOpen || es.exportModalOpen,
       );
+      const nativeDialogOpen = Boolean(document.querySelector("dialog[open]"));
+      const anyModalOpen = modalOpen || nativeDialogOpen;
       const key = e.key.toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
 
+      // Allow UI scale accelerators even inside modals, but block all other global shortcuts behind modals/dialogs.
+      if (mod && !e.altKey && (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "_" || e.key === "0")) {
+        e.preventDefault();
+        if (e.key === "0") {
+          ls.resetUiScale();
+          setStatus("UI 배율: 100%");
+        } else {
+          ls.stepUiScale(e.key === "=" || e.key === "+" ? UI_SCALE_KEY_STEP : -UI_SCALE_KEY_STEP);
+          setStatus(`UI 배율: ${formatScalePct(useLayoutStore.getState().uiScale)}`);
+        }
+        return;
+      }
+
+      if (anyModalOpen || e.defaultPrevented) return;
+
       // Pane cycling (WinUI F6 / Shift+F6)
-      if (e.key === "F6" && !modalOpen && !os.contextMenu) {
+      if (e.key === "F6" && !os.contextMenu) {
         e.preventDefault();
         cyclePaneRegion(e.shiftKey ? -1 : 1);
         return;
@@ -249,7 +300,7 @@ export function App() {
       }
 
       // Escape restores maximized pane or stops auto-preview when no overlay handles it
-      if (e.key === "Escape" && !modalOpen && !os.contextMenu) {
+      if (e.key === "Escape" && !os.contextMenu) {
         if (ls.maximizedPane) {
           e.preventDefault();
           ls.setMaximizedPane(null);

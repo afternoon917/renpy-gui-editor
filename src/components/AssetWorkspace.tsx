@@ -16,6 +16,8 @@ import { AssetEditor } from "./AssetEditor";
 import { AssetBrowserGrid, RENPY_ASSET_MOVE_MIME } from "./AssetBrowserGrid";
 import { MenuButton } from "./ui/MenuButton";
 import { isTauri, assetUrl } from "../lib/api";
+import { isImeComposing, isTextInputElement } from "../lib/a11y";
+import { getCssZoomFactor } from "../lib/uiScale";
 import {
   buildAssetFolderTree,
   filterAssetsInFolder,
@@ -72,11 +74,15 @@ function Divider({
       tabIndex={0}
       className="aw-divider"
       onPointerDown={(e) => {
-        start.current = value - e.clientX * sign;
+        const z = getCssZoomFactor();
+        start.current = value - (e.clientX / z) * sign;
         e.currentTarget.setPointerCapture(e.pointerId);
       }}
       onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) clamp(start.current + e.clientX * sign);
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          const z = getCssZoomFactor();
+          clamp(start.current + (e.clientX / z) * sign);
+        }
       }}
       onKeyDown={(e) => {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight")
@@ -142,7 +148,17 @@ export function AssetWorkspace() {
   const [tools, host] = useState<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    setSelectedFolders({ image: "images", audio: null });
+    setFolderDialog(null);
+    setMoveDialog(null);
+    setBrowserOpen(false);
+    setDropFolder(null);
+    relink(false);
+  }, [p?.root_path]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isImeComposing(e) || e.defaultPrevented || isTextInputElement(e.target)) return;
       if (e.key === "Escape" && browserOpen && !folderDialog && !moveDialog && !w.rename && !link) {
         setBrowserOpen(false);
       }
@@ -1068,7 +1084,7 @@ export function AssetWorkspace() {
         )}
 
         <div className="aw-work">
-          {browserOpen && activeTab !== "gui" ? (
+          {browserOpen && activeTab !== "gui" && (
             <AssetBrowserGrid
               kind={mediaKind}
               tree={activeTree}
@@ -1087,17 +1103,24 @@ export function AssetWorkspace() {
               onRequestImport={(folder) => triggerImport(mediaKind, folder)}
               onCloseBrowser={() => setBrowserOpen(false)}
             />
-          ) : gui ? (
-            <GuiDesignerView key={current.id} tools={tools} inspectOpen={right} setInspectOpen={inspect} />
-          ) : mediaSource ? (
-            <AssetEditor
-              key={current.id + mediaSource.rel_path + mediaSource.abs_path.slice(-48)}
-              asset={mediaSource}
-            />
-          ) : (
-            <div className="m-auto">원본을 찾지 못했습니다. 위에서 원본을 다시 연결하세요.</div>
           )}
-          {right && !browserOpen && <Divider side="right" value={rw} onChange={setRight} />}
+          {gui ? (
+            !(browserOpen && activeTab !== "gui") && (
+              <GuiDesignerView key={current.id} tools={tools} inspectOpen={right} setInspectOpen={inspect} />
+            )
+          ) : mediaSource ? (
+            <div className={browserOpen && activeTab !== "gui" ? "hidden" : "contents"}>
+              <AssetEditor
+                key={current.id + mediaSource.rel_path + mediaSource.abs_path.slice(-48)}
+                asset={mediaSource}
+              />
+            </div>
+          ) : (
+            !(browserOpen && activeTab !== "gui") && (
+              <div className="m-auto">원본을 찾지 못했습니다. 위에서 원본을 다시 연결하세요.</div>
+            )
+          )}
+          {right && !(browserOpen && activeTab !== "gui") && <Divider side="right" value={rw} onChange={setRight} />}
         </div>
       </div>
     </div>
