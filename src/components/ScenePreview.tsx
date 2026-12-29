@@ -506,7 +506,8 @@ export function ScenePreview() {
                 }
               >
                 <p
-                  className="text-[11.5px] leading-snug line-clamp-2"
+                  title={sceneState.dialogue_text}
+                  className="text-[11.5px] leading-snug line-clamp-3"
                   style={
                     guiSync
                       ? {

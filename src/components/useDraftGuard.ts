@@ -6,16 +6,19 @@ import { isImeComposing } from "../lib/a11y";
 export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: boolean) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef<(() => void) | null>(null);
+  const pendingKind = useRef<"save" | "other" | null>(null);
 
-  function ask(resume: () => void) {
+  function ask(resume: () => void, kind: "save" | "other" = "other") {
     if (!dialog.current || dialog.current.open) return;
     pending.current = resume;
+    pendingKind.current = kind;
     dialog.current.showModal();
   }
 
   function finish(resume: boolean) {
     const action = pending.current;
     pending.current = null;
+    pendingKind.current = null;
     dialog.current?.close();
     if (resume && action) requestAnimationFrame(action);
   }
@@ -60,10 +63,11 @@ export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: bo
       if (["Control","Meta","Shift","Alt"].includes(e.key)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
+      const isSave = mod && e.key.toLowerCase() === "s";
       ask(() => {
-        if (mod && e.key.toLowerCase() === "s") void useEditorStore.getState().saveActiveFile();
+        if (isSave) void useEditorStore.getState().saveActiveFile();
         else window.dispatchEvent(new KeyboardEvent("keydown", e));
-      });
+      }, isSave ? "save" : "other");
     };
     const unload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
@@ -79,5 +83,5 @@ export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: bo
       window.removeEventListener("beforeunload", unload);
     };
   }, [dirty, panel]);
-  return { dialog, ask, finish };
+  return { dialog, ask, finish, isPendingSave: () => pendingKind.current === "save" };
 }

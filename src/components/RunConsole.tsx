@@ -189,9 +189,11 @@ export function ConsolePane() {
 
 /** Pinned global IDE status bar showing live active-pane keyboard hints and UI scale */
 export function StatusBar() {
-  const asset=useEditorStore(s=>s.activeWorkspace==="gui")
-  const work=useBench()
-  const size=useEditorStore(s=>s.activeGuiDesign?.resolution)
+  const activeWorkspace = useEditorStore((s) => s.activeWorkspace);
+  const graph = useEditorStore((s) => s.graph);
+  const asset = activeWorkspace === "gui";
+  const work = useBench();
+  const size = useEditorStore((s) => s.activeGuiDesign?.resolution);
   const {
     logs,
     statusMessage, dirty,
@@ -346,10 +348,26 @@ export function StatusBar() {
           </>
         )}
 
-        {asset ? (
+        {activeWorkspace === "gui" ? (
           <span className="ui-status-pill is-neutral !py-0 !min-h-[20px] text-[10px] truncate shrink-0">
             {work.current?.data.kind === "gui" ? (work.editing ? "편집" : "탐색") + " · " + work.selection : "원본 보호"}
           </span>
+        ) : activeWorkspace === "graph" ? (
+          <div
+            className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)] text-[10px] shrink-0"
+            title="[분기] F 맞춤 · +/- 확대/축소 · R 새로고침 · 더블클릭 코드 열기"
+          >
+            <SilkIcon name="chart_organisation" size={11} />
+            <span className="font-semibold text-[var(--ui-accent)]">분기</span>
+          </div>
+        ) : activeWorkspace === "learn" ? (
+          <div
+            className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)] text-[10px] shrink-0"
+            title="[학습] 방향키로 탭 전환"
+          >
+            <SilkIcon name="help" size={11} />
+            <span className="font-semibold text-[var(--ui-accent)]">학습</span>
+          </div>
         ) : !isMobile ? (
           <div
             className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)] text-[10px] shrink-0"
@@ -365,13 +383,19 @@ export function StatusBar() {
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
-        {asset ? (
+        {activeWorkspace === "gui" ? (
           work.current?.data.kind === "gui" && size ? (
             <span className="font-mono tabular-nums text-[10.5px] px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)]">
               {size.width} × {size.height}
             </span>
           ) : null
-        ) : (
+        ) : activeWorkspace === "graph" ? (
+          graph ? (
+            <span className="font-mono tabular-nums text-[10px] px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)]">
+              {graph.nodes.length}노드 · {graph.edges.length}연결
+            </span>
+          ) : null
+        ) : activeWorkspace === "learn" ? null : (
           <button
             type="button"
             onClick={() => openPalette("line")}

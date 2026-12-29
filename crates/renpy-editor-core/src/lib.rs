@@ -14,7 +14,7 @@ pub use model::*;
 pub use parser::{apply_edit_patch, delete_lines, format_block, insert_lines_after, move_block, parse_script, patch_block};
 pub use project::{
     derive_image_spec, read_text_lossy, resolve_game_dir, resolve_image_asset, sanitize_rel_path,
-    scan_project, strip_windows_verbatim_prefix, unique_dest_path,
+    scan_project, strip_windows_verbatim_prefix, unique_dest_path, write_text_atomic,
 };
 pub use project_ops::*;
 pub use scene_state::evaluate_scene_state;
@@ -655,6 +655,35 @@ label start:
         assert!(endings.iter().any(|n| n.preview_text == "Good Ending."));
         assert!(endings.iter().any(|n| n.preview_text == "Bad Ending."));
         assert!(graph.warnings.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_write_text_atomic_replaces_cleanly_without_leftover_tmp() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("renpy_studio_atomic_{nanos}"));
+        let target = dir.join("game/script.rpy");
+
+        // Creates parent directories and writes initial content
+        write_text_atomic(&target, "label start:\n    \"초기 대사\"\n").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "label start:\n    \"초기 대사\"\n");
+
+        // Overwrites atomically preserving Korean UTF-8 and CRLF
+        let updated = "label start:\r\n    \"한글 저장 확인\"\r\n    return\r\n";
+        write_text_atomic(&target, updated).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), updated);
+
+        // No leftover .tmp files in game/
+        let entries: Vec<_> = fs::read_dir(dir.join("game"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["script.rpy".to_string()]);
+
+        // Invalid parent path (regular file used as parent dir) returns Err
+        let bad_target = target.join("child.rpy");
+        assert!(write_text_atomic(&bad_target, "fail").is_err());
 
         let _ = fs::remove_dir_all(&dir);
     }
