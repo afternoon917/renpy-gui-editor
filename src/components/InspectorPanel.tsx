@@ -221,7 +221,10 @@ export function InspectorPanel() {
     }
     setEditing(null);
     setError("");
-    announce("스크립트에 적용했습니다. Ctrl+S로 저장하세요.");
+    const willSave = guard.isPendingSave();
+    if (!willSave) {
+      announce("스크립트에 적용했습니다. Ctrl+S로 저장하세요.");
+    }
     guard.finish(true);
   };
 

@@ -23,6 +23,15 @@ import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
 
 type FlowNodeData = FlowNode & Record<string, unknown>;
+type FlowEdgeData = {
+  fullLabel: string | null;
+  kind: string;
+  sourceName: string;
+  targetName: string;
+  file: string;
+  line: number;
+  broken: boolean;
+};
 
 function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
   if (data.is_ending) {
@@ -102,12 +111,16 @@ function FlowGraphInner() {
   const [initial] = useState(() => viewports.get(project));
   const [scale, setScale] = useState(initial?.zoom ?? 1);
   const [selection, setSelection] = useState<string>();
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
     if (prevProjectRef.current === project) return;
     prevProjectRef.current = project;
     setSelection(undefined);
+    setSelectedEdgeId(null);
+    setHoveredEdgeId(null);
     setQuery("");
     const saved = viewports.get(project);
     if (saved) {
@@ -129,7 +142,7 @@ function FlowGraphInner() {
   const isDark = themeMeta.isDark;
 
   const { nodes, edges } = useMemo(() => {
-    if (!graph) return { nodes: [] as Node<FlowNodeData>[], edges: [] as Edge[] };
+    if (!graph) return { nodes: [] as Node<FlowNodeData>[], edges: [] as Edge<FlowEdgeData>[] };
 
     const g = new dagre.graphlib.Graph();
     g.setDefaultEdgeLabel(() => ({}));
@@ -169,13 +182,32 @@ function FlowGraphInner() {
       return isDark ? "#67c8ff" : "#000080";
     };
 
-    const rfEdges: Edge[] = graph.edges.map((e) => {
+    const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+    const rfEdges: Edge<FlowEdgeData>[] = graph.edges.map((e) => {
       const stroke = edgeColor(e);
+      const srcNode = nodeById.get(e.source);
+      const dstNode = nodeById.get(e.target);
+      const sourceName = srcNode?.label_name ?? e.source;
+      const targetName = dstNode?.label_name ?? e.target;
+      const data: FlowEdgeData = {
+        fullLabel: e.label,
+        kind: e.kind,
+        sourceName,
+        targetName,
+        file: srcNode?.file ?? "",
+        line: e.line,
+        broken: e.broken,
+      };
+      const ariaLabel = e.label
+        ? `선택지 "${e.label}" → ${targetName}`
+        : `${e.kind}: ${sourceName} → ${targetName}`;
       return {
         id: e.id,
         source: e.source,
         target: e.target,
         label: compactLabel(e.label, e.kind),
+        ariaLabel,
+        data,
         labelShowBg: true,
         labelBgPadding: [6, 3],
         labelBgBorderRadius: 0,
@@ -202,9 +234,31 @@ function FlowGraphInner() {
     return { nodes: rfNodes, edges: rfEdges };
   }, [graph, isDark]);
 
+  const activeEdge = edges.find((e) => e.id === (hoveredEdgeId ?? selectedEdgeId)) ?? null;
+  const edgeKindBadge = (d: FlowEdgeData) => {
+    if (d.broken) return "깨진 점프";
+    if (d.kind === "menu") return "선택지";
+    if (d.kind === "call") return "call";
+    if (d.kind === "return") return "종료";
+    return "jump";
+  };
+
   const matches = nodes.filter(n => n.data.label_name.toLowerCase().includes(query.trim().toLowerCase()));
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e) || isTextInputElement(e.target)) return;
+    if (e.key === "Escape" && selectedEdgeId) {
+      e.preventDefault();
+      setSelectedEdgeId(null);
+      return;
+    }
+    if (e.key === "Enter" && selectedEdgeId) {
+      const selEdge = edges.find((ed) => ed.id === selectedEdgeId);
+      if (selEdge?.data?.file && selEdge.data.line) {
+        e.preventDefault();
+        void openFile(selEdge.data.file, selEdge.data.line);
+        return;
+      }
+    }
     if (e.key.toLowerCase() === "f" || e.key === "0") {
       e.preventDefault();
       void fitView({ duration: 200 });
@@ -277,11 +331,16 @@ function FlowGraphInner() {
         </div>
       )}
 
-      <div className="win98-inset flex-1 min-h-0" style={{ backgroundColor: "var(--ui-graph-bg)" }}>
-        <ReactFlow<Node<FlowNodeData>, Edge>
+      <div className="relative win98-inset flex-1 min-h-0" style={{ backgroundColor: "var(--ui-graph-bg)" }}>
+        <ReactFlow<Node<FlowNodeData>, Edge<FlowEdgeData>>
           nodes={nodes.map(n => ({ ...n, selected: selected === n.id, className: current === n.id ? "editing-label" : "" }))}
-          edges={edges.map(edge => selected && [edge.source,edge.target].includes(selected)
-            ? { ...edge, style: { ...edge.style, strokeWidth: 4 } } : edge)}
+          edges={edges.map((edge) => {
+            const emphasize =
+              edge.id === selectedEdgeId ||
+              edge.id === hoveredEdgeId ||
+              (selected && [edge.source, edge.target].includes(selected));
+            return emphasize ? { ...edge, style: { ...edge.style, strokeWidth: 4 } } : edge;
+          })}
           nodeTypes={nodeTypes}
           fitView={!initial}
           defaultViewport={initial}
@@ -289,10 +348,27 @@ function FlowGraphInner() {
           onMoveEnd={(_, v) => viewports.set(project, v)}
           zoomOnDoubleClick={false}
           colorMode={isDark ? "dark" : "light"}
-          onNodeClick={(_e, node) => setSelection(node.id)}
+          onPaneClick={() => {
+            setSelection(undefined);
+            setSelectedEdgeId(null);
+          }}
+          onNodeClick={(_e, node) => {
+            setSelection(node.id);
+            setSelectedEdgeId(null);
+          }}
           onNodeDoubleClick={(_e, node) => {
             if (!node.data.missing) void openFile(node.data.file, node.data.line);
           }}
+          onEdgeClick={(_e, edge) => {
+            setSelectedEdgeId(edge.id);
+            setSelection(undefined);
+          }}
+          onEdgeDoubleClick={(_e, edge) => {
+            const d = edge.data;
+            if (d?.file && d.line) void openFile(d.file, d.line);
+          }}
+          onEdgeMouseEnter={(_e, edge) => setHoveredEdgeId(edge.id)}
+          onEdgeMouseLeave={(_e, edge) => setHoveredEdgeId((prev) => (prev === edge.id ? null : prev))}
           onNodeContextMenu={(e, node) => {
             e.preventDefault();
             e.stopPropagation();
@@ -363,6 +439,40 @@ function FlowGraphInner() {
             }}
           />
         </ReactFlow>
+
+        {activeEdge?.data && (
+          <div
+            role="status"
+            aria-label="선택된 연결 상세"
+            className="absolute bottom-2.5 left-2.5 z-30 ui-hud-pill max-w-[calc(100%-185px)] px-2.5 py-1.5 flex items-center gap-2 text-[11px]"
+          >
+            <span
+              className={`ui-status-pill !py-0 !min-h-[18px] text-[10px] shrink-0 ${
+                activeEdge.data.broken ? "is-warn" : "is-info"
+              }`}
+            >
+              {edgeKindBadge(activeEdge.data)}
+            </span>
+            {activeEdge.data.fullLabel && (
+              <span className="font-semibold text-[var(--ui-text)] truncate" title={activeEdge.data.fullLabel}>
+                “{activeEdge.data.fullLabel}”
+              </span>
+            )}
+            <span className="font-mono text-[10px] ui-muted shrink-0">
+              {activeEdge.data.sourceName} → {activeEdge.data.targetName}
+              {activeEdge.data.line ? ` · L${activeEdge.data.line}` : ""}
+            </span>
+            {activeEdge.data.file && activeEdge.data.line > 0 && (
+              <button
+                type="button"
+                className="win98-btn-compact !min-h-[20px] !px-2 text-[10px] shrink-0"
+                onClick={() => void openFile(activeEdge.data!.file, activeEdge.data!.line)}
+              >
+                이동
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -18,10 +18,10 @@ use renpy_editor_core::{
     read_project_gui_design as core_read_gui_design, read_text_lossy, resolve_game_dir,
     restore_project_gui_backup as core_restore_gui_backup, sanitize_rel_path,
     scaffold_new_project, scan_project, strip_windows_verbatim_prefix, unique_dest_path,
-    update_project_build_config as core_update_build_config, ApplyGuiDesignRequest,
-    ApplyGuiDesignResult, BlockEditPatch, FlowGraph, GuiDesignLoadResult, ImportedAssetByte,
-    ManagedProjectInfo, NewProjectOptions, ProjectBuildConfig, ProjectIndex, SceneState,
-    ScriptBlock,
+    update_project_build_config as core_update_build_config, write_text_atomic,
+    ApplyGuiDesignRequest, ApplyGuiDesignResult, BlockEditPatch, FlowGraph, GuiDesignLoadResult,
+    ImportedAssetByte, ManagedProjectInfo, NewProjectOptions, ProjectBuildConfig, ProjectIndex,
+    SceneState, ScriptBlock,
 };
 use runner::{
     clean_path_str, list_dir_artifacts, EditorSettings, ExportArtifactEntry, ExportGameRequest,
@@ -294,11 +294,7 @@ fn save_script_file(
 ) -> Result<ScriptFilePayload, String> {
     let (_root, game_dir) = resolve_game_dir(Path::new(&project_root))?;
     let full = game_dir.join(&rel_path);
-    if let Some(parent) = full.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("디렉터리를 생성할 수 없습니다: {e}"))?;
-    }
-    fs::write(&full, &content).map_err(|e| format!("파일 저장 실패: {e}"))?;
+    write_text_atomic(&full, &content)?;
     let blocks = parse_script(&content);
     Ok(ScriptFilePayload {
         rel_path,

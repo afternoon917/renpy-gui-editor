@@ -353,3 +353,44 @@ pub fn unique_dest_path(dir: &Path, file_name: &str) -> PathBuf {
     }
 }
 
+/// Writes UTF-8 text atomically via a unique same-directory temp file + sync_all + rename.
+/// Cleans up the temp file on failure so the original target remains untouched.
+pub fn write_text_atomic(target: &Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| format!("디렉터리를 생성할 수 없습니다: {e}"))?;
+
+    let file_name = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("script");
+    let pid = std::process::id();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let temp = parent.join(format!(".{file_name}.{pid}.{nanos}.tmp"));
+
+    let mut out = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(&temp)
+        .map_err(|e| format!("임시 파일 생성 실패: {e}"))?;
+    let write_res = out.write_all(content.as_bytes()).and_then(|_| out.sync_all());
+    drop(out);
+
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("임시 파일 쓰기 실패: {e}"));
+    }
+
+    fs::rename(&temp, target).map_err(|e| {
+        let _ = fs::remove_file(&temp);
+        format!("파일 저장 교체 실패: {e}")
+    })
+}

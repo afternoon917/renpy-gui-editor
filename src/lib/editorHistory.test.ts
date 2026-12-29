@@ -1,0 +1,157 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useEditorStore } from "../store/editorStore";
+import { useUiOverlayStore } from "../store/uiOverlayStore";
+
+vi.mock("../lib/api", async () => {
+  const actual = await vi.importActual<typeof import("../lib/api")>("../lib/api");
+  const files = new Map<string, string>();
+  return {
+    ...actual,
+    isTauri: () => false,
+    saveScriptFile: async (_root: string, relPath: string, content: string) => {
+      files.set(relPath, content);
+      return {
+        rel_path: relPath,
+        content,
+        blocks: await actual.parseScriptContent(content),
+      };
+    },
+    openProject: async (root: string) => ({
+      name: "Test",
+      root_path: root,
+      game_path: `${root}/game`,
+      scripts: [],
+      images: [],
+      audio: [],
+      characters: [],
+      asset_folders: [],
+    }),
+    buildProjectGraph: async () => ({ nodes: [], edges: [], warnings: [] }),
+    computeSceneState: async () => ({
+      background: null,
+      sprites: [],
+      music: null,
+      speaker: null,
+      dialogue_text: null,
+      active_label: "start",
+      line: 2,
+    }),
+  };
+});
+
+describe("unified undo/redo and save announcements", () => {
+  const orig = 'label start:\n    "Original"\n    return\n';
+  const prevWindow = (globalThis as { window?: Window }).window;
+  let pendingTimers: ReturnType<typeof setTimeout>[] = [];
+
+  beforeEach(() => {
+    pendingTimers = [];
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        setTimeout: ((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+          const id = globalThis.setTimeout(fn, ms, ...args);
+          pendingTimers.push(id);
+          return id;
+        }) as typeof globalThis.setTimeout,
+        clearTimeout: (id?: ReturnType<typeof setTimeout>) => {
+          if (id !== undefined) {
+            pendingTimers = pendingTimers.filter((t) => t !== id);
+            globalThis.clearTimeout(id);
+          }
+        },
+      },
+    });
+    useEditorStore.setState({
+      projectIndex: {
+        name: "Test",
+        root_path: "/mock",
+        game_path: "/mock/game",
+        scripts: [],
+        images: [],
+        audio: [],
+        characters: [],
+        asset_folders: [],
+      },
+      activeFile: "script.rpy",
+      content: orig,
+      savedContent: orig,
+      allScriptContents: { "script.rpy": orig },
+      blocks: [],
+      dirty: false,
+      undoStack: [],
+      redoStack: [],
+      cursorLine: 2,
+      selectedBlockIndex: null,
+      activeWorkspace: "editor",
+      statusMessage: null,
+    });
+    useUiOverlayStore.setState({ announcement: "" });
+  });
+
+  afterEach(() => {
+    for (const id of pendingTimers) {
+      globalThis.clearTimeout(id);
+    }
+    pendingTimers = [];
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: Window }).window;
+    } else {
+      Object.defineProperty(globalThis, "window", { configurable: true, value: prevWindow });
+    }
+  });
+
+  it("coalesces rapid code typing, keeps block edits distinct, and round-trips undo/redo across save", async () => {
+    // Block edit A
+    const okA = await useEditorStore.getState().applyEdit(
+      { op: "replace", start_line: 2, end_line: 2, replacement: '    "A"' },
+      2,
+    );
+    expect(okA).toBe(true);
+    const contentA = useEditorStore.getState().content;
+
+    // Block edit B
+    const okB = await useEditorStore.getState().applyEdit(
+      { op: "replace", start_line: 2, end_line: 2, replacement: '    "B"' },
+      2,
+    );
+    expect(okB).toBe(true);
+    const contentB = useEditorStore.getState().content;
+
+    // Rapid code typing burst C (should coalesce into a single undo entry)
+    useEditorStore.getState().setContentFromEditor('label start:\n    "C"\n    return\n');
+    useEditorStore.getState().setContentFromEditor('label start:\n    "C1"\n    return\n');
+    useEditorStore.getState().setContentFromEditor('label start:\n    "C12"\n    return\n');
+    const contentC = useEditorStore.getState().content;
+    expect(useEditorStore.getState().undoStack).toHaveLength(3);
+
+    // Save in browser mode marks clean and updates both status + sr-only announcement
+    await useEditorStore.getState().saveActiveFile();
+    expect(useEditorStore.getState().dirty).toBe(false);
+    expect(useEditorStore.getState().statusMessage).toBe("임시 저장됨 (브라우저 세션): script.rpy");
+    await new Promise((r) => globalThis.setTimeout(r, 25));
+    expect(useUiOverlayStore.getState().announcement).toBe("임시 저장됨 (브라우저 세션): script.rpy");
+
+    // Undo x 3: C12 -> B -> A -> Orig
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().content).toBe(contentB);
+    expect(useEditorStore.getState().dirty).toBe(true);
+
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().content).toBe(contentA);
+
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().content).toBe(orig);
+
+    // Redo x 3: Orig -> A -> B -> C12 (clean again because savedContent === C12)
+    useEditorStore.getState().redo();
+    expect(useEditorStore.getState().content).toBe(contentA);
+
+    useEditorStore.getState().redo();
+    expect(useEditorStore.getState().content).toBe(contentB);
+
+    useEditorStore.getState().redo();
+    expect(useEditorStore.getState().content).toBe(contentC);
+    expect(useEditorStore.getState().dirty).toBe(false);
+  });
+});

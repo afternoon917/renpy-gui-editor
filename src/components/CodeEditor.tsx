@@ -3,13 +3,9 @@ import { createPortal } from "react-dom";
 import { autocompletion, type CompletionContext } from "@codemirror/autocomplete";
 import {
   defaultKeymap,
-  history,
-  historyKeymap,
   indentWithTab,
-  redo as cmRedo,
   selectAll as cmSelectAll,
   toggleComment,
-  undo as cmUndo,
 } from "@codemirror/commands";
 import { HighlightStyle, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
@@ -215,7 +211,6 @@ export function CodeEditor() {
       extensions: [
         lineNumbers(),
         highlightActiveLine(),
-        history(),
         indentUnit.of("    "),
         EditorState.tabSize.of(4),
         renpyLanguage,
@@ -225,6 +220,27 @@ export function CodeEditor() {
         highlightSelectionMatches(),
         autocompletion({ override: [completionSource] }),
         keymap.of([
+          {
+            key: "Mod-z",
+            run: () => {
+              useEditorStore.getState().undo();
+              return true;
+            },
+          },
+          {
+            key: "Mod-y",
+            run: () => {
+              useEditorStore.getState().redo();
+              return true;
+            },
+          },
+          {
+            key: "Mod-Shift-z",
+            run: () => {
+              useEditorStore.getState().redo();
+              return true;
+            },
+          },
           {
             key: "Mod-m",
             run: () => {
@@ -263,7 +279,6 @@ export function CodeEditor() {
           },
           ...searchKeymap.filter((b) => b.key !== "Mod-g" && b.key !== "Mod-Shift-l"),
           ...defaultKeymap,
-          ...historyKeymap,
         ]),
         wrapMode.current.of(EditorView.lineWrapping),
         blockHighlight.current.of([]),
@@ -314,8 +329,13 @@ export function CodeEditor() {
     if (!view) return;
     const current = view.state.doc.toString();
     if (current === content) return;
+    const prevSel = view.state.selection.main;
+    const clamp = (pos: number) => Math.max(0, Math.min(pos, content.length));
     syncingRef.current = true;
-    view.dispatch({ changes: { from: 0, to: current.length, insert: content } });
+    view.dispatch({
+      changes: { from: 0, to: current.length, insert: content },
+      selection: { anchor: clamp(prevSel.anchor), head: clamp(prevSel.head) },
+    });
     syncingRef.current = false;
   }, [content]);
 
@@ -565,8 +585,9 @@ export function CodeEditor() {
           label: "실행 취소",
           shortcut: "Ctrl+Z",
           icon: "arrow_undo",
+          disabled: useEditorStore.getState().undoStack.length === 0,
           onSelect: () => {
-            cmUndo(view);
+            useEditorStore.getState().undo();
             view.focus();
           },
         },
@@ -575,8 +596,9 @@ export function CodeEditor() {
           label: "다시 실행",
           shortcut: "Ctrl+Y",
           icon: "arrow_redo",
+          disabled: useEditorStore.getState().redoStack.length === 0,
           onSelect: () => {
-            cmRedo(view);
+            useEditorStore.getState().redo();
             view.focus();
           },
         },

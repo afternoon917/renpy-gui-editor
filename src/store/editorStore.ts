@@ -46,6 +46,7 @@ import type {
 } from "../lib/types";
 
 import { useLayoutStore } from "./layoutStore";
+import { useUiOverlayStore } from "./uiOverlayStore";
 
 export type WorkspaceTab = "editor" | "graph" | "gui" | "learn";
 export type EditorMode = "split" | "blocks" | "code";
@@ -216,6 +217,8 @@ interface EditorState {
 
 let parseTimer: number | null = null;
 let sceneTimer: number | null = null;
+let lastCodeEditAt = 0;
+const UNDO_COALESCE_MS = 500;
 
 export const useEditorStore = create<EditorState>((set, get) => ({
   projectIndex: null,
@@ -397,6 +400,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     if (!force && get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 다른 파일을 열까요?")) return;
     const file = await api.readScriptFile(idx.root_path, relPath);
+    lastCodeEditAt = 0;
     const targetLine = jumpLine ?? 1;
     const matchIdx = file.blocks.findIndex((b) => targetLine >= b.start_line && targetLine <= b.end_line);
     set((s) => ({
@@ -679,11 +683,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const prev = get().content;
     const active = get().activeFile;
     if (next === prev) return;
+    const now = Date.now();
+    const lineDelta = Math.abs(next.length - prev.length);
+    const newlineChanged =
+      next.includes("\n") !== prev.includes("\n") ||
+      next.split("\n").length !== prev.split("\n").length;
+    const coalesce =
+      lastCodeEditAt > 0 &&
+      now - lastCodeEditAt < UNDO_COALESCE_MS &&
+      lineDelta <= 12 &&
+      !newlineChanged &&
+      get().undoStack.length > 0;
+    lastCodeEditAt = now;
     set((s) => ({
       content: next,
       allScriptContents: active ? { ...s.allScriptContents, [active]: next } : s.allScriptContents,
       dirty: next !== s.savedContent,
-      undoStack: [...s.undoStack.slice(-49), prev],
+      undoStack: coalesce ? s.undoStack : [...s.undoStack.slice(-49), prev],
       redoStack: [],
     }));
     if (parseTimer) window.clearTimeout(parseTimer);
@@ -702,6 +718,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     try {
       const updated = await api.applyBlockEdit(activeFile, content, patch);
       if (get().content !== content || get().activeFile !== activeFile || get().projectIndex?.root_path !== projectIndex.root_path) return false;
+      lastCodeEditAt = 0;
       const nextLine = focusLine ?? get().cursorLine;
       const sel = updated.blocks.findIndex((b) => nextLine >= b.start_line && nextLine <= b.end_line);
       set((s) => ({
@@ -750,21 +767,31 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   saveActiveFile: async () => {
     const { projectIndex, activeFile, content } = get();
     if (!projectIndex || !activeFile) return;
+    lastCodeEditAt = 0;
     try {
       const saved = await api.saveScriptFile(projectIndex.root_path, activeFile, content);
       if (get().activeFile !== activeFile || get().projectIndex?.root_path !== projectIndex.root_path) return;
+      const editedDuringSave = get().content !== content;
+      const msg = editedDuringSave
+        ? `저장 후 추가 수정됨: ${activeFile}`
+        : !api.isTauri()
+          ? `임시 저장됨 (브라우저 세션): ${activeFile}`
+          : `저장 완료: ${activeFile}`;
       set((s) => ({
         blocks: s.content === content ? saved.blocks : s.blocks,
         savedContent: content,
         allScriptContents: { ...s.allScriptContents, [activeFile]: s.content },
         dirty: s.content !== content,
-        statusMessage: `저장 완료: ${activeFile}`,
+        statusMessage: msg,
       }));
+      useUiOverlayStore.getState().announce(msg);
       await get().refreshProjectIndex();
       await get().refreshGraph();
     } catch (e) {
+      const errMsg = `저장 실패: ${String(e)}`;
       get().pushLog("stderr", String(e));
-      set({ consoleOpen: true, statusMessage: `저장 실패: ${String(e)}` });
+      set({ consoleOpen: true, statusMessage: errMsg });
+      useUiOverlayStore.getState().announce(errMsg);
     }
   },
 
@@ -782,6 +809,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     const { undoStack, content, activeFile } = get();
     if (undoStack.length === 0) return;
+    lastCodeEditAt = 0;
     const prev = undoStack[undoStack.length - 1];
     set((s) => ({
       content: prev,
@@ -791,7 +819,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       redoStack: [...s.redoStack.slice(-49), content],
     }));
     void api.parseScriptContent(prev).then((blocks) => {
-      set({ blocks });
+      if (get().content !== prev) return;
+      const line = get().cursorLine;
+      const sel = blocks.findIndex((b) => line >= b.start_line && line <= b.end_line);
+      set({ blocks, selectedBlockIndex: sel >= 0 ? sel : null });
       void get().refreshScene();
     });
   },
@@ -810,6 +841,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
     const { redoStack, content, activeFile } = get();
     if (redoStack.length === 0) return;
+    lastCodeEditAt = 0;
     const next = redoStack[redoStack.length - 1];
     set((s) => ({
       content: next,
@@ -819,7 +851,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       redoStack: redoStack.slice(0, -1),
     }));
     void api.parseScriptContent(next).then((blocks) => {
-      set({ blocks });
+      if (get().content !== next) return;
+      const line = get().cursorLine;
+      const sel = blocks.findIndex((b) => line >= b.start_line && line <= b.end_line);
+      set({ blocks, selectedBlockIndex: sel >= 0 ? sel : null });
       void get().refreshScene();
     });
   },
