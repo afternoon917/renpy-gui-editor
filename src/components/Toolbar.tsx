@@ -67,10 +67,14 @@ export function Toolbar() {
 
   const undoDisabled =
     (activeWorkspace === "gui" && !media && !work.editing) ||
-    (!media && (activeWorkspace === "gui" ? guiPast : undoStack).length === 0);
+    (media
+      ? !work.mediaHistory?.canUndo
+      : (activeWorkspace === "gui" ? guiPast : undoStack).length === 0);
   const redoDisabled =
     (activeWorkspace === "gui" && !media && !work.editing) ||
-    (!media && (activeWorkspace === "gui" ? guiFuture : redoStack).length === 0);
+    (media
+      ? !work.mediaHistory?.canRedo
+      : (activeWorkspace === "gui" ? guiFuture : redoStack).length === 0);
 
   const handleOpenFolder = async () => {
     if (!runtimeCaps.can_pick_directory && api.isTauri()) {

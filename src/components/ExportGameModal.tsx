@@ -15,6 +15,7 @@ import type {
 } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
+import { saveDraft, useBench } from "../store/workbench";
 import { SilkIcon } from "./SilkIcon";
 import { SectionCard } from "./ui/SectionCard";
 
@@ -82,13 +83,18 @@ export function ExportGameModal() {
   const [zipErr, setZipErr] = useState<string | null>(null);
   const [zipResult, setZipResult] = useState<ZipExportResult | null>(null);
 
+  const initialFocusTargetRef = useRef<HTMLElement | null>(null);
+  initialFocusTargetRef.current = tabRefs.current[exportModalTab];
+
   useFocusTrap(dialogRef, exportModalOpen, {
-    initialFocusRef: { current: tabRefs.current[exportModalTab] } as React.RefObject<HTMLElement | null>,
+    initialFocusRef: initialFocusTargetRef,
     restoreFocus: true,
     onEscape: () => {
       if (!exportRunning && !zipBusy) setExportModalOpen(false);
     },
   });
+
+  const lastProjectRootRef = useRef<string | null>(null);
 
   const refreshSdk = async (overridePath?: string) => {
     const caps = await api.inspectExportSdk(overridePath ?? (sdkOverride || null));
@@ -99,10 +105,16 @@ export function ExportGameModal() {
 
   useEffect(() => {
     if (!exportModalOpen || !projectIndex) return;
+    const switchedProject = lastProjectRootRef.current !== projectIndex.root_path;
+    lastProjectRootRef.current = projectIndex.root_path;
     setExportErr(null);
     setConfigErr(null);
     setConfigMsg(null);
     setZipErr(null);
+    if (switchedProject) {
+      setDestinationDir("");
+      setZipResult(null);
+    }
     const initialSdk = settings.sdk_exe_path || "";
     setSdkOverride(initialSdk);
     void api.inspectExportSdk(initialSdk || null).then((caps) => {
@@ -116,7 +128,7 @@ export function ExportGameModal() {
         setConfig(cfg);
         setConfigDraft(cfg);
         setDestinationDir((prev) =>
-          prev.trim()
+          !switchedProject && prev.trim()
             ? prev
             : defaultExportDestination(projectIndex.root_path, cfg.build_name, cfg.version),
         );
@@ -256,12 +268,26 @@ export function ExportGameModal() {
     if (!projectIndex) return;
     setZipErr(null);
     setZipResult(null);
-    const baseName = slugifyBuildName(config?.build_name || projectIndex.name);
-    const ver = (config?.version || "1.0").trim().replace(/[^\w.-]/g, "_") || "1.0";
-    const defaultName = `${baseName}-${ver}-source.zip`;
-
     setZipBusy(true);
     try {
+      const editorState = useEditorStore.getState();
+      if (editorState.dirty) {
+        const ok = await editorState.saveActiveFile();
+        if (!ok || useEditorStore.getState().dirty) {
+          setZipErr("미저장 스크립트를 저장하지 못해 ZIP 내보내기를 중단했습니다.");
+          return;
+        }
+      }
+      if (useBench.getState().dirty && useBench.getState().root === projectIndex.root_path) {
+        const ok = await saveDraft();
+        if (!ok) {
+          setZipErr("미저장 디자인 시안을 저장하지 못해 ZIP 내보내기를 중단했습니다.");
+          return;
+        }
+      }
+      const baseName = slugifyBuildName(config?.build_name || projectIndex.name);
+      const ver = (config?.version || "1.0").trim().replace(/[^\w.-]/g, "_") || "1.0";
+      const defaultName = `${baseName}-${ver}-source.zip`;
       const res = await api.exportProjectZipDownload(projectIndex.root_path, defaultName, includeRpyc);
       setZipResult(res);
       setStatus(`소스 ZIP 생성 완료: ${res.file_count}개 파일 (${formatFileSize(res.size_bytes)})`);
@@ -278,7 +304,7 @@ export function ExportGameModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-black/45 flex items-center justify-center p-4"
+      className="studio-modal-backdrop z-[90] bg-black/45 flex items-center justify-center p-4"
       onClick={() => {
         if (!exportRunning && !zipBusy) setExportModalOpen(false);
       }}
@@ -288,7 +314,7 @@ export function ExportGameModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-modal-title"
-        className="window w-full max-w-[760px] max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+        className="window w-full max-w-[760px] max-h-[calc(90dvh/var(--ui-css-zoom,1))] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="title-bar shrink-0">

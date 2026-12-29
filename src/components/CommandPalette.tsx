@@ -34,24 +34,29 @@ export function CommandPalette() {
 
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
+  const restoreFocusRef = useRef(true);
 
   const open = paletteMode !== null;
 
   useEffect(() => {
     if (!open) return;
+    restoreFocusRef.current = true;
     setQuery(paletteMode === "commands" ? ">" : paletteMode === "line" ? ":" : "");
     setActiveIdx(0);
   }, [open, paletteMode]);
 
   useFocusTrap(dialogRef, open, {
     initialFocusRef: inputRef,
-    restoreFocus: true,
-    onEscape: closePalette,
+    restoreFocus: restoreFocusRef,
+    onEscape: () => {
+      restoreFocusRef.current = true;
+      closePalette();
+    },
   });
 
   const parsed = useMemo(
-    () => parsePaletteQuery(query, paletteMode ?? "files"),
-    [query, paletteMode],
+    () => parsePaletteQuery(query, "files"),
+    [query],
   );
 
   const lines = useMemo(() => editor.content.split(/\r?\n/), [editor.content]);
@@ -277,7 +282,10 @@ export function CommandPalette() {
   const executeEntry = (entry: PaletteEntry | undefined) => {
     if (!entry) return;
     const keepOpen = entry.id === "code.goto";
-    if (!keepOpen) closePalette();
+    if (!keepOpen) {
+      restoreFocusRef.current = false;
+      closePalette();
+    }
     entry.onSelect();
   };
 
@@ -304,7 +312,7 @@ export function CommandPalette() {
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-black/35 flex items-start justify-center pt-[10vh] px-4"
+      className="studio-modal-backdrop z-[90] bg-black/35 flex items-start justify-center pt-[calc(10dvh/var(--ui-css-zoom,1))] px-4"
       onClick={closePalette}
     >
       <div

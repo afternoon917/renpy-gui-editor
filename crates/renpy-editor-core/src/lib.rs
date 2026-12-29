@@ -687,4 +687,95 @@ label start:
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_v031_parser_bom_utf8_and_edge_cases() {
+        // 1. UTF-8 BOM + Korean outside quotes + inline # comment + quote-aware `show ... at`
+        let script = "\u{feff}label start:\n    화자 \"안녕 with 세상\" # 주석\n    show expression \"meet at cafe.png\" at left # 위치\n    define n = Character(None, color=\"#ffffff\")\n    menu:\n        \"둘 다\":\n            call sub\n            jump end_lbl\nlabel sub:\n    return\nlabel end_lbl:\n    return\n";
+        let blocks = parse_script(script);
+        assert!(blocks.iter().any(|b| matches!(&b.kind, BlockKind::Label { name } if name == "start")));
+        let dlg = blocks.iter().find(|b| matches!(&b.kind, BlockKind::Dialogue { .. })).unwrap();
+        assert!(matches!(&dlg.kind, BlockKind::Dialogue { speaker: Some(sp), text, .. } if sp == "화자" && text == "안녕 with 세상"));
+
+        let show_blk = blocks.iter().find(|b| matches!(&b.kind, BlockKind::Show { .. })).unwrap();
+        assert!(matches!(&show_blk.kind, BlockKind::Show { image_spec, position: Some(pos), .. } if image_spec.contains("meet at cafe.png") && pos == "left"));
+
+        // 2. Character(None) roundtrip
+        let char_blk = blocks.iter().find(|b| matches!(&b.kind, BlockKind::DefineCharacter { .. })).unwrap();
+        assert!(matches!(&char_blk.kind, BlockKind::DefineCharacter { var_name, display_name, .. } if var_name == "n" && display_name.is_empty()));
+        let formatted_char = parser::format_block(&char_blk.kind, 0);
+        assert!(formatted_char.contains("Character(None"), "got: {formatted_char}");
+
+        // 3. MenuChoice emitting both call and jump edges in flow graph
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("renpy_studio_v031_{nanos}"));
+        fs::create_dir_all(dir.join("game")).unwrap();
+        fs::write(dir.join("game/script.rpy"), script).unwrap();
+        // Malformed short DefineImage must not panic scan_project
+        fs::write(dir.join("game/bad_img.rpy"), "image bg = \"\n").unwrap();
+        let idx = scan_project(&dir).unwrap();
+        let graph = build_flow_graph(&idx);
+        let has_call = graph.edges.iter().any(|e| e.kind == "menu" && e.target == "label:sub");
+        let has_jump = graph.edges.iter().any(|e| e.kind == "menu" && e.target == "label:end_lbl");
+        assert!(has_call, "expected menu call edge to label:sub, got: {:?}", graph.edges);
+        assert!(has_jump, "expected menu jump edge to label:end_lbl, got: {:?}", graph.edges);
+
+        // 4. Rapid sequential atomic writes
+        let rapid = dir.join("game/rapid.rpy");
+        for i in 0..8 {
+            write_text_atomic(&rapid, &format!("label start:\n    \"{i}\"\n")).unwrap();
+        }
+        assert_eq!(fs::read_to_string(&rapid).unwrap(), "label start:\n    \"7\"\n");
+
+        // 5. Empty file & trailing-newline patcher roundtrip
+        let inserted = apply_edit_patch(
+            "",
+            &BlockEditPatch::InsertAfter {
+                after_line: 0,
+                text: "label start:".to_string(),
+            },
+        )
+        .unwrap();
+        assert!(inserted.contains("label start:"));
+        let replaced = apply_edit_patch(
+            "label start:\n    \"old\"\n",
+            &BlockEditPatch::Replace {
+                start_line: 2,
+                end_line: 2,
+                replacement: "    \"new\"".to_string(),
+            },
+        )
+        .unwrap();
+        assert_eq!(replaced, "label start:\n    \"new\"\n");
+
+        // 6. Korean scaffold uses `init 1 python:` and safely escapes trailing `"` in about_text
+        let opts = NewProjectOptions {
+            parent_dir: dir.to_string_lossy().into_owned(),
+            folder_name: "ko_test".to_string(),
+            game_title: "테스트".to_string(),
+            build_name: "ko_test".to_string(),
+            version: "1.0".to_string(),
+            language: "korean".to_string(),
+            resolution_width: 1280,
+            resolution_height: 720,
+            theme_mode: "dark".to_string(),
+            accent_color: "#3b82f6".to_string(),
+            template: "blank".to_string(),
+            has_sound: true,
+            has_music: true,
+            has_voice: false,
+            about_text: "끝따옴표\"".to_string(),
+            custom_font_path: None,
+        };
+        let created = scaffold_new_project(&opts, None).unwrap();
+        let gui_rpy = fs::read_to_string(std::path::Path::new(&created.root_path).join("game/gui.rpy")).unwrap();
+        assert!(gui_rpy.contains("init 1 python:"), "expected init 1 python: in korean gui.rpy");
+        let options_rpy = fs::read_to_string(std::path::Path::new(&created.root_path).join("game/options.rpy")).unwrap();
+        assert!(
+            options_rpy.contains("define gui.about = _(\"\"\"끝따옴표\\\"\"\"\")"),
+            "unexpected options.rpy gui.about: {options_rpy}"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

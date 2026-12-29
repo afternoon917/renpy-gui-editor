@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
@@ -119,9 +119,24 @@ pub fn escape_renpy_string(s: &str) -> String {
 }
 
 pub fn escape_triple_quoted(s: &str) -> String {
-    s.replace('\\', "\\\\")
+    let mut out = s
+        .replace('\\', "\\\\")
         .replace("\"\"\"", "\\\"\\\"\\\"")
-        .replace('\r', "")
+        .replace('\r', "");
+    if out.ends_with('"') {
+        let mut trailing_quotes = 0usize;
+        for b in out.bytes().rev() {
+            if b == b'"' {
+                trailing_quotes += 1;
+            } else {
+                break;
+            }
+        }
+        let prefix_len = out.len() - trailing_quotes;
+        let prefix = out[..prefix_len].to_string();
+        out = format!("{prefix}{}", "\\\"".repeat(trailing_quotes));
+    }
+    out
 }
 
 pub fn validate_hex_color(raw: &str) -> String {
@@ -401,7 +416,7 @@ fn generate_gui_rpy(
 
     if need_sdk_cjk_guard {
         content.push_str(
-            "\n\ninit -1 python:\n    if renpy.loadable(\"SourceHanSansLite.ttf\"):\n        gui.system_font = gui.text_font = gui.name_text_font = gui.interface_text_font = gui.button_text_font = gui.choice_button_text_font = \"SourceHanSansLite.ttf\"\n",
+            "\n\ninit 1 python:\n    if renpy.loadable(\"SourceHanSansLite.ttf\"):\n        gui.system_font = gui.text_font = gui.name_text_font = gui.interface_text_font = gui.button_text_font = gui.choice_button_text_font = \"SourceHanSansLite.ttf\"\n",
         );
     }
 
@@ -525,6 +540,31 @@ pub fn scaffold_new_project(
         return Err("해상도는 320×240 ~ 7680×4320 범위여야 합니다.".to_string());
     }
 
+    let mut pending_font: Option<(PathBuf, String)> = None;
+    if let Some(raw_font) = opts.custom_font_path.as_deref() {
+        let trimmed = raw_font.trim();
+        if !trimmed.is_empty() {
+            let src_font = strip_windows_verbatim_prefix(Path::new(trimmed));
+            if !src_font.is_file() {
+                return Err(format!("지정한 폰트 파일을 찾을 수 없습니다: {}", src_font.display()));
+            }
+            let ext = src_font
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_lowercase())
+                .unwrap_or_default();
+            if !matches!(ext.as_str(), "ttf" | "otf" | "ttc") {
+                return Err("폰트는 .ttf, .otf, .ttc 형식만 지원합니다.".to_string());
+            }
+            let fname = src_font
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| "폰트 파일 이름을 읽을 수 없습니다.".to_string())?
+                .to_string();
+            pending_font = Some((src_font, fname));
+        }
+    }
+
     let target = parent.join(opts.folder_name.trim());
     if target.exists() {
         let non_empty = fs::read_dir(&target)
@@ -582,29 +622,10 @@ pub fn scaffold_new_project(
     }
 
     let mut rel_font: Option<String> = None;
-    if let Some(raw_font) = opts.custom_font_path.as_deref() {
-        let trimmed = raw_font.trim();
-        if !trimmed.is_empty() {
-            let src_font = strip_windows_verbatim_prefix(Path::new(trimmed));
-            if !src_font.is_file() {
-                return Err(format!("지정한 폰트 파일을 찾을 수 없습니다: {}", src_font.display()));
-            }
-            let ext = src_font
-                .extension()
-                .and_then(|s| s.to_str())
-                .map(|s| s.to_lowercase())
-                .unwrap_or_default();
-            if !matches!(ext.as_str(), "ttf" | "otf" | "ttc" | "woff" | "woff2") {
-                return Err("폰트는 .ttf, .otf, .ttc, .woff, .woff2 형식만 지원합니다.".to_string());
-            }
-            let fname = src_font
-                .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or_else(|| "폰트 파일 이름을 읽을 수 없습니다.".to_string())?;
-            fs::copy(&src_font, game_dir.join("fonts").join(fname))
-                .map_err(|e| format!("폰트 파일 복사 실패: {e}"))?;
-            rel_font = Some(format!("fonts/{fname}"));
-        }
+    if let Some((src_font, fname)) = pending_font {
+        fs::copy(&src_font, game_dir.join("fonts").join(&fname))
+            .map_err(|e| format!("폰트 파일 복사 실패: {e}"))?;
+        rel_font = Some(format!("fonts/{fname}"));
     }
 
     let options_rpy = generate_options_rpy(opts, rel_font.is_some());
@@ -637,50 +658,78 @@ pub fn scaffold_new_project(
     scan_project(&target)
 }
 
+fn unescape_py_linear(inner: &str) -> String {
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\'') => out.push('\''),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn match_define_rhs<'a>(trimmed: &'a str, key: &str) -> Option<&'a str> {
+    let after_define = trimmed.strip_prefix("define ")?.trim_start();
+    let after_key = after_define.strip_prefix(key)?;
+    let after_ws = after_key.trim_start();
+    let after_eq = after_ws.strip_prefix('=')?;
+    Some(after_eq.trim())
+}
+
 pub(crate) fn unquote_py_str(raw: &str) -> String {
     let mut s = raw.trim();
     if let Some(inner) = s.strip_prefix("_(").and_then(|x| x.strip_suffix(')')) {
         s = inner.trim();
     }
     if let Some(inner) = s.strip_prefix("\"\"\"").and_then(|x| x.strip_suffix("\"\"\"")) {
-        return inner.replace("\\\"\\\"\\\"", "\"\"\"").replace("\\\\", "\\");
+        return unescape_py_linear(inner);
     }
     if let Some(inner) = s.strip_prefix("'''").and_then(|x| x.strip_suffix("'''")) {
-        return inner.replace("\\'\\'\\'", "'''").replace("\\\\", "\\");
+        return unescape_py_linear(inner);
     }
     if (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
         || (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
     {
-        return s[1..s.len() - 1]
-            .replace("\\n", "\n")
-            .replace("\\\"", "\"")
-            .replace("\\'", "'")
-            .replace("\\\\", "\\");
+        return unescape_py_linear(&s[1..s.len() - 1]);
     }
     s.to_string()
 }
 
 pub(crate) fn extract_define_rhs(content: &str, key: &str) -> Option<String> {
-    let target_prefix = format!("define {key} =");
     let lines: Vec<&str> = content.split('\n').collect();
     for (idx, raw) in lines.iter().enumerate() {
         let trimmed = raw.trim_end_matches('\r').trim();
         if trimmed.starts_with('#') {
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix(&target_prefix) {
-            let rhs = rest.trim();
+        if let Some(rest) = match_define_rhs(trimmed, key) {
+            let rhs_clean = crate::parser::strip_inline_comment(rest).trim();
             // Handle triple-quoted multiline strings (e.g. gui.about)
-            let marker = if rhs.contains("\"\"\"") {
+            let marker = if rhs_clean.contains("\"\"\"") {
                 Some("\"\"\"")
-            } else if rhs.contains("'''") {
+            } else if rhs_clean.contains("'''") {
                 Some("'''")
             } else {
                 None
             };
             if let Some(q) = marker {
-                if rhs.matches(q).count() < 2 {
-                    let mut buf = rhs.to_string();
+                if rhs_clean.matches(q).count() < 2 {
+                    let mut buf = rest.to_string();
                     for next_raw in &lines[idx + 1..] {
                         let next_line = next_raw.trim_end_matches('\r');
                         buf.push('\n');
@@ -692,7 +741,7 @@ pub(crate) fn extract_define_rhs(content: &str, key: &str) -> Option<String> {
                     return Some(buf);
                 }
             }
-            return Some(rhs.to_string());
+            return Some(rhs_clean.to_string());
         }
     }
     None
@@ -831,7 +880,6 @@ pub fn read_project_build_config(project_root: &Path) -> Result<ProjectBuildConf
 }
 
 pub(crate) fn upsert_define(content: &str, key: &str, new_rhs: &str) -> String {
-    let target_prefix = format!("define {key} =");
     let nl = if content.contains("\r\n") { "\r\n" } else { "\n" };
     let raw_lines: Vec<&str> = content.split('\n').collect();
     let mut out: Vec<String> = Vec::with_capacity(raw_lines.len() + 2);
@@ -841,22 +889,27 @@ pub(crate) fn upsert_define(content: &str, key: &str, new_rhs: &str) -> String {
     while i < raw_lines.len() {
         let line = raw_lines[i].trim_end_matches('\r');
         let trimmed = line.trim();
-        if !replaced && !trimmed.starts_with('#') && trimmed.starts_with(&target_prefix) {
-            let rhs = trimmed[target_prefix.len()..].trim();
+        let matched_rhs = if !replaced && !trimmed.starts_with('#') {
+            match_define_rhs(trimmed, key)
+        } else {
+            None
+        };
+        if let Some(rhs_raw) = matched_rhs {
+            let rhs_clean = crate::parser::strip_inline_comment(rhs_raw).trim();
             let indent_len = line.len() - line.trim_start().len();
             out.push(format!("{}define {key} = {new_rhs}", &line[..indent_len]));
             replaced = true;
 
             // Skip continuation lines if old value was multiline triple-quoted string
-            let marker = if rhs.contains("\"\"\"") {
+            let marker = if rhs_clean.contains("\"\"\"") {
                 Some("\"\"\"")
-            } else if rhs.contains("'''") {
+            } else if rhs_clean.contains("'''") {
                 Some("'''")
             } else {
                 None
             };
             if let Some(q) = marker {
-                if rhs.matches(q).count() < 2 {
+                if rhs_clean.matches(q).count() < 2 {
                     i += 1;
                     while i < raw_lines.len() {
                         let cont = raw_lines[i].trim_end_matches('\r');

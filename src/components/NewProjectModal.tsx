@@ -175,6 +175,7 @@ export function NewProjectModal() {
       about_text: aboutText,
       custom_font_path: canPickDir ? customFontPath : null,
     };
+    const prevStatus = useEditorStore.getState().statusMessage;
     const ok = await createNewProject(opts, canPickDir && sdkReady && useSdkGenerateGui);
     setBusy(false);
     if (ok) {
@@ -182,13 +183,15 @@ export function NewProjectModal() {
       setNewProjectOpen(false);
     } else {
       const msg = useEditorStore.getState().statusMessage;
-      setError(msg || "새 프로젝트 생성에 실패했습니다.");
+      if (msg && msg !== prevStatus && msg.includes("실패")) {
+        setError(msg);
+      }
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-[90] bg-black/45 flex items-center justify-center p-4"
+      className="studio-modal-backdrop z-[90] bg-black/45 flex items-center justify-center p-4"
       onClick={() => {
         if (!busy) setNewProjectOpen(false);
       }}
@@ -198,7 +201,7 @@ export function NewProjectModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-project-modal-title"
-        className="window w-full max-w-[780px] max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+        className="window w-full max-w-[780px] max-h-[calc(90dvh/var(--ui-css-zoom,1))] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (!isImeComposing(e) && (e.ctrlKey || e.metaKey) && e.key === "Enter") {

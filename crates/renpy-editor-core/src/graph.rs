@@ -7,16 +7,36 @@ use crate::project::read_text_lossy;
 
 fn strip_renpy_tags(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut in_tag = false;
-    for ch in input.chars() {
-        match ch {
-            '{' => in_tag = true,
-            '}' if in_tag => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '{' {
+            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == '}') {
+                i += rel_end + 2;
+                continue;
+            }
+            // Unclosed '{': preserve literal text matching TS behavior.
+            out.extend(&chars[i..]);
+            break;
         }
+        out.push(chars[i]);
+        i += 1;
     }
     out
+}
+
+fn normalize_flow_target(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.is_empty() || t.starts_with("expression ") {
+        return None;
+    }
+    let head = t.split_whitespace().next().unwrap_or("");
+    let cleaned = head.split('(').next().unwrap_or(head).trim();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
 }
 
 fn clean_preview_text(raw: &str, max_chars: usize) -> String {
@@ -35,6 +55,7 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
     let game_dir = Path::new(&index.game_path);
     let mut nodes: Vec<FlowNode> = Vec::new();
     let mut label_to_id: HashMap<String, String> = HashMap::new();
+    let mut used_node_ids: HashSet<String> = HashSet::new();
     let mut last_dialogue: HashMap<usize, String> = HashMap::new();
     let mut pending_edges: Vec<(String, String, String, Option<String>, String, usize)> = Vec::new();
     let mut ending_edges: Vec<(String, String, usize)> = Vec::new();
@@ -54,7 +75,14 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
         for b in blocks {
             match b.kind {
                 BlockKind::Label { name } => {
-                    let id = format!("label:{name}");
+                    let base_id = format!("label:{name}");
+                    let id = if used_node_ids.insert(base_id.clone()) {
+                        base_id
+                    } else {
+                        let disamb = format!("label:{name}@{}:L{}", script.rel_path, b.start_line);
+                        used_node_ids.insert(disamb.clone());
+                        disamb
+                    };
                     label_to_id.entry(name.clone()).or_insert_with(|| id.clone());
                     let node_idx = nodes.len();
                     nodes.push(FlowNode {
@@ -84,10 +112,10 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
                     }
                 }
                 BlockKind::Jump { target } => {
-                    if let Some(idx) = current_node_idx {
+                    if let (Some(idx), Some(norm_target)) = (current_node_idx, normalize_flow_target(&target)) {
                         pending_edges.push((
                             nodes[idx].id.clone(),
-                            target,
+                            norm_target,
                             "jump".to_string(),
                             None,
                             script.rel_path.clone(),
@@ -96,10 +124,10 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
                     }
                 }
                 BlockKind::Call { target } => {
-                    if let Some(idx) = current_node_idx {
+                    if let (Some(idx), Some(norm_target)) = (current_node_idx, normalize_flow_target(&target)) {
                         pending_edges.push((
                             nodes[idx].id.clone(),
-                            target,
+                            norm_target,
                             "call".to_string(),
                             None,
                             script.rel_path.clone(),
@@ -109,7 +137,7 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
                 }
                 BlockKind::Return => {
                     if let Some(idx) = current_node_idx {
-                        let end_id = format!("end:{}:L{}", nodes[idx].label_name, b.start_line);
+                        let end_id = format!("end:{}:{}:L{}", script.rel_path, nodes[idx].label_name, b.start_line);
                         if ending_ids.insert(end_id.clone()) {
                             let src_id = nodes[idx].id.clone();
                             let preview = last_dialogue
@@ -136,21 +164,22 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
                     if let Some(idx) = current_node_idx {
                         nodes[idx].has_menu = true;
                         for ch in choices {
-                            if let Some(call_t) = ch.call_target {
+                            if let Some(call_t) = ch.call_target.as_deref().and_then(normalize_flow_target) {
                                 pending_edges.push((
                                     nodes[idx].id.clone(),
                                     call_t,
                                     "menu".to_string(),
-                                    Some(ch.text),
+                                    Some(ch.text.clone()),
                                     script.rel_path.clone(),
                                     ch.start_line,
                                 ));
-                            } else if let Some(jump_t) = ch.jump_target {
+                            }
+                            if let Some(jump_t) = ch.jump_target.as_deref().and_then(normalize_flow_target) {
                                 pending_edges.push((
                                     nodes[idx].id.clone(),
                                     jump_t,
                                     "menu".to_string(),
-                                    Some(ch.text),
+                                    Some(ch.text.clone()),
                                     script.rel_path.clone(),
                                     ch.start_line,
                                 ));

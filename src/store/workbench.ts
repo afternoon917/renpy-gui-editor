@@ -14,6 +14,13 @@ import {
 import { getGuiPreset, parseGuiCss, serializeGuiCss } from "../lib/guiDesign";
 import type { GuiThemeSpec } from "../lib/types";
 
+export interface MediaHistoryBridge {
+  canUndo: boolean;
+  canRedo: boolean;
+  undo: () => void;
+  redo: () => void;
+}
+
 interface Workbench {
   root: string;
   docs: Draft[];
@@ -29,6 +36,7 @@ interface Workbench {
   savedCopy: string;
   selection: string;
   rename: "new" | "duplicate" | "rename" | null;
+  mediaHistory: MediaHistoryBridge | null;
 }
 const initial: Workbench = {
   root: "",
@@ -45,6 +53,7 @@ const initial: Workbench = {
   savedCopy: "",
   selection: "대사창",
   rename: null,
+  mediaHistory: null,
 };
 export const useBench = create<Workbench>(() => initial);
 const { getState: get, setState: set } = useBench;
@@ -59,6 +68,23 @@ const remember = (root: string, id: string) => {
 };
 function fail(e: unknown) {
   set({ error: String(e) });
+}
+export function setMediaHistory(bridge: MediaHistoryBridge | null) {
+  set({ mediaHistory: bridge });
+}
+export function cancelRecoveryTimer() {
+  clearTimeout(timer);
+}
+export async function clearCurrentRecovery() {
+  const { root, current } = get();
+  clearTimeout(timer);
+  set({ dirty: false });
+  if (!root || !current) return;
+  try {
+    await writeDraft(root, "recovery", current.id, null);
+  } catch {
+    // best-effort when abandoning deleted project
+  }
 }
 function install(d: Draft, saved: boolean, editing = false) {
   clearTimeout(timer);
@@ -82,6 +108,7 @@ function install(d: Draft, saved: boolean, editing = false) {
     savedCopy: "",
     selection: "대사창",
     rename: null,
+    mediaHistory: null,
   });
   remember(get().root, d.id);
   if (!saved) schedule();
@@ -93,8 +120,8 @@ function schedule() {
   }, 3000);
 }
 export async function recover() {
-  const { current, dirty, root } = get();
-  if (!current || !dirty || !root) return true;
+  const { current, dirty, busy, root } = get();
+  if (!current || !dirty || busy || !root) return true;
   try {
     await writeDraft(root, "recovery", current.id, current);
     return true;
@@ -103,18 +130,19 @@ export async function recover() {
     return false;
   }
 }
-export function updateDraft(data: DraftData) {
+export function updateDraft(data: DraftData, isDefault = false) {
   const { current, docs } = get();
   if (!current || current.data.kind !== data.kind) return;
   const saved = docs.find((d) => d.id === current.id);
-  const clean =
+  const cleanSaved =
     saved &&
     (data.kind === "gui" && saved.data.kind === "gui"
       ? saved.data.css === data.css &&
         (saved.data.spec === data.spec || JSON.stringify(saved.data.spec) === JSON.stringify(data.spec))
       : JSON.stringify(saved.data) === JSON.stringify(data));
+  const clean = Boolean(cleanSaved || (!saved && data.kind !== "gui" && isDefault));
   set({
-    current: clean
+    current: cleanSaved
       ? saved
       : {
           ...current,
@@ -122,13 +150,15 @@ export function updateDraft(data: DraftData) {
           data,
           updated: Math.max(Date.now(), current.updated + 1),
         },
-    revision: clean ? saved.id + "-" + saved.updated : "",
+    revision: cleanSaved ? saved!.id + "-" + saved!.updated : "",
     dirty: !clean,
     savedCopy: "",
   });
   if (clean) {
     clearTimeout(timer);
-    void writeDraft(get().root, "recovery", current.id, null).catch(fail);
+    if (get().root) {
+      void writeDraft(get().root, "recovery", current.id, null).catch(fail);
+    }
   } else schedule();
 }
 export function syncGui() {
@@ -141,6 +171,7 @@ export async function initBench(root: string, spec: GuiThemeSpec, applied: Recor
   set({ ...initial, root, applied });
   try {
     await flushWrites();
+    if (token !== loadToken || editor.getState().projectIndex?.root_path !== root) return;
     const rows = await Promise.all(
       (["designs", "asset-edits", "recovery"] as const).map((g) => listDrafts(root, g)),
     );
@@ -149,6 +180,7 @@ export async function initBench(root: string, spec: GuiThemeSpec, applied: Recor
     let invalid = 0;
     for (const [i, group] of rows.entries())
       for (const raw of group) {
+        if (token !== loadToken || editor.getState().projectIndex?.root_path !== root) return;
         try {
           const d = parseDraft(raw);
           if (i === 2) {
@@ -164,17 +196,19 @@ export async function initBench(root: string, spec: GuiThemeSpec, applied: Recor
                 name: duplicate ? d.name + " (복구)" : d.name,
               };
               await writeDraft(root, groupOf(restored), restored.id, restored);
+              if (token !== loadToken || editor.getState().projectIndex?.root_path !== root) return;
               if (old && !duplicate) docs.splice(docs.indexOf(old), 1);
               docs.unshift(restored);
               remember(root, restored.id);
             }
+            if (token !== loadToken || editor.getState().projectIndex?.root_path !== root) return;
             await writeDraft(root, "recovery", d.id, null);
           } else docs.push(d);
         } catch {
           invalid++;
         }
       }
-    if (token !== loadToken) return;
+    if (token !== loadToken || editor.getState().projectIndex?.root_path !== root) return;
     let last = "";
     try {
       last = localStorage.getItem("studio:last:" + root) ?? "";
@@ -211,49 +245,66 @@ export async function saveDraft(target = get().current) {
   try {
     await writeDraft(root, groupOf(target), target.id, target);
     if (root !== get().root) return false;
-    await writeDraft(root, "recovery", target.id, null);
+    const editedMidSave = current !== get().current;
+    if (!editedMidSave) {
+      await writeDraft(root, "recovery", target.id, null);
+      if (root !== get().root) return false;
+    }
     set({ docs: [target, ...get().docs.filter((x) => x.id !== target.id)] });
-    if (current === get().current) {
-      if (current?.id !== target.id) install(target, true, true);
-      else
-        set({
-          current: target,
-          dirty: false,
-          savedAt: target.updated,
-          revision: target.id + "-" + target.updated,
-          rename: null,
-        });
-    } else schedule();
+    if (editedMidSave) {
+      schedule();
+      editor.getState().setStatus(target.name + " 저장됨 (저장 중 추가 수정됨)");
+      return false;
+    }
+    if (current?.id !== target.id) install(target, true, true);
+    else
+      set({
+        current: target,
+        dirty: false,
+        savedAt: target.updated,
+        revision: target.id + "-" + target.updated,
+        rename: null,
+      });
     editor.getState().setStatus(target.name + " 저장됨");
     return true;
   } catch (e) {
-    fail(e);
-    schedule();
+    if (root === get().root) {
+      fail(e);
+      schedule();
+    }
     return false;
   } finally {
-    set({ busy: false });
+    if (root === get().root) set({ busy: false });
   }
 }
 export async function leaveDraft() {
-  const { busy, dirty, current } = get();
+  const { root, busy, dirty, current } = get();
   if (busy) return false;
   if (!dirty || !current) return true;
   if (window.confirm("‘" + current.name + "’ 변경 사항을 저장하고 이동할까요?")) return saveDraft();
   if (!window.confirm("저장하지 않은 변경 사항을 버릴까요?")) return false;
   clearTimeout(timer);
+  set({ busy: true, dirty: false });
   try {
-    await writeDraft(get().root, "recovery", current.id, null);
+    await writeDraft(root, "recovery", current.id, null);
+    return true;
   } catch (e) {
-    fail(e);
+    if (root === get().root) {
+      set({ dirty: true });
+      fail(e);
+      schedule();
+    }
     return false;
+  } finally {
+    if (root === get().root) set({ busy: false });
   }
-  return true;
 }
 export async function chooseDraft(d: Draft) {
-  if (d.id !== get().current?.id && (await leaveDraft())) install(d, true);
+  const root = get().root;
+  if (d.id !== get().current?.id && (await leaveDraft()) && root === get().root) install(d, true);
 }
 export async function nameDraft(name: string) {
-  const { current, rename, docs } = get();
+  const { root, current, rename, docs } = get();
   if (!current || get().busy || !name.trim() || !rename) return;
   if (
     docs.some(
@@ -271,11 +322,13 @@ export async function nameDraft(name: string) {
   spec.resolution = editor.getState().activeGuiDesign?.resolution ?? spec.resolution;
   const data: DraftData = rename === "new" ? { kind: "gui", spec, css: serializeGuiCss(spec) } : current.data;
   if (rename === "new" && !(await leaveDraft())) return;
-  const base = docs.find((d) => d.id === "base" && !d.updated);
+  if (root !== get().root) return;
+  const base = get().docs.find((d) => d.id === "base" && !d.updated);
   if (base && get().docs.some(d=>d.id===base.id&&!d.updated)) {
     const snapshot = { ...base, updated: Date.now() };
     try {
-      await writeDraft(get().root, "designs", snapshot.id, snapshot);
+      await writeDraft(root, "designs", snapshot.id, snapshot);
+      if (root !== get().root) return;
     } catch (e) {
       fail(e);
       return;
@@ -283,39 +336,44 @@ export async function nameDraft(name: string) {
     set({ docs: get().docs.map((x) => (x.id === snapshot.id ? snapshot : x)) });
   }
   const saved = await saveDraft(newDraft(name.trim(), data));
-  if (saved && rename === "duplicate" && current.id !== get().current?.id)
-    await writeDraft(get().root, "recovery", current.id, null).catch(fail);
+  if (saved && rename === "duplicate" && current.id !== get().current?.id && root === get().root)
+    await writeDraft(root, "recovery", current.id, null).catch(fail);
 }
 export async function deleteDraft() {
   const { root, current, docs } = get();
   if (
     !current ||
     get().busy ||
-    docs.filter((d) => d.data.kind === "gui").length < 2 ||
+    (current.data.kind === "gui" && docs.filter((d) => d.data.kind === "gui").length < 2) ||
     !window.confirm("‘" + current.name + "’ 작업본을 삭제할까요? 게임 파일은 유지됩니다.")
   )
     return;
+  clearTimeout(timer);
+  set({ busy: true, error: "" });
   try {
-    clearTimeout(timer);
     await writeDraft(root, "recovery", current.id, null);
+    if (root !== get().root) return;
     await writeDraft(root, groupOf(current), current.id, null);
-    const rest = docs.filter((d) => d.id !== current.id);
+    if (root !== get().root) return;
+    const rest = get().docs.filter((d) => d.id !== current.id);
+    const next = rest.find((d) => d.data.kind === "gui");
     set({ docs: rest });
-    install(
-      rest.find((d) => d.data.kind === "gui")!,
-      true,
-    );
+    if (next) install(next, true);
   } catch (e) {
-    fail(e);
+    if (root === get().root) fail(e);
+  } finally {
+    if (root === get().root) set({ busy: false });
   }
 }
 export async function openMedia(kind: MediaKind, path: string) {
   if (!get().ready || get().busy) return;
+  const root = get().root;
   const d = get().docs.find((x) => x.data.kind === kind && x.data.path === path);
   const data = get().current?.data;
   if (data?.kind !== kind || data.path !== path) {
-    if (!(await leaveDraft())) return;
-    install(d ?? newDraft(path.split("/").pop()!, { kind, path }), true);
+    if (!(await leaveDraft()) || root !== get().root) return;
+    const latest = get().docs.find((x) => x.data.kind === kind && x.data.path === path);
+    install(latest ?? d ?? newDraft(path.split("/").pop()!, { kind, path }), true);
   }
   editor.getState().setWorkspace("gui");
 }
@@ -325,46 +383,63 @@ export function appliedLabel(state: Workbench) {
 }
 
 export async function openDesign() {
+  if (!get().ready || get().busy) return;
+  const root = get().root;
   const d = get().docs.find((x) => x.data.kind === "gui");
   if (!d) return;
   if (get().current?.data.kind !== "gui") {
-    if (!(await leaveDraft())) return;
-    install(d, true);
+    if (!(await leaveDraft()) || root !== get().root) return;
+    const latest = get().docs.find((x) => x.data.kind === "gui") ?? d;
+    install(latest, true);
   }
   editor.getState().setWorkspace("gui");
 }
 
 export async function remapMovedAssetDraft(kind: MediaKind, fromRel: string, toRel: string) {
-  const { root, docs, current } = get();
+  const { root, docs } = get();
   if (!root || fromRel === toRel) return;
   const nextName = toRel.split("/").pop() ?? toRel;
-  let updatedDocs = docs;
-  let changed = false;
-  for (const d of docs) {
-    if (d.data.kind === kind && d.data.path === fromRel) {
+  const idsToRemap = docs
+    .filter((d) => d.data.kind === kind && d.data.path === fromRel)
+    .map((d) => d.id);
+  const curAtStart = get().current;
+  const remapCurrent = curAtStart && curAtStart.data.kind === kind && curAtStart.data.path === fromRel;
+  if (remapCurrent && !idsToRemap.includes(curAtStart.id)) {
+    idsToRemap.push(curAtStart.id);
+  }
+  for (const id of idsToRemap) {
+    if (root !== get().root) return;
+    const latestDoc = get().docs.find((x) => x.id === id);
+    if (latestDoc && latestDoc.data.kind === kind && latestDoc.data.path === fromRel) {
       const next: Draft = {
-        ...d,
+        ...latestDoc,
         name: nextName,
-        data: { ...d.data, path: toRel },
+        data: { ...latestDoc.data, path: toRel },
       };
       try {
         await writeDraft(root, groupOf(next), next.id, next);
       } catch (e) {
         fail(e);
       }
-      updatedDocs = updatedDocs.map((x) => (x.id === d.id ? next : x));
-      changed = true;
+      if (root !== get().root) return;
+      set({
+        docs: get().docs.map((x) => (x.id === id ? next : x)),
+      });
+    }
+    const latestCur = get().current;
+    if (latestCur && latestCur.id === id && latestCur.data.kind === kind && latestCur.data.path === fromRel) {
+      const nextCur: Draft = {
+        ...latestCur,
+        name: nextName,
+        data: { ...latestCur.data, path: toRel },
+      };
+      set({ current: nextCur });
+      if (get().dirty) {
+        void writeDraft(root, "recovery", nextCur.id, nextCur).catch(fail);
+      } else {
+        void writeDraft(root, "recovery", nextCur.id, null).catch(fail);
+      }
     }
   }
-  const patch: Partial<Workbench> = {};
-  if (changed) patch.docs = updatedDocs;
-  if (current && current.data.kind === kind && current.data.path === fromRel) {
-    patch.current = {
-      ...current,
-      name: nextName,
-      data: { ...current.data, path: toRel },
-    };
-  }
-  if (Object.keys(patch).length > 0) set(patch);
 }
 

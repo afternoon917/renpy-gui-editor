@@ -21,6 +21,7 @@ export function ImageLightboxModal() {
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
 
   const [zoom, setZoom] = useState<"fit" | number>("fit");
   const [checker, setChecker] = useState(true);
@@ -29,6 +30,18 @@ export function ImageLightboxModal() {
   useEffect(() => {
     setZoom("fit");
     setNaturalSize(null);
+  }, [lightboxImage?.rel_path]);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el || !lightboxImage) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      if (e.deltaY < 0) setZoom((z) => (z === "fit" ? 125 : Math.min(300, z + 25)));
+      else setZoom((z) => (z === "fit" ? 75 : Math.max(25, z - 25)));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
   }, [lightboxImage?.rel_path]);
 
   useFocusTrap(dialogRef, Boolean(lightboxImage), {
@@ -109,7 +122,7 @@ export function ImageLightboxModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[85] bg-black/45 flex items-center justify-center p-4"
+      className="studio-modal-backdrop z-[85] bg-black/45 flex items-center justify-center p-4"
       onClick={closeImageLightbox}
     >
       <div
@@ -118,7 +131,7 @@ export function ImageLightboxModal() {
         aria-modal="true"
         aria-labelledby="lightbox-modal-title"
         onKeyDown={onDialogKeyDown}
-        className="window w-full max-w-[920px] max-h-[88vh] flex flex-col shadow-2xl"
+        className="window w-full max-w-[920px] max-h-[calc(88dvh/var(--ui-css-zoom,1))] flex flex-col shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="title-bar shrink-0">
@@ -257,11 +270,7 @@ export function ImageLightboxModal() {
           {/* Main preview + side metadata/usages */}
           <div className="flex-1 grid grid-cols-1 md:grid-cols-12 gap-2">
             <div
-              onWheel={(e) => {
-                e.preventDefault();
-                if (e.deltaY < 0) setZoom((z) => (z === "fit" ? 125 : Math.min(300, z + 25)));
-                else setZoom((z) => (z === "fit" ? 75 : Math.max(25, z - 25)));
-              }}
+              ref={viewportRef}
               onDoubleClick={() => setZoom((z) => (z === "fit" ? 100 : "fit"))}
               title="휠: 확대/축소 · 더블클릭: 맞춤/100% · ←/→: 이전/다음 이미지"
               className={`md:col-span-8 win98-inset min-h-[320px] max-h-[60vh] overflow-auto flex items-center justify-center p-2 ${

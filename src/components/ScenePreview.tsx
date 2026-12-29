@@ -1,5 +1,5 @@
 import {openDesign} from "../store/workbench";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
 import { assetUrl } from "../lib/api";
 import { useEditorStore } from "../store/editorStore";
@@ -67,16 +67,38 @@ export function ScenePreview() {
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
+  const clearFocusRequest = useUiOverlayStore((s) => s.clearFocusRequest);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const dialogueTextRef = useRef<HTMLParagraphElement | null>(null);
+  const [dialogueExpanded, setDialogueExpanded] = useState(false);
+  const [dialogueTruncated, setDialogueTruncated] = useState(false);
   const bgUrl = assetUrl(sceneState?.background_path, projectIndex?.game_path);
   const guiSync = guiPreviewSyncEnabled && activeGuiDesign ? activeGuiDesign : null;
 
   useEffect(() => {
+    setDialogueExpanded(false);
+  }, [sceneState?.cursor_line, sceneState?.dialogue_text]);
+
+  useLayoutEffect(() => {
+    const el = dialogueTextRef.current;
+    if (!el || dialogueExpanded) return;
+    const measure = () => {
+      setDialogueTruncated(el.scrollHeight > el.clientHeight + 1);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [sceneState?.dialogue_text, dialogueExpanded, guiSync]);
+
+  useEffect(() => {
     if (focusRequest?.target === "preview") {
       stageRef.current?.focus();
+      clearFocusRequest();
     }
-  }, [focusRequest]);
+  }, [focusRequest, clearFocusRequest]);
 
   const openSpriteInLightbox = (relPath: string | null) => {
     if (!relPath || !projectIndex) return;
@@ -249,6 +271,11 @@ export function ScenePreview() {
               src={bgUrl}
               alt={sceneState?.background_spec ?? "background"}
               onClick={() => sceneState?.background_line && setCursorLine(sceneState.background_line)}
+              onDoubleClick={(e) => {
+                if (!sceneState?.background_line) return;
+                e.stopPropagation();
+                editCurrentLineInInspector(sceneState.background_line);
+              }}
               className={`absolute inset-0 w-full h-full object-cover ${
                 sceneState?.background_line ? "cursor-pointer" : ""
               }`}
@@ -256,6 +283,11 @@ export function ScenePreview() {
           ) : (
             <div
               onClick={() => sceneState?.background_line && setCursorLine(sceneState.background_line)}
+              onDoubleClick={(e) => {
+                if (!sceneState?.background_line) return;
+                e.stopPropagation();
+                editCurrentLineInInspector(sceneState.background_line);
+              }}
               className="absolute inset-0 flex items-center justify-center text-xs text-slate-300/80 cursor-pointer"
             >
               {sceneState?.background_spec
@@ -280,17 +312,30 @@ export function ScenePreview() {
                 </span>
               )}
             </div>
-            {sceneState?.bgm_file && (
+            <div className="flex items-center gap-1 pointer-events-auto">
+              {sceneState?.bgm_file && (
+                <button
+                  type="button"
+                  onClick={() => sceneState.bgm_line && setCursorLine(sceneState.bgm_line)}
+                  title={sceneState.bgm_line ? `클릭: BGM 코드(L${sceneState.bgm_line})로 이동` : undefined}
+                  className="win98-plain-btn px-1.5 py-0.5 ui-tip text-[9.5px] inline-flex items-center gap-1 max-w-[160px] truncate hover:opacity-90"
+                >
+                  <SilkIcon name="music" size={10} />
+                  <span className="truncate">{sceneState.bgm_file.split("/").pop()}</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => sceneState.bgm_line && setCursorLine(sceneState.bgm_line)}
-                title={sceneState.bgm_line ? `클릭: BGM 코드(L${sceneState.bgm_line})로 이동` : undefined}
-                className="win98-plain-btn pointer-events-auto px-1.5 py-0.5 ui-tip text-[9.5px] inline-flex items-center gap-1 max-w-[45%] truncate hover:opacity-90"
+                aria-label="장면 메뉴 열기"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  openStageContextMenu(r.left, r.bottom + 4);
+                }}
+                className="touch-only-action win98-btn-compact !min-h-[24px] !min-w-[24px] !px-1 text-[11px]"
               >
-                <SilkIcon name="music" size={10} />
-                <span className="truncate">{sceneState.bgm_file.split("/").pop()}</span>
+                ⋯
               </button>
-            )}
+            </div>
           </div>
 
           {/* Character Sprites */}
@@ -303,6 +348,11 @@ export function ScenePreview() {
                   e.stopPropagation();
                   if (e.shiftKey) openSpriteInLightbox(ch.image_rel_path);
                   else if (ch.source_line) setCursorLine(ch.source_line);
+                }}
+                onDoubleClick={(e) => {
+                  if (!ch.source_line) return;
+                  e.stopPropagation();
+                  editCurrentLineInInspector(ch.source_line);
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
@@ -506,8 +556,9 @@ export function ScenePreview() {
                 }
               >
                 <p
+                  ref={dialogueTextRef}
                   title={sceneState.dialogue_text}
-                  className="text-[11.5px] leading-snug line-clamp-3"
+                  className={`text-[11.5px] leading-snug ${dialogueExpanded ? "max-h-[120px] overflow-y-auto" : "line-clamp-3"}`}
                   style={
                     guiSync
                       ? {
@@ -521,6 +572,20 @@ export function ScenePreview() {
                 >
                   {renderRenpyText(sceneState.dialogue_text)}
                 </p>
+                {(dialogueTruncated || dialogueExpanded) && (
+                  <div className="flex justify-end mt-0.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDialogueExpanded((v) => !v);
+                      }}
+                      className="win98-plain-btn text-[10px] underline text-[#93c5fd] hover:text-white px-1 py-0.5"
+                    >
+                      {dialogueExpanded ? "접기" : "전문 보기"}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -125,6 +125,12 @@ export function AssetSidebar() {
   const createInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => () => audioRef.current?.pause(), []);
+  useEffect(() => {
+    audioRef.current?.pause();
+    audioRef.current = null;
+    setPlayingAudio(null);
+    setAudioTime({ time: 0, duration: 0 });
+  }, [projectIndex?.root_path]);
   const mainScripts = useMemo(
     () => (projectIndex?.scripts ?? []).filter((s) => !s.rel_path.startsWith("tl/") &&
       (s.rel_path.toLowerCase().includes(fileTerm) || s.labels.some(l => l.name.toLowerCase().includes(fileTerm)))),
@@ -164,6 +170,7 @@ export function AssetSidebar() {
     if (focusRequest?.target !== "sidebar") return;
     const preferred = bodyRef.current?.querySelector<HTMLElement>("[data-pane-focus]");
     preferred?.focus();
+    useUiOverlayStore.getState().clearFocusRequest();
   }, [focusRequest]);
 
   // Respond to external create/import requests from Toolbar / Command Palette
@@ -183,6 +190,7 @@ export function AssetSidebar() {
     } else if (sidebarActionRequest.kind === "import-audio") {
       void triggerImport("audio", "audio");
     }
+    useEditorStore.getState().clearSidebarAction();
   }, [sidebarActionRequest]);
 
   const charList = projectIndex?.characters ?? [];
@@ -324,8 +332,12 @@ export function AssetSidebar() {
         setAudioTime({ time: audio.currentTime, duration: audio.duration });
       }
     };
-    audio.onended = () => setPlayingAudio(null);
-    audio.play().catch(() => setPlayingAudio(null));
+    audio.onended = () => {
+      if (audioRef.current === audio) setPlayingAudio(null);
+    };
+    audio.play().catch(() => {
+      if (audioRef.current === audio) setPlayingAudio(null);
+    });
     audioRef.current = audio;
     setPlayingAudio(relPath);
   };
@@ -1347,7 +1359,21 @@ export function AssetSidebar() {
                         <span className="w-3.5 shrink-0" />
                       )}
                       <SilkIcon name="page_white_code" size={12} />
-                      <span title={script.rel_path} className="truncate">{script.rel_path}</span>
+                      <span title={script.rel_path} className="truncate flex-1 min-w-0">{script.rel_path}</span>
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={`${script.rel_path} 메뉴`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const r = e.currentTarget.getBoundingClientRect();
+                          setFocusedTreeId(fileId);
+                          openTreeContextMenu(fileNode, r.left, r.bottom + 4, e.currentTarget);
+                        }}
+                        className="touch-only-action win98-btn-compact !min-h-[20px] !min-w-[20px] !px-1 text-[10px] shrink-0"
+                      >
+                        ⋯
+                      </button>
                     </div>
 
                     {hasLabels && expanded && (
@@ -2022,17 +2048,33 @@ export function AssetSidebar() {
                       <span>
                         대사 {prof?.dialogueCount ?? 0}줄 · 스프라이트 {prof?.availableSprites.length ?? 0}종
                       </span>
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        className="win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9.5px]"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedCharacterVar(ch.var_name);
-                        }}
-                      >
-                        캐릭터 속성
-                      </button>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`${ch.display_name} 메뉴`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const r = e.currentTarget.getBoundingClientRect();
+                            e.currentTarget.closest("[data-char-idx]")?.dispatchEvent(
+                              new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left, clientY: r.bottom + 4 }),
+                            );
+                          }}
+                          className="touch-only-action win98-btn-compact !min-h-[20px] !min-w-[20px] !px-1 text-[10px]"
+                        >
+                          ⋯
+                        </button>
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          className="win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9.5px]"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedCharacterVar(ch.var_name);
+                          }}
+                        >
+                          캐릭터 속성
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -2056,7 +2098,7 @@ export function AssetSidebar() {
               <div className="flex items-center gap-0.5 overflow-x-auto min-w-0 flex-1">
                 {charList.map((ch) => (
                   <button
-                    key={ch.var_name}
+                    key={`${ch.file}:${ch.var_name}:${ch.line}`}
                     type="button"
                     onClick={() => setSelectedCharacterVar(ch.var_name)}
                     className={`win98-btn-compact !min-h-[20px] !py-0 !px-1.5 text-[9.5px] shrink-0 ${

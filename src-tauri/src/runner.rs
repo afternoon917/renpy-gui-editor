@@ -304,46 +304,54 @@ pub fn list_dir_artifacts(dest_dir: &Path) -> Vec<ExportArtifactEntry> {
             });
         }
     }
-    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    items.sort_by_key(|a| a.name.to_lowercase());
     items
 }
 
-#[derive(Default)]
 pub struct RenpyRunner {
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<(u64, Child)>>>,
+    run_id: Arc<std::sync::atomic::AtomicU64>,
     cancelled: Arc<AtomicBool>,
+}
+
+impl Default for RenpyRunner {
+    fn default() -> Self {
+        Self {
+            child: Arc::new(Mutex::new(None)),
+            run_id: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            cancelled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+fn spawn_lossy_reader<R: std::io::Read + Send + 'static>(app: AppHandle, stream: &'static str, reader: R) {
+    thread::spawn(move || {
+        let mut buf_reader = BufReader::new(reader);
+        let mut buf: Vec<u8> = Vec::new();
+        loop {
+            buf.clear();
+            match buf_reader.read_until(b'\n', &mut buf) {
+                Ok(0) => break,
+                Ok(_) => {
+                    while matches!(buf.last(), Some(b'\n') | Some(b'\r')) {
+                        buf.pop();
+                    }
+                    let line = String::from_utf8_lossy(&buf).into_owned();
+                    let _ = app.emit("renpy-log", LogEvent { stream: stream.into(), line });
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    });
 }
 
 fn spawn_pipe_forwarders(app: &AppHandle, child: &mut Child) {
     if let Some(stdout) = child.stdout.take() {
-        let app_out = app.clone();
-        thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines().map_while(Result::ok) {
-                let _ = app_out.emit(
-                    "renpy-log",
-                    LogEvent {
-                        stream: "stdout".into(),
-                        line,
-                    },
-                );
-            }
-        });
+        spawn_lossy_reader(app.clone(), "stdout", stdout);
     }
     if let Some(stderr) = child.stderr.take() {
-        let app_err = app.clone();
-        thread::spawn(move || {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().map_while(Result::ok) {
-                let _ = app_err.emit(
-                    "renpy-log",
-                    LogEvent {
-                        stream: "stderr".into(),
-                        line,
-                    },
-                );
-            }
-        });
+        spawn_lossy_reader(app.clone(), "stderr", stderr);
     }
 }
 
@@ -363,16 +371,19 @@ fn apply_no_window(cmd: &mut Command) {
 impl RenpyRunner {
     pub fn stop(&self, app: &AppHandle) -> Result<(), String> {
         self.cancelled.store(true, Ordering::SeqCst);
+        self.run_id.fetch_add(1, Ordering::SeqCst);
         let mut guard = self.child.lock().map_err(|_| "실행기 락 획득 실패")?;
-        if let Some(mut child) = guard.take() {
+        if let Some((_id, mut child)) = guard.take() {
             let pid = child.id();
             #[cfg(windows)]
             {
-                let _ = Command::new("taskkill")
+                let mut kill_cmd = Command::new("taskkill");
+                kill_cmd
                     .args(["/PID", &pid.to_string(), "/T", "/F"])
                     .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
+                    .stderr(Stdio::null());
+                apply_no_window(&mut kill_cmd);
+                let _ = kill_cmd.status();
             }
             #[cfg(not(windows))]
             {
@@ -399,12 +410,18 @@ impl RenpyRunner {
         subcommand: Option<&str>,
     ) -> Result<(), String> {
         self.stop(&app)?;
+        let my_run_id = self.run_id.fetch_add(1, Ordering::SeqCst) + 1;
         self.cancelled.store(false, Ordering::SeqCst);
 
         let clean_project_root = clean_path_str(project_root);
 
-        let mut cmd = if settings.engine_mode == "sdk_exe" && !settings.sdk_exe_path.trim().is_empty()
-        {
+        let mut cmd = if settings.engine_mode == "sdk_exe" {
+            if settings.sdk_exe_path.trim().is_empty() {
+                return Err(
+                    "엔진 설정에서 Ren'Py SDK 실행 파일(renpy.exe) 경로를 먼저 지정해 주세요."
+                        .to_string(),
+                );
+            }
             let mut exe_path = clean_path_str(&settings.sdk_exe_path);
             if !exe_path.exists() {
                 return Err(format!(
@@ -497,18 +514,22 @@ impl RenpyRunner {
         spawn_pipe_forwarders(&app, &mut child);
 
         let slot = Arc::clone(&self.child);
+        let run_id_ref = Arc::clone(&self.run_id);
         {
             let mut guard = slot.lock().map_err(|_| "실행기 락 획득 실패")?;
-            *guard = Some(child);
+            *guard = Some((my_run_id, child));
         }
 
         thread::spawn(move || loop {
+            if run_id_ref.load(Ordering::SeqCst) != my_run_id {
+                break;
+            }
             let done_code = {
                 let Ok(mut guard) = slot.lock() else {
                     break;
                 };
                 match guard.as_mut() {
-                    Some(c) => match c.try_wait() {
+                    Some((id, c)) if *id == my_run_id => match c.try_wait() {
                         Ok(Some(status)) => {
                             let _ = guard.take();
                             Some(status.code())
@@ -519,10 +540,13 @@ impl RenpyRunner {
                             Some(None)
                         }
                     },
-                    None => break,
+                    _ => break,
                 }
             };
             if let Some(code) = done_code {
+                if run_id_ref.load(Ordering::SeqCst) != my_run_id {
+                    break;
+                }
                 let _ = app.emit("renpy-exit", ExitEvent { code });
                 let _ = app.emit(
                     "renpy-log",
@@ -546,6 +570,7 @@ impl RenpyRunner {
         req: ExportGameRequest,
     ) -> Result<(), String> {
         self.stop(&app)?;
+        let my_run_id = self.run_id.fetch_add(1, Ordering::SeqCst) + 1;
         self.cancelled.store(false, Ordering::SeqCst);
 
         if req.packages.is_empty() && !req.build_web && !req.build_android {
@@ -654,6 +679,7 @@ impl RenpyRunner {
         }
 
         let slot = Arc::clone(&self.child);
+        let run_id_ref = Arc::clone(&self.run_id);
         let cancelled = Arc::clone(&self.cancelled);
 
         thread::spawn(move || {
@@ -663,6 +689,9 @@ impl RenpyRunner {
             let mut message = String::new();
 
             for (idx, (label, step_args)) in steps.into_iter().enumerate() {
+                if run_id_ref.load(Ordering::SeqCst) != my_run_id {
+                    return;
+                }
                 if cancelled.load(Ordering::SeqCst) {
                     success = false;
                     last_code = None;
@@ -705,17 +734,25 @@ impl RenpyRunner {
 
                 {
                     if let Ok(mut guard) = slot.lock() {
-                        *guard = Some(child);
+                        if run_id_ref.load(Ordering::SeqCst) != my_run_id {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return;
+                        }
+                        *guard = Some((my_run_id, child));
                     }
                 }
 
                 let code = loop {
+                    if run_id_ref.load(Ordering::SeqCst) != my_run_id {
+                        return;
+                    }
                     let poll = {
                         let Ok(mut guard) = slot.lock() else {
                             break None;
                         };
                         match guard.as_mut() {
-                            Some(c) => match c.try_wait() {
+                            Some((id, c)) if *id == my_run_id => match c.try_wait() {
                                 Ok(Some(status)) => {
                                     let _ = guard.take();
                                     Some(status.code())
@@ -726,7 +763,7 @@ impl RenpyRunner {
                                     Some(None)
                                 }
                             },
-                            None => break None,
+                            _ => break None,
                         }
                     };
                     if let Some(c) = poll {
@@ -735,6 +772,9 @@ impl RenpyRunner {
                     thread::sleep(std::time::Duration::from_millis(120));
                 };
 
+                if run_id_ref.load(Ordering::SeqCst) != my_run_id {
+                    return;
+                }
                 last_code = code;
                 if cancelled.load(Ordering::SeqCst) {
                     success = false;
@@ -762,6 +802,9 @@ impl RenpyRunner {
                 );
             }
 
+            if run_id_ref.load(Ordering::SeqCst) != my_run_id {
+                return;
+            }
             let artifacts = list_dir_artifacts(&dest_path);
             if success {
                 message = format!("내보내기 완료! 결과물 {}개 생성됨", artifacts.len());

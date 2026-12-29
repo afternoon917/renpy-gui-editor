@@ -84,9 +84,11 @@ export function SettingsModal() {
   }, [settingsOpen, settings]);
 
   const effectiveTab: SettingsTab = runtimeCaps.is_mobile && settingsTab === "engine" ? "theme" : settingsTab;
+  const initialFocusTargetRef = useRef<HTMLElement | null>(null);
+  initialFocusTargetRef.current = tabRefs.current[effectiveTab];
 
   useFocusTrap(dialogRef, settingsOpen, {
-    initialFocusRef: { current: tabRefs.current[effectiveTab] } as React.RefObject<HTMLElement | null>,
+    initialFocusRef: initialFocusTargetRef,
     restoreFocus: true,
     onEscape: () => setSettingsOpen(false),
   });
@@ -163,7 +165,7 @@ export function SettingsModal() {
 
   return (
     <div
-      className="fixed inset-0 z-[85] bg-black/45 flex items-center justify-center p-4"
+      className="studio-modal-backdrop z-[85] bg-black/45 flex items-center justify-center p-4"
       onClick={() => setSettingsOpen(false)}
     >
       <div
@@ -171,9 +173,10 @@ export function SettingsModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-modal-title"
-        className="window w-full max-w-[640px] max-h-[88vh] flex flex-col overflow-hidden shadow-2xl"
+        className="window w-full max-w-[640px] max-h-[calc(88dvh/var(--ui-css-zoom,1))] flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          if (isImeComposing(e)) return;
           if (effectiveTab === "engine" && (e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
             void saveEngineSettings();
@@ -235,7 +238,6 @@ export function SettingsModal() {
                       type="button"
                       role="radio"
                       aria-checked={themeMode === m.id}
-                      aria-pressed={themeMode === m.id}
                       onClick={() => setThemeMode(m.id)}
                       className={`!min-h-[24px] !px-3 text-[11px] ${
                         themeMode === m.id ? "is-active font-semibold" : ""
@@ -396,7 +398,7 @@ export function SettingsModal() {
                     value={presetName}
                     onChange={(e) => setPresetName(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") {
+                      if (!isImeComposing(e) && e.key === "Enter") {
                         e.preventDefault();
                         handleSavePreset();
                       }

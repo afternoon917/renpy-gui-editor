@@ -485,7 +485,13 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
             className={`win98-btn-compact !min-h-[26px] !px-2 ${rightOpen ? "is-active" : ""}`}
             aria-pressed={rightOpen}
             aria-label="CSS·Ren'Py 코드 보기"
-            onClick={() => setRightOpen((v) => !v)}
+            onClick={() =>
+              setRightOpen((v) => {
+                const next = !v;
+                if (next && window.innerWidth < 960 && inspectOpen) setInspectOpen(false);
+                return next;
+              })
+            }
             title={rightOpen ? "코드 닫기" : "CSS·Ren'Py 코드 보기"}
           >
             <SilkIcon name="page_code" size={14} />
@@ -522,7 +528,14 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
             </button>
           </div>
           <div ref={inspector}
-            onPointerDownCapture={() => { rangeGesture.current = false; }}
+            onPointerDownCapture={() => {
+              rangeGesture.current = false;
+              const clear = () => {
+                rangeGesture.current = false;
+              };
+              window.addEventListener("pointerup", clear, { once: true });
+              window.addEventListener("pointercancel", clear, { once: true });
+            }}
             onChange={e => {
               if (e.target instanceof HTMLInputElement && e.target.type === "range" && e.target.matches(":active"))
                 rangeGesture.current = true;
