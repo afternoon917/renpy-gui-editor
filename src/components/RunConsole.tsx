@@ -198,10 +198,9 @@ export function StatusBar() {
     running,
     cursorLine,
     cursorCol,
-    settings,
-    toggleRustAccel,
     uiTheme,
     openSettings,
+    runtimeCaps,
   } = useEditorStore();
 
   const dockTree = useLayoutStore((s) => s.dockTree);
@@ -225,6 +224,7 @@ export function StatusBar() {
   const themeMeta = getThemeMeta(uiTheme);
   const consoleVisible = hasPane(dockTree, "console");
   const paneMeta = PANE_META[activePane] ?? PANE_META.blocks;
+  const isMobile = runtimeCaps.is_mobile;
 
   const openScaleMenu = (x: number, y: number, triggerEl?: HTMLElement | null) => {
     openContextMenu({
@@ -248,7 +248,7 @@ export function StatusBar() {
         },
         {
           id: "scale-settings",
-          label: "작업 공간 배치 설정...",
+          label: "작업 공간 배치 설정…",
           onSelect: () => openSettings("layout"),
         },
       ],
@@ -265,16 +265,20 @@ export function StatusBar() {
           y: e.clientY,
           label: "상태 표시줄 메뉴",
           items: [
-            {
-              id: "sb-console",
-              label: "실행 콘솔 열기/닫기",
-              shortcut: "Ctrl+J",
-              checked: consoleVisible,
-              onSelect: () => togglePane("console"),
-            },
+            ...(!isMobile
+              ? [
+                  {
+                    id: "sb-console",
+                    label: "실행 콘솔 열기/닫기",
+                    shortcut: "Ctrl+J",
+                    checked: consoleVisible,
+                    onSelect: () => togglePane("console"),
+                  },
+                ]
+              : []),
             {
               id: "sb-goto",
-              label: "줄 번호로 이동...",
+              label: "줄 번호로 이동…",
               shortcut: "Ctrl+G",
               icon: "bullet_go",
               onSelect: () => openPalette("line"),
@@ -289,13 +293,13 @@ export function StatusBar() {
             },
             {
               id: "sb-layout",
-              label: "작업 공간 배치 설정...",
+              label: "작업 공간 배치 설정…",
               icon: "layout",
               onSelect: () => openSettings("layout"),
             },
             {
               id: "sb-theme",
-              label: "앱 테마 열기...",
+              label: "앱 테마 열기…",
               shortcut: "Ctrl+,",
               icon: "color_wheel",
               onSelect: () => openSettings("theme"),
@@ -306,52 +310,55 @@ export function StatusBar() {
       className="shrink-0 h-[28px] bg-[var(--ui-chrome-bg)] text-[var(--ui-text)] px-2 flex items-center justify-between gap-2 text-[10.5px] select-none border-t border-[var(--ui-border)]"
     >
       <div className="flex items-center gap-1.5 min-w-0 flex-1">
-        <button
-          type="button"
-          aria-pressed={consoleVisible}
-          onClick={() => togglePane("console")}
-          title="실행 콘솔 열기/닫기 (Ctrl+J)"
-          className={`win98-btn-compact !min-h-[20px] !py-0 !px-1.5 shrink-0 text-[10px] ${
-            consoleVisible ? "is-active" : ""
-          }`}
-        >
-          <SilkIcon name="application_xp_terminal" size={11} />
-          <span>콘솔</span>
-          {logs.length > 0 && <span className="font-mono tabular-nums opacity-85">({logs.length})</span>}
-        </button>
+        {!isMobile && (
+          <>
+            <button
+              type="button"
+              aria-pressed={consoleVisible}
+              onClick={() => togglePane("console")}
+              title="실행 콘솔 열기/닫기 (Ctrl+J)"
+              className={`win98-btn-compact !min-h-[20px] !py-0 !px-1.5 shrink-0 text-[10px] ${
+                consoleVisible ? "is-active" : ""
+              }`}
+            >
+              <SilkIcon name="application_xp_terminal" size={11} />
+              <span>콘솔</span>
+              {logs.length > 0 && <span className="font-mono tabular-nums opacity-85">({logs.length})</span>}
+            </button>
 
-        {errors + warnings > 0 && (
-          <button
-            type="button"
-            className="ui-status-pill is-warn !py-0 !min-h-[20px] shrink-0 cursor-pointer tabular-nums"
-            onClick={() => useLayoutStore.getState().ensurePaneVisible("console")}
-            title="로그에서 오류·경고 문구가 있는 줄 수"
-          >
-            오류 {errors} · 경고 {warnings}
-          </button>
-        )}
-        {running && (
-          <span className="ui-status-pill is-ok !py-0 !min-h-[20px] shrink-0">
-            실행 중
-          </span>
-        )}
+            {errors + warnings > 0 && (
+              <button
+                type="button"
+                className="ui-status-pill is-warn !py-0 !min-h-[20px] shrink-0 cursor-pointer tabular-nums"
+                onClick={() => useLayoutStore.getState().ensurePaneVisible("console")}
+                title="로그에서 오류·경고 문구가 있는 줄 수"
+              >
+                오류 {errors} · 경고 {warnings}
+              </button>
+            )}
+            {running && (
+              <span className="ui-status-pill is-ok !py-0 !min-h-[20px] shrink-0">
+                실행 중
+              </span>
+            )}
 
-        <span className="ui-divider-v" aria-hidden="true" />
+            <span className="ui-divider-v" aria-hidden="true" />
+          </>
+        )}
 
         {asset ? (
           <span className="ui-status-pill is-neutral !py-0 !min-h-[20px] text-[10px] truncate shrink-0">
             {work.current?.data.kind === "gui" ? (work.editing ? "편집" : "탐색") + " · " + work.selection : "원본 보호"}
           </span>
-        ) : (
+        ) : !isMobile ? (
           <div
-            className={`hidden ${notice ? "" : "md:flex"} items-center gap-1 px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)] text-[10px] max-w-[480px] min-w-0 truncate`}
+            className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)] text-[10px] shrink-0"
             title={`[${paneMeta.title}] ${paneMeta.hints}`}
           >
             <SilkIcon name={paneMeta.icon} size={11} />
-            <span className="font-bold text-[var(--ui-accent)] shrink-0">{paneMeta.shortTitle}</span>
-            <span className="truncate opacity-90">{paneMeta.hints}</span>
+            <span className="font-semibold text-[var(--ui-accent)]">{paneMeta.shortTitle}</span>
           </div>
-        )}
+        ) : null}
         <div className="px-1 py-0.5 flex-1 min-w-0 truncate text-[10.5px] ui-muted">
           {notice ?? (asset ? (work.dirty ? "수정 중" : "준비됨") : dirty ? "저장하지 않은 변경 사항" : "준비됨")}
         </div>
@@ -389,23 +396,11 @@ export function StatusBar() {
           {formatScalePct(uiScale)}
         </button>
 
-        <span className="hidden sm:inline-block ui-divider-v" aria-hidden="true" />
-
-        <button
-          type="button"
-          onClick={() => void toggleRustAccel()}
-          title="Rust SIMD 로딩 가속 전환"
-          className="win98-plain-btn hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
-        >
-          <SilkIcon name={settings.rust_accel_enabled ? "lightning" : "time"} size={11} />
-          <span>{settings.rust_accel_enabled ? "Rust" : "기본 엔진"}</span>
-        </button>
-
         <button
           type="button"
           onClick={() => openSettings("theme")}
           title="앱 테마 열기 (Ctrl+,)"
-          className="win98-plain-btn hidden lg:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
+          className="win98-plain-btn hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] ui-row-hover rounded-sm"
         >
           <SilkIcon name="color_wheel" size={11} />
           <span>{themeMeta.shortName}</span>

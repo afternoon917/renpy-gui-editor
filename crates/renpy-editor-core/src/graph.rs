@@ -19,11 +19,26 @@ fn strip_renpy_tags(input: &str) -> String {
     out
 }
 
+fn clean_preview_text(raw: &str, max_chars: usize) -> String {
+    let stripped = strip_renpy_tags(raw);
+    let normalized: String = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = normalized.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{}…", collected.trim_end())
+    } else {
+        collected
+    }
+}
+
 pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
     let game_dir = Path::new(&index.game_path);
     let mut nodes: Vec<FlowNode> = Vec::new();
     let mut label_to_id: HashMap<String, String> = HashMap::new();
+    let mut last_dialogue: HashMap<usize, String> = HashMap::new();
     let mut pending_edges: Vec<(String, String, String, Option<String>, String, usize)> = Vec::new();
+    let mut ending_edges: Vec<(String, String, usize)> = Vec::new();
+    let mut ending_ids: HashSet<String> = HashSet::new();
 
     for script in &index.scripts {
         if script.rel_path.starts_with("tl/") {
@@ -52,14 +67,19 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
                         has_menu: false,
                         is_entry: name == "start",
                         missing: false,
+                        is_ending: false,
                     });
                     current_node_idx = Some(node_idx);
                 }
                 BlockKind::Dialogue { text, .. } => {
                     if let Some(idx) = current_node_idx {
                         nodes[idx].dialogue_count += 1;
-                        if nodes[idx].preview_text.is_empty() {
-                            nodes[idx].preview_text = strip_renpy_tags(&text).chars().take(48).collect();
+                        let cleaned = clean_preview_text(&text, 240);
+                        if !cleaned.is_empty() {
+                            if nodes[idx].preview_text.is_empty() {
+                                nodes[idx].preview_text = cleaned.clone();
+                            }
+                            last_dialogue.insert(idx, cleaned);
                         }
                     }
                 }
@@ -85,6 +105,31 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
                             script.rel_path.clone(),
                             b.start_line,
                         ));
+                    }
+                }
+                BlockKind::Return => {
+                    if let Some(idx) = current_node_idx {
+                        let end_id = format!("end:{}:L{}", nodes[idx].label_name, b.start_line);
+                        if ending_ids.insert(end_id.clone()) {
+                            let src_id = nodes[idx].id.clone();
+                            let preview = last_dialogue
+                                .get(&idx)
+                                .cloned()
+                                .unwrap_or_else(|| "분기 종료 (return)".to_string());
+                            nodes.push(FlowNode {
+                                id: end_id.clone(),
+                                label_name: "END".to_string(),
+                                file: script.rel_path.clone(),
+                                line: b.start_line,
+                                dialogue_count: 0,
+                                preview_text: preview,
+                                has_menu: false,
+                                is_entry: false,
+                                missing: false,
+                                is_ending: true,
+                            });
+                            ending_edges.push((src_id, end_id, b.start_line));
+                        }
                     }
                 }
                 BlockKind::Menu { choices, .. } => {
@@ -150,6 +195,7 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
                     has_menu: false,
                     is_entry: false,
                     missing: true,
+                    is_ending: false,
                 });
             }
             warnings.push(GraphWarning {
@@ -170,8 +216,21 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
         }
     }
 
+    for (end_idx, (src, end_id, line)) in ending_edges.into_iter().enumerate() {
+        incoming.insert(end_id.clone());
+        edges.push(FlowEdge {
+            id: format!("e:end:{end_idx}:{src}->{end_id}"),
+            source: src,
+            target: end_id,
+            kind: "return".to_string(),
+            label: None,
+            line,
+            broken: false,
+        });
+    }
+
     for n in &nodes {
-        if n.missing || n.is_entry || n.label_name == "splashscreen" || n.label_name == "after_load" {
+        if n.missing || n.is_ending || n.is_entry || n.label_name == "splashscreen" || n.label_name == "after_load" {
             continue;
         }
         if !incoming.contains(&n.id) {

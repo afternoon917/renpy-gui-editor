@@ -200,6 +200,8 @@ pub struct FlowNode {
     pub has_menu: bool,
     pub is_entry: bool,
     pub missing: bool,
+    #[serde(default)]
+    pub is_ending: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

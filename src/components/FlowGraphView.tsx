@@ -25,6 +25,31 @@ import { SilkIcon } from "./SilkIcon";
 type FlowNodeData = FlowNode & Record<string, unknown>;
 
 function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
+  if (data.is_ending) {
+    return (
+      <div
+        title={`${data.preview_text}\n(${data.file} · L${data.line} — 더블클릭하여 코드 열기)`}
+        className="window w-[200px] cursor-pointer shadow-md border-[var(--ui-border-strong)]"
+      >
+        <Handle type="target" position={Position.Top} className="!bg-[var(--ui-danger)] !w-2 !h-2 !border-[var(--ui-surface)]" />
+        <div className="title-bar !py-[2px] !px-[6px] inactive !bg-[var(--ui-subbar-bg)] !text-[var(--ui-subbar-text)]">
+          <div className="title-bar-text flex items-center justify-between gap-2 w-full text-[10.5px] !text-[var(--ui-subbar-text)]">
+            <span className="inline-flex items-center gap-1 font-bold">
+              <SilkIcon name="flag_red" size={11} />
+              <span>END</span>
+            </span>
+            <span className="font-mono text-[9.5px] opacity-80">L{data.line}</span>
+          </div>
+        </div>
+        <div className="window-body !m-0 px-2 py-1.5 bg-[var(--ui-card-bg)] text-[var(--ui-text)]">
+          <div className="text-[10.5px] leading-snug line-clamp-2 overflow-hidden break-words">
+            {data.preview_text}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div title="클릭하여 연결 강조 · 더블클릭하여 코드 열기" className="window w-[220px] cursor-pointer shadow-md">
       <Handle type="target" position={Position.Top} className="!bg-[var(--ui-accent)] !w-2 !h-2 !border-[var(--ui-surface)]" />
@@ -51,7 +76,10 @@ function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
           {data.file} · L{data.line} · 대사 {data.dialogue_count}줄
         </div>
         {data.preview_text && (
-          <div className="text-[10px] leading-snug bg-[var(--ui-inset-bg)] text-[var(--ui-text)] win98-inset p-1 line-clamp-2">
+          <div
+            title={data.preview_text}
+            className="text-[10px] leading-snug bg-[var(--ui-inset-bg)] text-[var(--ui-text)] win98-inset px-1.5 py-1 line-clamp-2 overflow-hidden break-words"
+          >
             {data.preview_text}
           </div>
         )}
@@ -90,7 +118,7 @@ function FlowGraphInner() {
       void fitView({ duration: 200 });
     }
   }, [project, fitView, setViewport]);
-  const current = graph?.nodes.filter(n => n.file === activeFile && n.line <= cursorLine && !n.missing)
+  const current = graph?.nodes.filter(n => n.file === activeFile && n.line <= cursorLine && !n.missing && !n.is_ending)
     .sort((a,b) => b.line - a.line)[0]?.id;
   const selected = selection ?? current;
   const center = (id: string) => {
@@ -107,18 +135,22 @@ function FlowGraphInner() {
     g.setDefaultEdgeLabel(() => ({}));
     g.setGraph({ rankdir: "TB", nodesep: 120, ranksep: 125 });
 
-    graph.nodes.forEach((n) => g.setNode(n.id, { width: 220, height: 96 }));
+    graph.nodes.forEach((n) =>
+      g.setNode(n.id, { width: n.is_ending ? 200 : 220, height: n.is_ending ? 74 : 104 }),
+    );
     graph.edges.forEach((e) => g.setEdge(e.source, e.target));
     dagre.layout(g);
 
     const rfNodes: Node<FlowNodeData>[] = graph.nodes.map((n) => {
+      const w = n.is_ending ? 200 : 220;
+      const h = n.is_ending ? 74 : 104;
       const pos = g.node(n.id);
       return {
         id: n.id,
         type: "labelNode",
-        width: 220,
-        height: 96,
-        position: { x: (pos?.x ?? 0) - 110, y: (pos?.y ?? 0) - 48 },
+        width: w,
+        height: h,
+        position: { x: (pos?.x ?? 0) - w / 2, y: (pos?.y ?? 0) - h / 2 },
         data: n as FlowNodeData,
       };
     });
@@ -131,6 +163,7 @@ function FlowGraphInner() {
 
     const edgeColor = (e: { broken: boolean; kind: string }) => {
       if (e.broken) return isDark ? "#f87171" : "#c00000";
+      if (e.kind === "return") return isDark ? "#94a3b8" : "#64748b";
       if (e.kind === "call") return isDark ? "#5eead4" : "#008080";
       if (e.kind === "menu") return isDark ? "#fbbf24" : "#b05000";
       return isDark ? "#67c8ff" : "#000080";
@@ -150,7 +183,7 @@ function FlowGraphInner() {
         style: {
           stroke,
           strokeWidth: 2,
-          strokeDasharray: e.kind === "call" ? "5 4" : undefined,
+          strokeDasharray: e.kind === "call" ? "5 4" : e.kind === "return" ? "4 3" : undefined,
         },
         labelStyle: { fill: isDark ? "#fde68a" : "#000000", fontSize: 10, fontWeight: 700 },
         labelBgStyle: {
@@ -324,6 +357,7 @@ function FlowGraphInner() {
             nodeColor={(n) => {
               const d = n.data as FlowNodeData | undefined;
               if (d?.missing) return isDark ? "#f87171" : "#c00000";
+              if (d?.is_ending) return isDark ? "#94a3b8" : "#64748b";
               if (d?.is_entry) return isDark ? "#01aaff" : "#000080";
               return isDark ? "#64748b" : "#6b7280";
             }}

@@ -1084,36 +1084,79 @@ button.ui-menu-item:hover:not([aria-disabled="true"]) .ui-ms-icon,
   color: currentColor !important;
 }
 
-/* Equal side tracks keep workspace targets fixed as commands come and go. */
+/* Native flat desktop menubar (DaVinci Resolve / Adobe / Krita style) */
+.ui-menubar-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ui-menubar-item:hover,
+.ui-menubar-item:focus-visible {
+  background: var(--ui-hover-bg);
+  outline: none;
+}
+.ui-menubar-item.is-open {
+  background: var(--ui-segmented-active-bg);
+  color: var(--ui-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ui-accent) 45%, transparent);
+}
+.ui-menubar-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ui-accent);
+  display: inline-block;
+  margin-left: 1px;
+}
+.ui-toolbar-icon-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--ui-radius-sm);
+  background: transparent;
+  color: var(--ui-text);
+  cursor: pointer;
+}
+.ui-toolbar-icon-btn:hover,
+.ui-toolbar-icon-btn:focus-visible {
+  background: var(--ui-hover-bg);
+  color: var(--ui-accent);
+  outline: none;
+}
+
+/* Equal side tracks keep workspace tabs centered as right action varies. */
 header[data-pane-region="toolbar"] { container-type: inline-size; }
 .studio-toolbar {
-  min-height: 40px;
+  min-height: 38px;
   grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
   white-space: nowrap;
 }
 .studio-toolbar > :last-child { justify-self: end; }
-.studio-toolbar button.win98-btn-compact { min-height: 28px !important; }
-.studio-toolbar [role="tab"] { min-width: 80px; justify-content: center; font-weight: 600; }
+.studio-toolbar button.win98-btn-compact { min-height: 26px !important; }
+.studio-toolbar [role="tab"] { min-width: 76px; justify-content: center; font-weight: 600; }
 
-.studio-toolbar .run-actions > button:first-child { min-width: 74px; }
+.studio-toolbar .run-actions > button:first-child { min-width: 68px; }
 .run-actions button[title^="실행 중지"] { background: var(--ui-danger) !important; color: white !important; }
-.studio-toolbar [aria-label^="레이아웃 프리셋"] > span:not(:last-child) {
-  max-width: 84px; overflow: hidden; text-overflow: ellipsis;
-}
-@container (max-width: 1270px) {
-  .studio-toolbar kbd, .studio-toolbar [aria-label="명령 팔레트 열기"] > span,
-  .studio-toolbar > :first-child > span:first-child { display: none; }
-}
-@container (max-width: 1110px) {
-  .studio-toolbar [role="group"], .studio-toolbar [title^="빠른 파일"] { display: none; }
-}
-@container (max-width: 930px) {
-  .studio-toolbar { grid-template-columns: 1fr 1fr; padding-block: 4px; gap: 4px; }
+
+@container (max-width: 760px) {
+  .studio-toolbar { grid-template-columns: 1fr auto; padding-block: 4px; gap: 4px; }
   .studio-toolbar [role=tablist] { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
   .studio-toolbar > :last-child { grid-column: 2; grid-row: 1; }
-}
-@container (max-width: 725px) {
-  .studio-toolbar [aria-label^="레이아웃 프리셋"] span { display: none; }
 }
 .pane-body { container: pane / inline-size; }
 .ui-pane-header .ui-pane-title { font-size: 12px; }
@@ -1132,15 +1175,13 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 .draft-dialog::backdrop { background: #08142766; }
 #pane-inspector fieldset { min-inline-size: 0; }
 #pane-inspector :is(input,select,textarea) { max-width: 100%; min-height: 24px; }
-#pane-inspector button.win98-btn-compact, .block-tools button.win98-btn-compact { min-height: 24px !important; }
+#pane-inspector button.win98-btn-compact { min-height: 24px !important; }
 [data-block-idx] { min-height: 28px; font-size: 12px; }
 [data-block-idx][data-kind="label"] { font-weight: bold; border-left: 3px solid var(--ui-accent); }
 [data-block-idx][aria-selected=true] { background: var(--ui-selection-bg); color: var(--ui-selection-text); }
 .block-badge { width: 72px; overflow: hidden; white-space: nowrap; }
 [data-tree-id^="lbl:"][aria-selected=true]:not(:hover) { color: var(--ui-accent); font-weight: bold; background: var(--ui-hover-bg); }
 @container pane (max-width: 365px) {
-  .block-tools button[title$="추가"] { font-size: 0; gap: 0; min-width: 26px; }
-  .block-tools button[title$="추가"] img { width: 14px; height: 14px; }
   .block-badge { width: 58px; }
   [data-block-idx] { margin-left: 0 !important; }
 }
@@ -1152,10 +1193,7 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
   #pane-sidebar [role="tabpanel"] { padding: 4px; }
   [data-block-idx] > div:last-child { display: none; }
 }
-.studio-toolbar button[aria-label="명령 팔레트 열기"] > .ui-ms-icon { display: inline-block; }
-.studio-toolbar button[title$="(Ctrl+S)"] { min-width: 66px; }
 
-.block-tools button[title^="대사"] { font-size: 11px; gap: 3px; }
 .preview-viewport { container-type: size; }
 .preview-stage { width: min(100cqw, 177.778cqh); height: min(100cqh, 56.25cqw); }
 .preview-stage .cursor-pointer:hover { outline: 2px solid #ffffffbd; outline-offset: -2px; }
@@ -1182,12 +1220,12 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 [aria-label="학습 섹션"] { flex-wrap: wrap; }
 
 #settings-panel-theme { container-type: inline-size; }
-#settings-panel-theme [role=radiogroup] { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+#settings-panel-theme [aria-label="앱 테마 목록"] { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
 #settings-panel-theme .theme-card {
-  display: grid; grid-template-columns: 72px minmax(0,1fr) 18px; gap: 12px;
-  align-items: center; padding: 12px; min-height: 78px; white-space: normal;
+  display: grid; grid-template-columns: 76px minmax(0,1fr) 18px; gap: 12px;
+  align-items: center; padding: 10px 12px; min-height: 72px; white-space: normal;
   border-radius: var(--ui-radius-sm); border: 1px solid var(--ui-border);
-  background: var(--ui-surface-alt); color: var(--ui-text); line-height: 1.65;
+  background: var(--ui-surface-alt); color: var(--ui-text); line-height: 1.45;
 }
 
 #settings-panel-theme .theme-card:is(:hover,:focus-visible,[aria-checked=true]) {
@@ -1195,14 +1233,12 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 }
 #settings-panel-theme .theme-card[aria-checked=true] { box-shadow: inset 0 0 0 1px var(--ui-accent); }
 .theme-check { font-size: 16px; color: var(--ui-accent); font-weight: bold; }
-.theme-sample {
-  height: 46px; display: grid; grid-template-columns: 1fr 2fr; padding: 4px; gap: 3px;
-  border: 1px solid #80808060; border-top: 7px solid currentColor; border-radius: 3px;
+.theme-thumb {
+  width: 76px; height: 50px; display: block; border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
 }
-.theme-sample span { background-image: repeating-linear-gradient(transparent 0 5px,currentColor 5px 7px) !important; }
-.theme-sample span:last-child { margin-top: 11px; }
 @container (max-width: 560px) {
-  #settings-panel-theme [role=radiogroup] { grid-template-columns: minmax(0,1fr); }
+  #settings-panel-theme [aria-label="앱 테마 목록"] { grid-template-columns: minmax(0,1fr); }
 }
 .asset-grid { display:grid; gap:6px; grid-template-columns:repeat(auto-fill,minmax(min(100%,96px),1fr)); }
 [data-img-idx] { min-width:0; }

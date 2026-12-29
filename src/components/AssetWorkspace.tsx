@@ -651,22 +651,16 @@ export function AssetWorkspace() {
       {!w.rename && message}
 
       <div className="aw-bar">
-        <button aria-expanded={left} className="win98-btn-compact" onClick={() => toggle(!left)}>
-          <SilkIcon name="folder" size={13} />
-          목록
-        </button>
         <button
           type="button"
-          aria-pressed={browserOpen}
-          className={`win98-btn-compact ${browserOpen ? "is-active" : ""}`}
-          onClick={() => {
-            if (!browserOpen && activeTab === "gui") setActiveTab("image");
-            setBrowserOpen(!browserOpen);
-          }}
-          title="중앙 전체 영역에 폴더·썸네일 그리드 브라우저 펼치기"
+          aria-expanded={left}
+          aria-pressed={left}
+          aria-label="에셋 목록 열기/닫기"
+          title={left ? "에셋 목록 닫기" : "에셋 목록 열기"}
+          className="win98-btn-compact !min-h-[26px] !px-2"
+          onClick={() => toggle(!left)}
         >
-          <SilkIcon name="images" size={13} />
-          <span>에셋 브라우저</span>
+          <SilkIcon name="folder" size={14} />
         </button>
         <span className="ui-divider-v" aria-hidden="true" />
         <MenuButton
@@ -710,11 +704,14 @@ export function AssetWorkspace() {
         )}
         <span
           role="status"
+          title={
+            gui
+              ? `${w.busy ? "저장 중" : w.dirty ? "수정 중" : w.savedAt ? "저장됨" : "기본 시안"} · ${appliedLabel(w)}${!isTauri() ? " · 브라우저" : ""}`
+              : "원본 보호"
+          }
           className={`ui-status-pill ${w.busy || w.dirty ? "is-warn" : w.savedAt ? "is-ok" : "is-neutral"}`}
         >
-          {w.busy ? "저장 중…" : w.dirty ? "수정 중" : w.savedAt ? "저장됨" : gui ? "기본 시안" : "원본"} ·{" "}
-          {gui ? appliedLabel(w) : "원본 보호"}
-          {!isTauri() ? " · 브라우저" : ""}
+          {w.busy ? "저장 중…" : w.dirty ? "수정 중" : w.savedAt ? "저장됨" : gui ? (appliedLabel(w).includes("적용됨") ? "적용됨" : "미적용") : "원본 보호"}
         </span>
         {!gui && (
           <button className="win98-btn-compact" onClick={() => relink(true)}>
@@ -725,9 +722,16 @@ export function AssetWorkspace() {
         {!browserOpen && (
           <>
             <span className="ui-divider-v" aria-hidden="true" />
-            <button className="win98-btn-compact" aria-expanded={right} onClick={() => inspect(!right)}>
-              <SilkIcon name={right ? "application_side_contract" : "application_side_expand"} size={13} />
-              <span>속성 {right ? "접기" : "열기"}</span>
+            <button
+              type="button"
+              className="win98-btn-compact !min-h-[26px] !px-2"
+              aria-expanded={right}
+              aria-pressed={right}
+              aria-label="속성 패널 열기/닫기"
+              title={right ? "속성 접기" : "속성 열기"}
+              onClick={() => inspect(!right)}
+            >
+              <SilkIcon name={right ? "application_side_contract" : "application_side_expand"} size={14} />
             </button>
           </>
         )}
@@ -781,10 +785,11 @@ export function AssetWorkspace() {
                     aria-pressed={browserOpen}
                     title={browserOpen ? "편집기로 돌아가기" : "중앙 그리드로 넓게 보기"}
                     aria-label="에셋 브라우저 넓게 보기"
-                    className={`win98-btn-compact !min-h-[26px] !px-1.5 shrink-0 ${browserOpen ? "is-active" : ""}`}
+                    className={`win98-btn-compact !min-h-[26px] !px-1.5 shrink-0 text-[10.5px] ${browserOpen ? "is-active" : ""}`}
                     onClick={() => setBrowserOpen(!browserOpen)}
                   >
-                    <SilkIcon name="application_side_expand" size={12} />
+                    <SilkIcon name="images" size={12} />
+                    <span>{browserOpen ? "닫기" : "넓게"}</span>
                   </button>
                 )}
                 <MenuButton

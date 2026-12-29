@@ -738,10 +738,22 @@ export function evaluateSceneState(index: ProjectIndex, source: string, cursorLi
   return state;
 }
 
+function cleanFlowPreviewText(raw: string, maxChars = 240): string {
+  const normalized = raw.replace(/\{[^}]*\}/g, "").replace(/\s+/g, " ").trim();
+  const chars = Array.from(normalized);
+  if (chars.length > maxChars) {
+    return `${chars.slice(0, maxChars).join("").trimEnd()}…`;
+  }
+  return normalized;
+}
+
 export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGraph {
   const nodes: FlowNode[] = [];
   const labelToId = new Map<string, string>();
+  const lastDialogue = new Map<number, string>();
   const pending: { src: string; target: string; kind: string; label: string | null; file: string; line: number }[] = [];
+  const endingEdges: { src: string; endId: string; line: number }[] = [];
+  const endingIds = new Set<string>();
 
   for (const [relPath, content] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
     if (relPath.startsWith("tl/")) continue;
@@ -763,16 +775,40 @@ export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGrap
           has_menu: false,
           is_entry: k.name === "start",
           missing: false,
+          is_ending: false,
         });
       } else if (k.type === "dialogue" && currentIdx !== null) {
         nodes[currentIdx].dialogue_count += 1;
-        if (!nodes[currentIdx].preview_text) {
-          nodes[currentIdx].preview_text = k.text.replace(/\{[^}]*\}/g, "").slice(0, 48);
+        const cleaned = cleanFlowPreviewText(k.text);
+        if (cleaned) {
+          if (!nodes[currentIdx].preview_text) {
+            nodes[currentIdx].preview_text = cleaned;
+          }
+          lastDialogue.set(currentIdx, cleaned);
         }
       } else if (k.type === "jump" && currentIdx !== null) {
         pending.push({ src: nodes[currentIdx].id, target: k.target, kind: "jump", label: null, file: relPath, line: b.start_line });
       } else if (k.type === "call" && currentIdx !== null) {
         pending.push({ src: nodes[currentIdx].id, target: k.target, kind: "call", label: null, file: relPath, line: b.start_line });
+      } else if (k.type === "return" && currentIdx !== null) {
+        const endId = `end:${nodes[currentIdx].label_name}:L${b.start_line}`;
+        if (!endingIds.has(endId)) {
+          endingIds.add(endId);
+          const srcId = nodes[currentIdx].id;
+          nodes.push({
+            id: endId,
+            label_name: "END",
+            file: relPath,
+            line: b.start_line,
+            dialogue_count: 0,
+            preview_text: lastDialogue.get(currentIdx) ?? "분기 종료 (return)",
+            has_menu: false,
+            is_entry: false,
+            missing: false,
+            is_ending: true,
+          });
+          endingEdges.push({ src: srcId, endId, line: b.start_line });
+        }
       } else if (k.type === "menu" && currentIdx !== null) {
         nodes[currentIdx].has_menu = true;
         for (const ch of k.choices) {
@@ -810,6 +846,7 @@ export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGrap
           has_menu: false,
           is_entry: false,
           missing: true,
+          is_ending: false,
         });
       }
       warnings.push({ kind: "broken_jump", message: `정의되지 않은 라벨 '${p.target}'로 이동합니다.`, file: p.file, line: p.line });
@@ -817,8 +854,13 @@ export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGrap
     }
   });
 
+  endingEdges.forEach((p, idx) => {
+    incoming.add(p.endId);
+    edges.push({ id: `e:end:${idx}`, source: p.src, target: p.endId, kind: "return", label: null, line: p.line, broken: false });
+  });
+
   for (const n of nodes) {
-    if (n.missing || n.is_entry || n.label_name === "splashscreen" || n.label_name === "after_load") continue;
+    if (n.missing || n.is_ending || n.is_entry || n.label_name === "splashscreen" || n.label_name === "after_load") continue;
     if (!incoming.has(n.id)) {
       warnings.push({ kind: "orphan_label", message: `어디서도 연결되지 않은 라벨 '${n.label_name}'입니다.`, file: n.file, line: n.line });
     }

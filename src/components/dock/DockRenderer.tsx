@@ -14,7 +14,7 @@ import { AssetSidebar } from "../AssetSidebar";
 import { CodeEditor } from "../CodeEditor";
 import { InspectorPanel } from "../InspectorPanel";
 import { ConsolePane } from "../RunConsole";
-import { ScenarioBlockList } from "../ScenarioBlockList";
+import { BlockInsertMenuButton, ScenarioBlockList } from "../ScenarioBlockList";
 import { ScenePreview } from "../ScenePreview";
 import { SceneTimeline } from "../SceneTimeline";
 import { SilkIcon } from "../SilkIcon";
@@ -80,6 +80,9 @@ function PaneHeaderActions({ paneId }: { paneId: DockPaneId }) {
   const clearLogs = useEditorStore((s) => s.clearLogs);
   const wrap = useLayoutStore(s => s.wrapLines);
 
+  if (paneId === "blocks") {
+    return <BlockInsertMenuButton />;
+  }
   if (paneId === "code") {
     return (
       <>
@@ -313,6 +316,7 @@ function TabsNodeView({ node }: { node: Extract<DockNode, { type: "tabs" }> }) {
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          <PaneHeaderActions paneId={currentTabPane} />
           <button
             type="button"
             onClick={() => detachDockTab(currentTabPane, "right")}

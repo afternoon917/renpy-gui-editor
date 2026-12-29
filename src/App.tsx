@@ -46,7 +46,14 @@ export function App() {
   useEffect(() => {
     void init();
     void applyUiScale(useLayoutStore.getState().uiScale);
-    return installFocusModalityTracker();
+    const mq = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+    const onScheme = (ev: MediaQueryListEvent) => useEditorStore.getState().syncSystemTheme(ev.matches);
+    mq?.addEventListener?.("change", onScheme);
+    const uninstallFocus = installFocusModalityTracker();
+    return () => {
+      mq?.removeEventListener?.("change", onScheme);
+      uninstallFocus();
+    };
   }, [init]);
 
   const work=useBench()

@@ -629,4 +629,33 @@ label start:
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_flow_graph_endings_and_full_preview() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("renpy_studio_flow_{nanos}"));
+        fs::create_dir_all(dir.join("game")).unwrap();
+        let long_line = "It is only when I hear the sounds of shuffling feet and distant laughter that I realize how late it has truly become.";
+        fs::write(
+            dir.join("game/script.rpy"),
+            format!(
+                "label start:\n    \"{long_line}\"\n    menu:\n        \"Go now\":\n            jump marry\n        \"Wait\":\n            jump later\n\nlabel marry:\n    \"Happy forever.\"\n    \"{{b}}Good Ending.{{/b}}\"\n    return\n\nlabel later:\n    \"Too timid.\"\n    \"Bad Ending.\"\n    return\n"
+            ),
+        )
+        .unwrap();
+
+        let idx = scan_project(&dir).unwrap();
+        let graph = build_flow_graph(&idx);
+        let start = graph.nodes.iter().find(|n| n.label_name == "start").unwrap();
+        assert_eq!(start.preview_text, long_line);
+        assert!(start.preview_text.len() > 48);
+
+        let endings: Vec<_> = graph.nodes.iter().filter(|n| n.is_ending).collect();
+        assert_eq!(endings.len(), 2);
+        assert!(endings.iter().any(|n| n.preview_text == "Good Ending."));
+        assert!(endings.iter().any(|n| n.preview_text == "Bad Ending."));
+        assert!(graph.warnings.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

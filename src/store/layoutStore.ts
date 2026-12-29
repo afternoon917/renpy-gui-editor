@@ -42,7 +42,12 @@ function loadPersistedLayout(): PersistedLayout {
     const validTree = validateDockTree(parsed.dockTree) ?? buildDefaultDockTree();
     return {
       dockTree: validTree,
-      activePresetId: typeof parsed.activePresetId === "string" ? parsed.activePresetId : null,
+      activePresetId:
+        typeof parsed.activePresetId === "string"
+          ? parsed.activePresetId === "tablet-16x10"
+            ? "compact"
+            : parsed.activePresetId
+          : null,
       uiScale: clampUiScale(typeof parsed.uiScale === "number" ? parsed.uiScale : UI_SCALE_DEFAULT),
     };
   } catch {
@@ -249,7 +254,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     resizeDockSplit: (splitId, dividerIdx, nextFirstPct) => {
       const next = resizeSplit(get().dockTree, splitId, dividerIdx, nextFirstPct);
       if (next !== get().dockTree) {
-        commitTree(next, get().activePresetId, get().maximizedPane);
+        commitTree(next, null, get().maximizedPane);
       }
     },
 

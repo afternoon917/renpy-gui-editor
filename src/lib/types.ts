@@ -185,6 +185,7 @@ export interface FlowNode {
   has_menu: boolean;
   is_entry: boolean;
   missing: boolean;
+  is_ending?: boolean;
 }
 
 export interface FlowEdge {
