@@ -7,6 +7,138 @@ import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
 import { MenuButton } from "./ui/MenuButton";
 
+export function BlockInsertMenuButton() {
+  const blocks = useEditorStore((s) => s.blocks);
+  const selectedBlockIndex = useEditorStore((s) => s.selectedBlockIndex);
+  const cursorLine = useEditorStore((s) => s.cursorLine);
+  const projectIndex = useEditorStore((s) => s.projectIndex);
+  const applyEdit = useEditorStore((s) => s.applyEdit);
+  const announce = useUiOverlayStore((s) => s.announce);
+
+  const currentBlock = selectedBlockIndex !== null ? blocks[selectedBlockIndex] : undefined;
+  const insertAfter = currentBlock?.end_line ?? cursorLine;
+  const insertIndent = currentBlock?.kind.type === "label" ? currentBlock.indent + 4 : (currentBlock?.indent ?? 4);
+
+  const firstBg = projectIndex?.images.find((i) => !i.is_gui && i.tag === "bg")?.spec ?? "bg lecturehall";
+  const firstChar = projectIndex?.images.find((i) => !i.is_gui && i.tag !== "bg")?.spec ?? "sylvie green normal";
+  const firstSpeaker = projectIndex?.characters[0]?.var_name ?? null;
+  const firstMusic = projectIndex?.audio[0]?.rel_path ?? "illurock.opus";
+
+  const quickInsert = async (kind: BlockKind, indentOverride?: number) => {
+    await applyEdit(
+      { op: "insert_kind_after", after_line: insertAfter, indent: indentOverride ?? insertIndent, kind },
+      insertAfter + 1,
+    );
+    announce("새 이벤트가 추가되었습니다");
+  };
+
+  const items = [
+    {
+      id: "ins-dialogue",
+      label: "대사",
+      shortcut: "Ins",
+      icon: "comment" as const,
+      onSelect: () => void quickInsert({ type: "dialogue", speaker: firstSpeaker, attrs: [], text: "새 대사", transition: null }),
+    },
+    {
+      id: "ins-scene",
+      label: "배경 전환 (scene)",
+      icon: "image" as const,
+      onSelect: () => void quickInsert({ type: "scene", image_spec: firstBg, transition: "fade" }),
+    },
+    {
+      id: "ins-show",
+      label: "캐릭터 등장 (show)",
+      icon: "user" as const,
+      onSelect: () => void quickInsert({ type: "show", image_spec: firstChar, position: "center", transition: "dissolve" }),
+    },
+    {
+      id: "ins-menu",
+      label: "선택지 분기 (menu)",
+      icon: "flag_orange" as const,
+      onSelect: () =>
+        void quickInsert({
+          type: "menu",
+          caption: null,
+          caption_speaker: null,
+          choices: [
+            { text: "선택지 A", condition: null, start_line: 0, end_line: 0, jump_target: null, call_target: null },
+            { text: "선택지 B", condition: null, start_line: 0, end_line: 0, jump_target: null, call_target: null },
+          ],
+        }),
+    },
+    { type: "separator" as const },
+    {
+      id: "ins-bgm",
+      label: "BGM 재생 (play music)",
+      icon: "music" as const,
+      onSelect: () =>
+        void quickInsert({
+          type: "audio",
+          action: "play",
+          channel: "music",
+          file: firstMusic,
+          fadein: "1.0",
+          fadeout: null,
+          loop_audio: null,
+        }),
+    },
+    {
+      id: "ins-sfx",
+      label: "효과음 재생 (play sound)",
+      icon: "sound" as const,
+      onSelect: () =>
+        void quickInsert({
+          type: "audio",
+          action: "play",
+          channel: "sound",
+          file: firstMusic,
+          fadein: null,
+          fadeout: null,
+          loop_audio: null,
+        }),
+    },
+    { type: "separator" as const },
+    {
+      id: "ins-label",
+      label: "새 라벨 (label)",
+      icon: "flag_purple" as const,
+      onSelect: () => void quickInsert({ type: "label", name: "new_scene" }, 0),
+    },
+    {
+      id: "ins-jump",
+      label: "장면 점프 (jump)",
+      icon: "flag_red" as const,
+      onSelect: () => void quickInsert({ type: "jump", target: "start" }),
+    },
+    { type: "separator" as const },
+    {
+      id: "ins-trans",
+      label: "화면 전환 (with dissolve)",
+      icon: "wand" as const,
+      onSelect: () => void quickInsert({ type: "transition", effect: "dissolve" }),
+    },
+    {
+      id: "ins-hide",
+      label: "캐릭터 퇴장 (hide)",
+      icon: "user" as const,
+      onSelect: () => void quickInsert({ type: "hide", tag: firstChar.split(" ")[0] ?? "sylvie", transition: "dissolve" }),
+    },
+  ];
+
+  return (
+    <MenuButton
+      ariaLabel="이벤트 추가"
+      title="이벤트 추가"
+      icon="add"
+      align="right"
+      showCaret={false}
+      items={items}
+      className="win98-plain-btn ui-pane-hdr-btn"
+    />
+  );
+}
+
 function badgeFor(kind: BlockKind): { label: string; icon: SilkIconName; tint: string } {
   switch (kind.type) {
     case "label":
@@ -142,7 +274,6 @@ export function ScenarioBlockList() {
   const firstBg = projectIndex?.images.find((i) => !i.is_gui && i.tag === "bg")?.spec ?? "bg lecturehall";
   const firstChar = projectIndex?.images.find((i) => !i.is_gui && i.tag !== "bg")?.spec ?? "sylvie green normal";
   const firstSpeaker = projectIndex?.characters[0]?.var_name ?? null;
-  const firstMusic = projectIndex?.audio[0]?.rel_path ?? "illurock.opus";
 
   const moveBlockUp = (idx: number) => {
     const block = blocks[idx];
@@ -358,65 +489,6 @@ export function ScenarioBlockList() {
     }
   };
 
-  const moreInsertItems = [
-    {
-      id: "ins-bgm",
-      label: "BGM 재생 (play music)",
-      icon: "music" as const,
-      onSelect: () =>
-        void quickInsert({
-          type: "audio",
-          action: "play",
-          channel: "music",
-          file: firstMusic,
-          fadein: "1.0",
-          fadeout: null,
-          loop_audio: null,
-        }),
-    },
-    {
-      id: "ins-sfx",
-      label: "효과음 재생 (play sound)",
-      icon: "sound" as const,
-      onSelect: () =>
-        void quickInsert({
-          type: "audio",
-          action: "play",
-          channel: "sound",
-          file: firstMusic,
-          fadein: null,
-          fadeout: null,
-          loop_audio: null,
-        }),
-    },
-    { type: "separator" as const },
-    {
-      id: "ins-label",
-      label: "새 라벨 (label)",
-      icon: "flag_purple" as const,
-      onSelect: () => void quickInsert({ type: "label", name: "new_scene" }, 0),
-    },
-    {
-      id: "ins-jump",
-      label: "장면 점프 (jump)",
-      icon: "flag_red" as const,
-      onSelect: () => void quickInsert({ type: "jump", target: "start" }),
-    },
-    { type: "separator" as const },
-    {
-      id: "ins-trans",
-      label: "화면 전환 (with dissolve)",
-      icon: "wand" as const,
-      onSelect: () => void quickInsert({ type: "transition", effect: "dissolve" }),
-    },
-    {
-      id: "ins-hide",
-      label: "캐릭터 퇴장 (hide)",
-      icon: "user" as const,
-      onSelect: () => void quickInsert({ type: "hide", tag: firstChar.split(" ")[0] ?? "sylvie", transition: "dissolve" }),
-    },
-  ];
-
   return (
     <div
       onContextMenu={(e) => {
@@ -489,61 +561,6 @@ export function ScenarioBlockList() {
       }}
       className="flex flex-col w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] p-0.5 gap-0.5 overflow-hidden"
     >
-      {/* Decluttered 1-row quick insert bar */}
-      <div className="block-tools px-1 py-1 flex flex-wrap items-center gap-1 shrink-0 border-b border-[var(--ui-border)]">
-        <button
-          type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] shrink-0"
-          onClick={() => void quickInsert({ type: "dialogue", speaker: firstSpeaker, attrs: [], text: "새 대사", transition: null })}
-          title="대사 블록 추가 (Ins)"
-        >
-          <SilkIcon name="comment" size={11} /> 대사
-        </button>
-        <button
-          type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] shrink-0"
-          onClick={() => void quickInsert({ type: "scene", image_spec: firstBg, transition: "fade" })}
-          title="배경 전환 블록 추가"
-        >
-          <SilkIcon name="image" size={11} /> 배경
-        </button>
-        <button
-          type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] shrink-0"
-          onClick={() => void quickInsert({ type: "show", image_spec: firstChar, position: "center", transition: "dissolve" })}
-          title="캐릭터 등장 블록 추가"
-        >
-          <SilkIcon name="user" size={11} /> 캐릭터
-        </button>
-        <button
-          type="button"
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] shrink-0"
-          onClick={() =>
-            void quickInsert({
-              type: "menu",
-              caption: null,
-              caption_speaker: null,
-              choices: [
-                { text: "선택지 A", condition: null, start_line: 0, end_line: 0, jump_target: null, call_target: null },
-                { text: "선택지 B", condition: null, start_line: 0, end_line: 0, jump_target: null, call_target: null },
-              ],
-            })
-          }
-          title="선택지 분기 블록 추가"
-        >
-          <SilkIcon name="flag_orange" size={11} /> 선택지
-        </button>
-
-        <MenuButton
-          label="추가 명령"
-          ariaLabel="기타 블록 삽입 메뉴"
-          icon="add"
-          align="right"
-          items={moreInsertItems}
-          className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px] ml-auto shrink-0"
-        />
-      </div>
-
       {/* APG Listbox */}
       <div
         ref={listRef}

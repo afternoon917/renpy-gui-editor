@@ -379,20 +379,16 @@ export function GuiStagePreview({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 ml-auto text-[10.5px]">
-          {screen === "dialogue" && (
-            <span
-              className={`ui-status-pill font-mono ${
-                contrast.grade === "AAA"
-                  ? "is-ok"
-                  : contrast.grade === "AA"
-                    ? "is-info"
-                    : "is-warn"
-              }`}
-              title="대사 텍스트와 대사창 배경 간 WCAG 2.1 명도 대비율"
-            >
-              대사 대비 {contrast.ratio}:1 · {contrast.grade}
-            </span>
-          )}
+          {screen === "dialogue" &&
+            dragEnabled &&
+            (section === "colors" || section === "textbox" || section === "font" || section === "namebox") && (
+              <span
+                className={`ui-status-pill font-mono ${contrast.ratio < 4.5 ? "is-warn" : "is-neutral"}`}
+                title="대사 텍스트·배경 명도 대비율 (권장 4.5:1 이상)"
+              >
+                대비 {contrast.ratio}:1
+              </span>
+            )}
 
           {screen !== "assets" && (
             <>
@@ -439,15 +435,6 @@ export function GuiStagePreview({
                   e.target.value = "";
                 }}
               />
-              <button
-                type="button"
-                className="win98-btn-compact !min-h-[24px] !px-2 text-[11px]"
-                onClick={() => mockupInputRef.current?.click()}
-                title="외부 시안 PNG를 반투명 트레이싱 가이드로 겹쳐 봅니다"
-              >
-                <SilkIcon name="image" size={12} />
-                <span>참고 이미지</span>
-              </button>
             </>
           )}
         </div>
@@ -604,29 +591,40 @@ export function GuiStagePreview({
           style={{ containerType: "size" }}
         >
           {/* Floating opaque top-left canvas tool selector */}
-          <div className="absolute top-2.5 left-2.5 z-30 ui-hud-pill !p-1">
+          <div className="absolute top-2.5 left-2.5 z-30 ui-hud-pill !p-1 flex items-center gap-1">
             <div role="group" aria-label="캔버스 조작 모드" className="ui-segmented !border-0">
               <button
                 type="button"
-                className="!min-h-[24px] !px-2.5 text-[11px]"
+                className="!min-h-[26px] !min-w-[28px] !px-1.5"
+                aria-label="탐색 모드"
                 aria-pressed={!dragEnabled}
                 onClick={() => useBench.setState({ editing: false })}
                 title="탐색: 요소를 클릭해 속성 확인 · 확대 시 드래그로 화면 이동"
               >
-                <SilkIcon name="pointer" size={13} />
-                <span>탐색</span>
+                <SilkIcon name="pointer" size={14} />
               </button>
               <button
                 type="button"
-                className="!min-h-[24px] !px-2.5 text-[11px]"
+                className="!min-h-[26px] !min-w-[28px] !px-1.5"
+                aria-label="편집 모드"
                 aria-pressed={dragEnabled}
                 onClick={() => useBench.setState({ editing: true })}
                 title="편집: 캔버스에서 직접 드래그·방향키로 위치 조정"
               >
-                <SilkIcon name="move" size={13} />
-                <span>편집</span>
+                <SilkIcon name="move" size={14} />
               </button>
             </div>
+            <span className="ui-divider-v !h-4" aria-hidden="true" />
+            <button
+              type="button"
+              className={`win98-btn-compact !min-h-[26px] !min-w-[28px] !px-1.5 !border-0 ${mockupUrl ? "is-active" : ""}`}
+              aria-label="시안 겹쳐보기"
+              aria-pressed={Boolean(mockupUrl)}
+              onClick={() => mockupInputRef.current?.click()}
+              title="외부 시안 PNG 겹쳐보기 (트레이싱 가이드)"
+            >
+              <SilkIcon name="image" size={14} />
+            </button>
           </div>
 
           <div className="w-full" style={{ maxWidth: `max(180px, calc((100cqh - 104px) * ${W / H}))` }}>

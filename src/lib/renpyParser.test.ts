@@ -202,7 +202,15 @@ describe("renpyParser lossless round-trip & analysis", () => {
   });
 });
 
-import { getThemeMeta, isValidThemeId, loadSavedThemeId, THEME_STORAGE_KEY, UI_THEMES } from "./themes";
+import {
+  getThemeMeta,
+  isValidThemeId,
+  loadSavedThemeId,
+  resolveThemeId,
+  THEME_FAMILIES,
+  THEME_STORAGE_KEY,
+  UI_THEMES,
+} from "./themes";
 
 describe("UI theme registry", () => {
   it("registers all 7 themes in gallery order with Primer Light/Dark as default", () => {
@@ -219,6 +227,8 @@ describe("UI theme registry", () => {
     expect(getThemeMeta("primer-light").isDefault).toBe(true);
     expect(getThemeMeta("primer-dark").isDefault).toBe(true);
     expect(getThemeMeta("primer-dark").isDark).toBe(true);
+    expect(getThemeMeta("win98").name).toBe("'98");
+    expect(getThemeMeta("psone").name).toBe("PSX");
     expect(getThemeMeta("psone").isDark).toBe(true);
     expect(isValidThemeId("spectrum")).toBe(true);
     expect(getThemeMeta("spectrum").isDark).toBe(false);
@@ -229,6 +239,19 @@ describe("UI theme registry", () => {
     expect(isValidThemeId("blades-light")).toBe(false);
     expect(isValidThemeId("blades-dark")).toBe(false);
     expect(isValidThemeId("unknown")).toBe(false);
+  });
+
+  it("exposes 5 theme families and resolves light/dark/system color modes", () => {
+    expect(THEME_FAMILIES.map((f) => f.id)).toEqual(["primer", "spectrum", "paper", "win98", "psone"]);
+    expect(resolveThemeId("primer", "light", true)).toBe("primer-light");
+    expect(resolveThemeId("primer", "dark", false)).toBe("primer-dark");
+    expect(resolveThemeId("primer", "system", true)).toBe("primer-dark");
+    expect(resolveThemeId("primer", "system", false)).toBe("primer-light");
+    expect(resolveThemeId("spectrum", "dark", false)).toBe("spectrum-dark");
+    expect(resolveThemeId("spectrum", "system", false)).toBe("spectrum");
+    expect(resolveThemeId("paper", "dark", true)).toBe("paper");
+    expect(resolveThemeId("win98", "dark", true)).toBe("win98");
+    expect(resolveThemeId("psone", "light", false)).toBe("psone");
   });
 
   it("migrates legacy blades IDs and falls back safely for removed win7/ds IDs", () => {
@@ -254,5 +277,39 @@ describe("UI theme registry", () => {
     } finally {
       Object.defineProperty(globalThis, "localStorage", { configurable: true, value: prev });
     }
+  });
+});
+
+describe("buildFlowGraphFromFiles endings and preview text", () => {
+  it("preserves long dialogues beyond 48 chars and attaches END nodes with the branch's last dialogue", () => {
+    const longLine =
+      "It is only when I hear the sounds of shuffling feet and distant laughter that I realize how late it has truly become.";
+    const graph = buildFlowGraphFromFiles({
+      "script.rpy": [
+        "label start:",
+        `    "${longLine}"`,
+        "    menu:",
+        '        "Go now":',
+        "            jump marry",
+        '        "Wait":',
+        "            jump later",
+        "label marry:",
+        '    "Happy forever."',
+        '    "{b}Good Ending.{/b}"',
+        "    return",
+        "label later:",
+        '    "Too timid."',
+        '    "Bad Ending."',
+        "    return",
+      ].join("\n"),
+    });
+
+    const start = graph.nodes.find((n) => n.label_name === "start");
+    expect(start?.preview_text).toBe(longLine);
+
+    const endings = graph.nodes.filter((n) => n.is_ending);
+    expect(endings).toHaveLength(2);
+    expect(endings.map((n) => n.preview_text).sort()).toEqual(["Bad Ending.", "Good Ending."]);
+    expect(graph.warnings).toEqual([]);
   });
 });

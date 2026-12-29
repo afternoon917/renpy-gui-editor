@@ -2,7 +2,17 @@ import {initBench,leaveDraft,remapMovedAssetDraft,saveDraft,syncGui,useBench} fr
 import { create } from "zustand";
 import * as api from "../lib/api";
 import { applyUiTheme } from "../lib/themeEngine";
-import { getThemeMeta, loadSavedThemeId, type UiThemeId } from "../lib/themes";
+import {
+  getThemeFamilyId,
+  getThemeMeta,
+  loadSavedThemeId,
+  loadSavedThemeMode,
+  resolveThemeId,
+  saveThemeMode,
+  type ThemeColorMode,
+  type ThemeFamilyId,
+  type UiThemeId,
+} from "../lib/themes";
 import type { TimelineFilter, TimelineScope } from "../lib/timeline";
 import { extractCharactersFromFiles } from "../lib/renpyParser";
 import {
@@ -95,6 +105,7 @@ interface EditorState {
   exportModalOpen: boolean;
   exportModalTab: ExportModalTab;
   uiTheme: UiThemeId;
+  themeMode: ThemeColorMode;
   lightboxImage: ImageAsset | null;
   timelineScope: TimelineScope;
   timelineFilter: TimelineFilter;
@@ -165,6 +176,9 @@ interface EditorState {
   setExportModalTab: (tab: ExportModalTab) => void;
   openExportModal: (tab?: ExportModalTab) => void;
   setUiTheme: (theme: UiThemeId) => void;
+  setThemeFamily: (family: ThemeFamilyId) => void;
+  setThemeMode: (mode: ThemeColorMode) => void;
+  syncSystemTheme: (systemDark: boolean) => void;
   toggleLightDark: () => void;
   openImageLightbox: (img: ImageAsset) => void;
   closeImageLightbox: () => void;
@@ -242,6 +256,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   exportModalOpen: false,
   exportModalTab: "sdk",
   uiTheme: loadSavedThemeId(),
+  themeMode: loadSavedThemeMode(),
   lightboxImage: null,
   timelineScope: "file",
   timelineFilter: "all",
@@ -901,21 +916,49 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setUiTheme: (theme) => {
     applyUiTheme(theme);
     const meta = getThemeMeta(theme);
-    set({ uiTheme: theme, statusMessage: `테마 변경됨: ${meta.name}` });
+    const mode: ThemeColorMode =
+      meta.family === "primer" || meta.family === "spectrum"
+        ? meta.isDark
+          ? "dark"
+          : "light"
+        : get().themeMode;
+    saveThemeMode(mode);
+    set({ uiTheme: theme, themeMode: mode, statusMessage: `테마 변경됨: ${meta.name}` });
   },
-  toggleLightDark: () => {
-    const cur = get().uiTheme;
-    const next: UiThemeId =
-      cur === "spectrum"
-        ? "spectrum-dark"
-        : cur === "spectrum-dark"
-          ? "spectrum"
-          : cur === "primer-dark"
-            ? "primer-light"
-            : "primer-dark";
+  setThemeFamily: (family) => {
+    const mode = get().themeMode;
+    const next = resolveThemeId(family, mode);
     applyUiTheme(next);
     const meta = getThemeMeta(next);
     set({ uiTheme: next, statusMessage: `테마 변경됨: ${meta.name}` });
+  },
+  setThemeMode: (mode) => {
+    saveThemeMode(mode);
+    const family = getThemeFamilyId(get().uiTheme);
+    const next = resolveThemeId(family, mode);
+    applyUiTheme(next);
+    const label = mode === "system" ? "시스템 설정" : mode === "dark" ? "다크" : "라이트";
+    set({ themeMode: mode, uiTheme: next, statusMessage: `화면 모드: ${label}` });
+  },
+  syncSystemTheme: (systemDark) => {
+    if (get().themeMode !== "system") return;
+    const family = getThemeFamilyId(get().uiTheme);
+    const next = resolveThemeId(family, "system", systemDark);
+    if (next !== get().uiTheme) {
+      applyUiTheme(next);
+      set({ uiTheme: next });
+    }
+  },
+  toggleLightDark: () => {
+    const cur = get().uiTheme;
+    const family = getThemeFamilyId(cur);
+    const curIsDark = getThemeMeta(cur).isDark;
+    const nextMode: ThemeColorMode = curIsDark ? "light" : "dark";
+    saveThemeMode(nextMode);
+    const next = resolveThemeId(family === "primer" || family === "spectrum" ? family : "primer", nextMode);
+    applyUiTheme(next);
+    const meta = getThemeMeta(next);
+    set({ uiTheme: next, themeMode: nextMode, statusMessage: `테마 변경됨: ${meta.name}` });
   },
   openImageLightbox: (img) => set({ lightboxImage: img }),
   closeImageLightbox: () => set({ lightboxImage: null }),

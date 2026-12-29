@@ -482,12 +482,13 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
         <div className="flex items-center gap-1.5 ml-auto">
           <button
             type="button"
-            className="win98-btn-compact !min-h-[24px] !px-2 text-[11px]"
+            className={`win98-btn-compact !min-h-[26px] !px-2 ${rightOpen ? "is-active" : ""}`}
+            aria-pressed={rightOpen}
+            aria-label="CSS·Ren'Py 코드 보기"
             onClick={() => setRightOpen((v) => !v)}
-            title="CSS와 Ren'Py 코드 보기"
+            title={rightOpen ? "코드 닫기" : "CSS·Ren'Py 코드 보기"}
           >
-            <SilkIcon name="page_code" size={12} />
-            <span>{rightOpen ? "코드 닫기" : "코드 보기"}</span>
+            <SilkIcon name="page_code" size={14} />
           </button>
 
           <button

@@ -149,43 +149,10 @@ export const BUILTIN_PRESETS: BuiltinLayoutPreset[] = [
   },
   {
     id: "compact",
-    name: "노트북·탭 컴팩트",
+    name: "컴팩트 / 태블릿",
     shortName: "컴팩트",
-    description: "작은 화면을 위해 블록과 코드를 탭으로 묶어 가로 공간을 확보",
+    description: "좁은 화면 및 16:10 태블릿 — 블록·코드 탭 전환 + 넓은 미리보기·속성",
     summary: "탐색기 | 미리보기·타임라인·탭[블록, 코드] | 속성",
-    build: () => ({
-      type: "split",
-      id: "compact-root",
-      direction: "row",
-      sizes: [20, 56, 24],
-      children: [
-        { type: "leaf", id: "compact-sidebar", pane: "sidebar" },
-        {
-          type: "split",
-          id: "compact-center",
-          direction: "column",
-          sizes: [32, 13, 55],
-          children: [
-            { type: "leaf", id: "compact-preview", pane: "preview" },
-            { type: "leaf", id: "compact-timeline", pane: "timeline" },
-            {
-              type: "tabs",
-              id: "compact-tabs",
-              panes: ["blocks", "code"],
-              activePane: "blocks",
-            },
-          ],
-        },
-        { type: "leaf", id: "compact-inspector", pane: "inspector" },
-      ],
-    }),
-  },
-  {
-    id: "tablet-16x10",
-    name: "태블릿 16:10",
-    shortName: "태블릿",
-    description: "16:10 안드로이드 태블릿 가로 화면 최적화 — 블록/코드 탭 전환 + 넓은 미리보기·속성",
-    summary: "탐색기(21%) | 미리보기·타임라인·탭[블록,코드](53%) | 속성(26%)",
     build: () => ({
       type: "split",
       id: "tablet-root",
@@ -216,7 +183,8 @@ export const BUILTIN_PRESETS: BuiltinLayoutPreset[] = [
 ];
 
 export function getBuiltinPreset(id: string): BuiltinLayoutPreset | undefined {
-  return BUILTIN_PRESETS.find((p) => p.id === id);
+  const normalized = id === "tablet-16x10" ? "compact" : id;
+  return BUILTIN_PRESETS.find((p) => p.id === normalized);
 }
 
 export function buildDefaultDockTree(): DockNode {
