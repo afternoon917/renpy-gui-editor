@@ -1346,7 +1346,6 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 .react-flow__node.selected { outline: none; }
 .react-flow__node.selected > .window {
   border-color: var(--ui-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 32%, transparent);
 }
 .react-flow__edge:focus-visible .react-flow__edge-path {
   stroke-width: 4;

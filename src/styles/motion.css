@@ -490,3 +490,53 @@
   border: none;
   will-change: transform, opacity;
 }
+
+/* ============================================================================
+   Bundle 4: FlowGraph Edges, Node Selection Ring & Unified Detail Card
+   ============================================================================ */
+
+.react-flow__edge .react-flow__edge-path {
+  stroke-width: 2;
+  transition: stroke-width var(--motion-quick) var(--ease-enter);
+}
+
+.react-flow__edge.is-emphasized .react-flow__edge-path {
+  stroke-width: 4;
+  transition-duration: var(--motion-fast);
+}
+
+.react-flow__node::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: calc(var(--ui-radius) + 2px);
+  border: 2px solid var(--ui-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 28%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0ms;
+}
+
+.react-flow__node.selected::before {
+  opacity: 1;
+  transition: opacity var(--motion-quick) var(--ease-enter);
+}
+
+.react-flow__node[data-arrive="outline"]::after {
+  border-radius: calc(var(--ui-radius) + 1px);
+}
+
+[data-graph-detail] {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--motion-fast) var(--ease-enter),
+    transform var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  [data-graph-detail] {
+    opacity: 0;
+    transform: translateY(var(--motion-shift));
+  }
+}
