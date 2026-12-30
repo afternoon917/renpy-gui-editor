@@ -574,8 +574,21 @@ export function CodeEditor() {
 
   useEffect(() => {
     const view = viewRef.current;
-    if (!view || !arrival || arrival.file !== activeFile) return;
+    if (!view) return;
+    if (!arrival) {
+      if (arrivalTimerRef.current !== null) {
+        window.clearTimeout(arrivalTimerRef.current);
+        arrivalTimerRef.current = null;
+      }
+      view.dispatch({ effects: clearArrivalLinesEffect.of(null) });
+      return;
+    }
+    if (arrival.file !== activeFile) return;
     if (arrival.token <= lastConsumedArrivalToken) return;
+    if (Date.now() - arrival.at > 3000) {
+      lastConsumedArrivalToken = arrival.token;
+      return;
+    }
     lastConsumedArrivalToken = arrival.token;
     if (arrivalTimerRef.current !== null) {
       window.clearTimeout(arrivalTimerRef.current);

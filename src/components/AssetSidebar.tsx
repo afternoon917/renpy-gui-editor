@@ -31,6 +31,8 @@ export type DraggedAssetPayload =
 
 export const RENPY_ASSET_MIME = "application/x-renpy-asset";
 
+let lastConsumedSidebarArrivalToken = 0;
+
 interface FlatTreeNode {
   id: string;
   label: string;
@@ -126,14 +128,16 @@ export function AssetSidebar() {
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const createInputRef = useRef<HTMLInputElement | null>(null);
   const lastUserExpandedRef = useRef<{ key: string; at: number } | null>(null);
-  const consumedSidebarArrivalRef = useRef(0);
 
   useEffect(() => () => audioRef.current?.pause(), []);
   useEffect(() => {
-    if (!sidebarArrival || sidebarArrival.token <= consumedSidebarArrivalRef.current) return;
+    if (!sidebarArrival || sidebarArrival.token <= lastConsumedSidebarArrivalToken) return;
+    if (Date.now() - sidebarArrival.at > 3000) {
+      lastConsumedSidebarArrivalToken = sidebarArrival.token;
+      return;
+    }
     const container = bodyRef.current;
     if (!container) return;
-    consumedSidebarArrivalRef.current = sidebarArrival.token;
     const tone = sidebarArrival.kind === "image" ? "outline" : "default";
     let count = 0;
     for (const k of sidebarArrival.keys) {
@@ -145,7 +149,10 @@ export function AssetSidebar() {
         count += 1;
       }
     }
-  }, [sidebarArrival, sidebarTab, projectIndex]);
+    if (count > 0) {
+      lastConsumedSidebarArrivalToken = sidebarArrival.token;
+    }
+  }, [sidebarArrival, sidebarTab, projectIndex, expandedPaths]);
   useEffect(() => {
     audioRef.current?.pause();
     audioRef.current = null;

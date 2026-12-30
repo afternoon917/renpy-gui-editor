@@ -482,6 +482,16 @@ export function ScenarioBlockList() {
   const pendingArrivalRef = useRef<PendingBlockArrival | null>(null);
 
   useEffect(() => {
+    if (arrival !== null) return;
+    pendingArrivalRef.current = null;
+    const listEl = listRef.current;
+    if (!listEl) return;
+    for (const el of listEl.querySelectorAll<HTMLElement>("[data-arrive]")) {
+      delete el.dataset.arrive;
+    }
+  }, [arrival]);
+
+  useEffect(() => {
     if (!arrival || arrival.source !== "jump" || arrival.file !== activeFile) return;
     if (arrival.token <= lastConsumedBlockArrivalToken) return;
     if (Date.now() - arrival.at > 3000) {

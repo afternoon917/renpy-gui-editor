@@ -73,6 +73,8 @@ export function AssetWorkspace() {
   );
 }
 
+let lastConsumedAssetWorkspaceArrivalToken = 0;
+
 function AssetWorkspaceInner() {
   const {
     projectIndex: p,
@@ -179,27 +181,33 @@ function AssetWorkspaceInner() {
 
   const input = useRef<HTMLInputElement>(null);
   const [tools, host] = useState<HTMLDivElement | null>(null);
-  const consumedSidebarArrivalRef = useRef(0);
 
   useEffect(() => {
-    if (!sidebarArrival || sidebarArrival.token <= consumedSidebarArrivalRef.current) return;
-    if (sidebarArrival.kind === "file") {
-      consumedSidebarArrivalRef.current = sidebarArrival.token;
+    if (!sidebarArrival || sidebarArrival.token <= lastConsumedAssetWorkspaceArrivalToken) return;
+    if (sidebarArrival.kind === "file" || Date.now() - sidebarArrival.at > 3000) {
+      lastConsumedAssetWorkspaceArrivalToken = sidebarArrival.token;
       return;
     }
-    consumedSidebarArrivalRef.current = sidebarArrival.token;
     const tone = sidebarArrival.kind === "image" ? "outline" : "default";
     let count = 0;
+    let firstEl: HTMLElement | null = null;
     for (const k of sidebarArrival.keys) {
       if (count >= 24) break;
       const fullKey = `${sidebarArrival.kind}:${k}`;
       const el = document.querySelector<HTMLElement>(`.aw [data-arrival-key="${CSS.escape(fullKey)}"]`);
       if (el) {
+        if (!firstEl) firstEl = el;
         playArrival(el, tone);
         count += 1;
       }
     }
-  }, [sidebarArrival, p, activeTab]);
+    if (count > 0) {
+      lastConsumedAssetWorkspaceArrivalToken = sidebarArrival.token;
+      if (sidebarArrival.kind === "folder" && firstEl) {
+        firstEl.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }, [sidebarArrival, p, activeTab, expandedDirs]);
 
   useEffect(() => {
     setSelectedFolders({ image: "images", audio: null });

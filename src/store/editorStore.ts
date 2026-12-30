@@ -1517,6 +1517,8 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
       redoStack: [...s.redoStack.slice(-49), currentEntry],
       cursorLine: target.cursorLine,
       cursorCol: target.cursorCol,
+      arrival: null,
+      lastBlockEdit: null,
       selectionRestore: {
         anchor: target.selectionAnchor ?? targetFallback,
         head: target.selectionHead ?? targetFallback,
@@ -1585,6 +1587,8 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
       redoStack: s.redoStack.slice(0, -1),
       cursorLine: target.cursorLine,
       cursorCol: target.cursorCol,
+      arrival: null,
+      lastBlockEdit: null,
       selectionRestore: {
         anchor: target.selectionAnchor ?? targetFallback,
         head: target.selectionHead ?? targetFallback,
