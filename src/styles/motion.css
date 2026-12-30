@@ -523,7 +523,12 @@
 }
 
 .react-flow__node[data-arrive="outline"]::after {
-  border-radius: calc(var(--ui-radius) + 1px);
+  inset: -7px;
+  border-radius: calc(var(--ui-radius) + 7px);
+}
+
+.ui-pane-frame[data-arrive="outline"]::after {
+  inset: 0;
 }
 
 [data-graph-detail] {

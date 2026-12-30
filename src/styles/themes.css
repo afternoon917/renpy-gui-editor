@@ -246,7 +246,7 @@
 }
 
 :root[data-ui-theme="primer-dark"] button.win98-btn-primary:active:not(:disabled) {
-  background: var(--button-primary-bgColor-active, #1f7a30);
+  background: #1f7a30;
 }
 
 :root[data-ui-theme^="primer-"] .studio-toolbar [role="tablist"] {

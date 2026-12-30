@@ -522,6 +522,7 @@ interface DockMotionHostProps<P extends string> {
   activePane: P;
   activePresetId: string | null;
   uiScale: number;
+  lastMovedPane: { pane: P; token: number } | null;
   ariaLabel?: string;
   children: ReactNode;
 }
@@ -595,10 +596,14 @@ class DockMotionHost<P extends string> extends Component<DockMotionHostProps<P>>
   getSnapshotBeforeUpdate(prevProps: DockMotionHostProps<P>): DockMotionSnapshot<P> | null {
     const prevSig = dockStructureSignature(prevProps.tree);
     const nextSig = dockStructureSignature(this.props.tree);
+    const presetChangedWithNewTree =
+      prevProps.activePresetId !== this.props.activePresetId &&
+      this.props.activePresetId !== null &&
+      prevProps.tree !== this.props.tree;
     if (
       prevSig === nextSig &&
       prevProps.maximizedPane === this.props.maximizedPane &&
-      prevProps.activePresetId === this.props.activePresetId
+      !presetChangedWithNewTree
     ) {
       return null;
     }
@@ -627,8 +632,12 @@ class DockMotionHost<P extends string> extends Component<DockMotionHostProps<P>>
     const container = this.containerEl;
     if (!container) return;
 
-    // 1. Preset change (skip if UI scale also changed)
-    if (prevProps.activePresetId !== this.props.activePresetId && this.props.activePresetId !== null) {
+    // 1. Preset change (only when tree actually changed; skip if UI scale also changed)
+    if (
+      prevProps.activePresetId !== this.props.activePresetId &&
+      this.props.activePresetId !== null &&
+      prevProps.tree !== this.props.tree
+    ) {
       if (Math.abs(prevProps.uiScale - this.props.uiScale) < 0.001) {
         playMotion(container, [{ opacity: 0.4 }, { opacity: 1 }], "fast");
       }
@@ -695,10 +704,19 @@ class DockMotionHost<P extends string> extends Component<DockMotionHostProps<P>>
       return;
     }
 
-    // 4. Pane moved / swapped
+    // 4. Pane moved / swapped (prefer explicit source pane from layoutStore)
     const nextSig = dockStructureSignature(this.props.tree);
     if (!prevProps.maximizedPane && !this.props.maximizedPane && snapshot.prevSig !== nextSig) {
       if (hasOpenModal() || motionMs("move") <= 0) return;
+      if (this.props.lastMovedPane && this.props.lastMovedPane.token !== prevProps.lastMovedPane?.token) {
+        const movedPane = this.props.lastMovedPane.pane;
+        const oldRect = snapshot.paneRects.get(movedPane);
+        const newRect = measurePaneRect(container, movedPane, nextLocIds, null, z);
+        if (oldRect && newRect) {
+          this.spawnGhost(oldRect, newRect);
+        }
+        return;
+      }
       const candidates: Array<{ pane: P; oldRect: NormalizedRect; newRect: NormalizedRect; dist: number }> = [];
       for (const pane of nextList) {
         if (!snapshot.prevVisible.has(pane)) continue;
@@ -766,6 +784,7 @@ export function GenericDockRenderer<P extends string>({
       activePane={controller.activePane}
       activePresetId={controller.activePresetId}
       uiScale={controller.uiScale}
+      lastMovedPane={controller.lastMovedPane}
       ariaLabel={ariaLabel}
     >
       {controller.maximizedPane ? (
