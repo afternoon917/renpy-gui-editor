@@ -1039,36 +1039,24 @@ button.ui-dock-tab.is-active {
 }
 
 .ui-dock-drop-overlay.is-left::before {
-  top: 2px;
-  bottom: 2px;
-  left: 2px;
-  width: calc(50% - 4px);
+  inset: 2px calc(50% + 2px) 2px 2px;
 }
 
 .ui-dock-drop-overlay.is-right::before {
-  top: 2px;
-  bottom: 2px;
-  right: 2px;
-  width: calc(50% - 4px);
+  inset: 2px 2px 2px calc(50% + 2px);
 }
 
 .ui-dock-drop-overlay.is-top::before {
-  left: 2px;
-  right: 2px;
-  top: 2px;
-  height: calc(50% - 4px);
+  inset: 2px 2px calc(50% + 2px) 2px;
 }
 
 .ui-dock-drop-overlay.is-bottom::before {
-  left: 2px;
-  right: 2px;
-  bottom: 2px;
-  height: calc(50% - 4px);
+  inset: calc(50% + 2px) 2px 2px 2px;
 }
 
 .ui-dock-drop-overlay.is-tab::before,
 .ui-dock-drop-overlay.is-swap::before {
-  inset: 3px;
+  inset: 3px 3px 3px 3px;
 }
 
 .ui-dock-drop-badge {

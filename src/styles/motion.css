@@ -460,3 +460,33 @@
     transform: translateY(calc(-1 * var(--motion-shift)));
   }
 }
+
+/* ============================================================================
+   Bundle 3: Docking Drop Overlay & Move/Maximize Ghost
+   ============================================================================ */
+
+.ui-dock-drop-overlay {
+  opacity: 1;
+  transition: opacity var(--motion-quick) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-dock-drop-overlay {
+    opacity: 0;
+  }
+}
+
+.ui-dock-drop-overlay::before {
+  transition: inset var(--motion-fast) var(--ease-move);
+}
+
+.ui-dock-ghost {
+  position: fixed;
+  pointer-events: none;
+  z-index: 60;
+  transform-origin: top left;
+  background-color: var(--ui-focus-ring);
+  border-radius: var(--ui-radius-sm);
+  border: none;
+  will-change: transform, opacity;
+}

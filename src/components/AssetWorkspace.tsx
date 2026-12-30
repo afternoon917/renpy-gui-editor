@@ -91,6 +91,8 @@ function AssetWorkspaceInner() {
 
   const assetDockTree = useLayoutStore((s) => s.assetDockTree);
   const assetMaximizedPane = useLayoutStore((s) => s.assetMaximizedPane);
+  const assetActivePresetId = useLayoutStore((s) => s.assetActivePresetId);
+  const uiScale = useLayoutStore((s) => s.uiScale);
   const moveAssetDockPane = useLayoutStore((s) => s.moveAssetDockPane);
   const detachAssetDockTab = useLayoutStore((s) => s.detachAssetDockTab);
   const closeAssetPane = useLayoutStore((s) => s.closeAssetPane);
@@ -115,6 +117,8 @@ function AssetWorkspaceInner() {
       allPanes: ALL_ASSET_DOCK_PANES,
       meta: ASSET_PANE_META,
       mimeType: RENPY_ASSET_DOCK_PANE_MIME,
+      activePresetId: assetActivePresetId,
+      uiScale,
       movePane: moveAssetDockPane,
       detachTab: detachAssetDockTab,
       closePane: closeAssetPane,
@@ -128,6 +132,8 @@ function AssetWorkspaceInner() {
     [
       assetDockTree,
       assetMaximizedPane,
+      assetActivePresetId,
+      uiScale,
       activeAssetPane,
       draggingAssetDockPane,
       moveAssetDockPane,

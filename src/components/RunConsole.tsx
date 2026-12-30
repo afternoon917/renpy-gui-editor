@@ -2,7 +2,7 @@ import {useBench} from "../store/workbench";
 import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { ASSET_PANE_META, hasPane, PANE_META } from "../lib/dockLayout";
-import { motionMs, playMotion } from "../lib/motion";
+import { motionMs, playArrival, playMotion } from "../lib/motion";
 import { getThemeMeta } from "../lib/themes";
 import { formatScalePct, UI_SCALE_PRESETS } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
@@ -244,6 +244,7 @@ export function StatusBar() {
   const lastNoticeAtRef = useRef(0);
   const lastNoticeSeqRef = useRef(statusSeq);
   const accentTimerRef = useRef<number | null>(null);
+  const accentRafRef = useRef<number | null>(null);
   const [noticeAccent, setNoticeAccent] = useState(false);
   useEffect(() => {
     setNotice(statusMessage);
@@ -267,9 +268,17 @@ export function StatusBar() {
             : [{ opacity: 0, transform: "translateY(3px)" }, { opacity: 1, transform: "translateY(0)" }],
           "enter",
         );
-        if (accentTimerRef.current !== null) window.clearTimeout(accentTimerRef.current);
+        if (accentRafRef.current !== null) {
+          window.cancelAnimationFrame(accentRafRef.current);
+          accentRafRef.current = null;
+        }
+        if (accentTimerRef.current !== null) {
+          window.clearTimeout(accentTimerRef.current);
+          accentTimerRef.current = null;
+        }
         setNoticeAccent(false);
-        window.requestAnimationFrame(() => {
+        accentRafRef.current = window.requestAnimationFrame(() => {
+          accentRafRef.current = null;
           setNoticeAccent(true);
           accentTimerRef.current = window.setTimeout(() => {
             accentTimerRef.current = null;
@@ -287,6 +296,7 @@ export function StatusBar() {
     };
   }, [statusMessage, statusSeq]);
   useEffect(() => () => {
+    if (accentRafRef.current !== null) window.cancelAnimationFrame(accentRafRef.current);
     if (accentTimerRef.current !== null) window.clearTimeout(accentTimerRef.current);
   }, []);
   const themeMeta = getThemeMeta(uiTheme);
@@ -399,7 +409,20 @@ export function StatusBar() {
               <button
                 type="button"
                 className="ui-status-pill ui-status-badge is-warn !py-0 !min-h-[20px] shrink-0 cursor-pointer tabular-nums"
-                onClick={() => useLayoutStore.getState().ensurePaneVisible("console")}
+                onClick={() => {
+                  const ls = useLayoutStore.getState();
+                  const alreadyVisible =
+                    hasPane(ls.dockTree, "console") &&
+                    useEditorStore.getState().activeWorkspace === "editor" &&
+                    ls.maximizedPane === null;
+                  if (alreadyVisible) {
+                    const el = document.getElementById("pane-console");
+                    if (el && el.getBoundingClientRect().height > 0) {
+                      playArrival(el, "outline");
+                    }
+                  }
+                  ls.ensurePaneVisible("console");
+                }}
                 title="로그에서 오류·경고 문구가 있는 줄 수"
               >
                 오류 {errors} · 경고 {warnings}
