@@ -459,9 +459,20 @@ export function CodeEditor() {
     view.dispatch({
       changes: { from: 0, to: current.length, insert: nextText },
       selection: { anchor: nextAnchor, head: nextHead },
-      ...(scrollEffect ? { effects: scrollEffect } : {}),
+      scrollIntoView: Boolean(scrollEffect),
     });
     syncingRef.current = false;
+
+    let rafId: number | null = null;
+    if (scrollEffect) {
+      const doc = view.state.doc;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (viewRef.current === view && view.state.doc.eq(doc)) {
+          view.dispatch({ effects: scrollEffect });
+        }
+      });
+    }
 
     if (!shouldRestore && !shouldJump) {
       const lineObj = view.state.doc.lineAt(nextHead);
@@ -471,6 +482,10 @@ export function CodeEditor() {
         setCursorPos(lineObj.number, nextCol, true);
       }
     }
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
   }, [content, setCursorPos]);
 
   useEffect(() => {

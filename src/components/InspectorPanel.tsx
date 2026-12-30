@@ -79,7 +79,7 @@ export function InspectorPanel() {
       setTransDraft(k.transition ?? "");
     } else if (k.type === "define_character") {
       setCharNameDraft(k.display_name);
-      setCharColorDraft(k.color ?? "#ffffff");
+      setCharColorDraft(k.color ?? "");
       setCharImgTagDraft(k.image_tag ?? "");
     } else if (k.type === "scene") {
       setSpecDraft(k.image_spec);
@@ -435,7 +435,7 @@ export function InspectorPanel() {
                 type="text"
                 value={charColorDraft}
                 onChange={(e) => setCharColorDraft(e.target.value)}
-                placeholder="#c8ffc8"
+                placeholder="#ffffff (미지정/변수 유지)"
                 className="flex-1 min-w-0 h-[24px] px-1.5 font-mono"
               />
             </div>

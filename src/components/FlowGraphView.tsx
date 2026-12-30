@@ -173,7 +173,16 @@ function FlowGraphInner() {
     const compactLabel = (raw: string | null, kind: string): string | undefined => {
       const text = raw ?? (kind === "call" ? "call" : "");
       if (!text) return undefined;
-      return text.length > 28 ? `${text.slice(0, 27)}…` : text;
+      // 한글·한자·전각은 두 칸으로 센다. 글자 수로만 자르면 한글 라벨이 옆 라벨을 덮는다.
+      const LIMIT = 28;
+      let cells = 0;
+      let out = "";
+      for (const ch of text) {
+        cells += /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60]/.test(ch) ? 2 : 1;
+        if (cells > LIMIT) return `${out.trimEnd()}…`;
+        out += ch;
+      }
+      return text;
     };
 
     const edgeColor = (e: { broken: boolean; kind: string }) => {
@@ -235,6 +244,28 @@ function FlowGraphInner() {
 
     return { nodes: rfNodes, edges: rfEdges };
   }, [graph, isDark]);
+
+  const rfNodes = useMemo(
+    () =>
+      nodes.map((n) => ({
+        ...n,
+        selected: selected === n.id,
+        className: current === n.id ? "editing-label" : "",
+      })),
+    [nodes, selected, current],
+  );
+  const rfEdges = useMemo(
+    () =>
+      edges.map((edge) => {
+        const emphasize =
+          edge.id === selectedEdgeId ||
+          edge.id === focusedEdgeId ||
+          edge.id === hoveredEdgeId ||
+          (selected && [edge.source, edge.target].includes(selected));
+        return emphasize ? { ...edge, style: { ...edge.style, strokeWidth: 4 } } : edge;
+      }),
+    [edges, selectedEdgeId, focusedEdgeId, hoveredEdgeId, selected],
+  );
 
   const activeEdge = edges.find((e) => e.id === (selectedEdgeId ?? focusedEdgeId ?? hoveredEdgeId)) ?? null;
   const activeNode =
@@ -415,15 +446,8 @@ function FlowGraphInner() {
         }}
       >
         <ReactFlow<Node<FlowNodeData>, Edge<FlowEdgeData>>
-          nodes={nodes.map(n => ({ ...n, selected: selected === n.id, className: current === n.id ? "editing-label" : "" }))}
-          edges={edges.map((edge) => {
-            const emphasize =
-              edge.id === selectedEdgeId ||
-              edge.id === focusedEdgeId ||
-              edge.id === hoveredEdgeId ||
-              (selected && [edge.source, edge.target].includes(selected));
-            return emphasize ? { ...edge, style: { ...edge.style, strokeWidth: 4 } } : edge;
-          })}
+          nodes={rfNodes}
+          edges={rfEdges}
           nodeTypes={nodeTypes}
           fitView={!initial}
           defaultViewport={initial}

@@ -97,7 +97,16 @@ export function ConfirmDialog() {
                 <button
                   ref={primaryBtnRef}
                   type="button"
-                  className="win98-btn-compact win98-btn-primary"
+                  className={`win98-btn-compact ${request.danger ? "" : "win98-btn-primary"}`}
+                  style={
+                    request.danger
+                      ? {
+                          color: "var(--ui-danger)",
+                          borderColor: "var(--ui-danger)",
+                          fontWeight: 700,
+                        }
+                      : undefined
+                  }
                   onClick={() => settle("save")}
                 >
                   {request.saveLabel ?? "저장 후 계속"}

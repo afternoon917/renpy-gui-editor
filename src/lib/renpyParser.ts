@@ -312,8 +312,8 @@ function parseSingle(trimmed: string): BlockKind {
   if (noComment.startsWith("jump ")) {
     return { type: "jump", target: noComment.slice(5).trim() };
   }
-  if (noComment.startsWith("call ") && !noComment.startsWith("call screen ")) {
-    const target = noComment.slice(5).trim().split(/\s+/)[0];
+  if (noComment.startsWith("call ")) {
+    const target = extractCallTarget(noComment.slice(5));
     if (target) return { type: "call", target };
   }
   if (noComment === "return" || noComment.startsWith("return ")) {
@@ -429,8 +429,12 @@ export function parseScript(source: string): ScriptBlock[] {
           if ((jt.startsWith('"') || jt.startsWith("'")) && jt.endsWith(":")) {
             const q = parseQuotedString(jt);
             if (q) {
-              const after = jt.slice(q.consumed).trim();
-              const cond = after.startsWith("if ") ? after.slice(3, -1).trim() : null;
+              let rem = jt.slice(q.consumed).trim();
+              if (rem.startsWith("(")) {
+                const closeIdx = findMatchingParen(rem, 0);
+                if (closeIdx >= 0) rem = rem.slice(closeIdx + 1).trimStart();
+              }
+              const cond = rem.startsWith("if ") ? rem.slice(3, -1).trim() : null;
               let cEnd = j;
               let jumpTarget: string | null = null;
               let callTarget: string | null = null;
@@ -440,8 +444,8 @@ export function parseScript(source: string): ScriptBlock[] {
                 if (mt && !mt.startsWith("#")) {
                   if (leadingSpaces(lines[m]) <= jInd) break;
                   if (mt.startsWith("jump ") && !jumpTarget) jumpTarget = mt.slice(5).trim();
-                  else if (mt.startsWith("call ") && !mt.startsWith("call screen ") && !callTarget) {
-                    callTarget = mt.slice(5).trim().split(/\s+/)[0] ?? null;
+                  else if (mt.startsWith("call ") && !callTarget) {
+                    callTarget = extractCallTarget(mt.slice(5));
                   }
                   cEnd = m;
                 }
@@ -662,6 +666,184 @@ function splitTopLevelKwarg(arg: string): [string, string] | null {
   return null;
 }
 
+function extractCallTarget(rest: string): string | null {
+  const trimmed = rest.trimStart();
+  if (!trimmed || trimmed.startsWith("screen ") || trimmed.startsWith("expression ")) {
+    return null;
+  }
+  const end = trimmed.search(/[(\s]/);
+  const target = (end >= 0 ? trimmed.slice(0, end) : trimmed).trim();
+  return target || null;
+}
+
+function isQuotedLiteral(val: string): boolean {
+  const t = val.trim();
+  return (
+    (t.startsWith('"') && t.endsWith('"') && t.length >= 2) ||
+    (t.startsWith("'") && t.endsWith("'") && t.length >= 2)
+  );
+}
+
+function tokenizeRenpyCode(code: string): string[] {
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < code.length) {
+    while (i < code.length && /\s/.test(code[i])) i += 1;
+    if (i >= code.length) break;
+    const start = i;
+    let depth = 0;
+    let quote: string | null = null;
+    let escaped = false;
+    while (i < code.length) {
+      const ch = code[i];
+      if (escaped) {
+        escaped = false;
+        i += 1;
+        continue;
+      }
+      if (quote) {
+        if (ch === "\\") escaped = true;
+        else if (ch === quote) quote = null;
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        i += 1;
+        continue;
+      }
+      if (ch === "(" || ch === "[" || ch === "{") {
+        depth += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === ")" || ch === "]" || ch === "}") {
+        depth = Math.max(0, depth - 1);
+        i += 1;
+        continue;
+      }
+      if (/\s/.test(ch) && depth === 0) break;
+      i += 1;
+    }
+    tokens.push(code.slice(start, i));
+  }
+  return tokens;
+}
+
+function patchCallLine(origLine: string, newTarget: string): string | null {
+  const trailing = extractTrailingComment(origLine);
+  const code = trailing ? origLine.slice(0, origLine.length - trailing.length) : origLine;
+  const pad = leadingWs(code);
+  const codeTrimmed = code.trim();
+  if (!codeTrimmed.startsWith("call ")) return null;
+  const restTrim = codeTrimmed.slice(5).trimStart();
+  if (!restTrim || restTrim.startsWith("screen ") || restTrim.startsWith("expression ")) {
+    return null;
+  }
+  const nameEnd = restTrim.search(/[(\s]/);
+  let suffix = nameEnd >= 0 ? restTrim.slice(nameEnd) : "";
+  const targetTrim = newTarget.trim();
+  if (targetTrim.includes("(") && suffix.startsWith("(")) {
+    const closeIdx = findMatchingParen(suffix, 0);
+    if (closeIdx >= 0) suffix = suffix.slice(closeIdx + 1);
+  }
+  return `${pad}call ${targetTrim}${suffix}${trailing}`;
+}
+
+function patchAudioLine(
+  origLine: string,
+  kind: Extract<BlockKind, { type: "audio" }>,
+): string | null {
+  const trailing = extractTrailingComment(origLine);
+  const code = trailing ? origLine.slice(0, origLine.length - trailing.length) : origLine;
+  const pad = leadingWs(code);
+  const tokens = tokenizeRenpyCode(code.trim());
+  if (tokens.length < 2) return null;
+  const origAction = tokens[0];
+  const origChannel = tokens[1];
+  if (
+    (origAction !== "play" && origAction !== "stop" && origAction !== "queue") ||
+    (origChannel !== "music" && origChannel !== "sound" && origChannel !== "voice")
+  ) {
+    return null;
+  }
+  if ((origAction === "stop") !== (kind.action === "stop")) return null;
+  const outTokens = [kind.action, kind.channel];
+  let idx = 2;
+  if (kind.action !== "stop") {
+    if (tokens.length < 3 || !isQuotedLiteral(tokens[2])) return null;
+    outTokens.push(`"${escapeRenpyString(kind.file ?? "")}"`);
+    idx = 3;
+  }
+
+  const fadeinNorm = kind.fadein?.trim() || null;
+  const fadeoutNorm = kind.fadeout?.trim() || null;
+  let fadeinSeen = false;
+  let fadeoutSeen = false;
+  let loopSeen = false;
+
+  while (idx < tokens.length) {
+    const tok = tokens[idx];
+    if (tok === "fadein" && idx + 1 < tokens.length) {
+      fadeinSeen = true;
+      if (fadeinNorm) outTokens.push("fadein", fadeinNorm);
+      idx += 2;
+      continue;
+    }
+    if (tok === "fadeout" && idx + 1 < tokens.length) {
+      fadeoutSeen = true;
+      if (fadeoutNorm) outTokens.push("fadeout", fadeoutNorm);
+      idx += 2;
+      continue;
+    }
+    if (tok === "loop" || tok === "noloop") {
+      loopSeen = true;
+      if (kind.loop_audio === true) outTokens.push("loop");
+      else if (kind.loop_audio === false) outTokens.push("noloop");
+      idx += 1;
+      continue;
+    }
+    outTokens.push(tok);
+    idx += 1;
+  }
+
+  if (!fadeinSeen && fadeinNorm) outTokens.push("fadein", fadeinNorm);
+  if (!fadeoutSeen && fadeoutNorm) outTokens.push("fadeout", fadeoutNorm);
+  if (!loopSeen && kind.loop_audio === true) outTokens.push("loop");
+  else if (!loopSeen && kind.loop_audio === false) outTokens.push("noloop");
+
+  return `${pad}${outTokens.join(" ")}${trailing}`;
+}
+
+function patchChoiceHeaderLine(
+  origHeader: string,
+  origCond: string | null | undefined,
+  newText: string,
+  newCond: string | null | undefined,
+): string | null {
+  const hPad = leadingWs(origHeader);
+  const hTrail = extractTrailingComment(origHeader);
+  const code = hTrail ? origHeader.slice(0, origHeader.length - hTrail.length) : origHeader;
+  const codeTrimmed = code.trim();
+  const q = parseQuotedString(codeTrimmed);
+  if (!q) return null;
+  const afterQuote = codeTrimmed.slice(q.consumed);
+  const origNorm = origCond?.trim() || null;
+  const newNorm = newCond?.trim() || null;
+  if (newNorm === origNorm) {
+    return `${hPad}"${escapeRenpyString(newText)}"${afterQuote}${hTrail}`;
+  }
+  const trimmedAfter = afterQuote.trimStart();
+  const wsLen = afterQuote.length - trimmedAfter.length;
+  let argsPrefix = "";
+  if (trimmedAfter.startsWith("(")) {
+    const closeIdx = findMatchingParen(trimmedAfter, 0);
+    if (closeIdx >= 0) argsPrefix = afterQuote.slice(0, wsLen + closeIdx + 1);
+  }
+  const condPart = newNorm ? ` if ${newNorm}` : "";
+  return `${hPad}"${escapeRenpyString(newText)}"${argsPrefix}${condPart}:${hTrail}`;
+}
+
 function patchDefineCharacterLine(
   origLine: string,
   displayName: string,
@@ -697,11 +879,13 @@ function patchDefineCharacterLine(
       if (kw[0] === "color") {
         colorSeen = true;
         if (colorNorm) outArgs.push(`color="${escapeRenpyString(colorNorm)}"`);
+        else if (!isQuotedLiteral(kw[1])) outArgs.push(trimmed);
         continue;
       }
       if (kw[0] === "image") {
         imgSeen = true;
         if (imgNorm) outArgs.push(`image="${escapeRenpyString(imgNorm)}"`);
+        else if (!isQuotedLiteral(kw[1])) outArgs.push(trimmed);
         continue;
       }
     }
@@ -726,11 +910,18 @@ function updateChoiceDirective(
   const matchIdx = body.findIndex((line) => {
     const kt = stripInlineComment(line.trim()).trim();
     if (!kt.startsWith(prefix)) return false;
-    if (keyword === "call" && kt.startsWith("call screen ")) return false;
+    if (keyword === "call" && (kt.startsWith("call screen ") || kt.startsWith("call expression "))) return false;
     return true;
   });
   if (matchIdx >= 0) {
     if (newNorm) {
+      if (keyword === "call") {
+        const patched = patchCallLine(body[matchIdx], newNorm);
+        if (patched !== null) {
+          body[matchIdx] = patched;
+          return;
+        }
+      }
       const lPad = leadingWs(body[matchIdx]);
       const lTrail = extractTrailingComment(body[matchIdx]);
       body[matchIdx] = `${lPad}${keyword} ${newNorm}${lTrail}`;
@@ -813,10 +1004,15 @@ function patchMenuBlock(
       if (ch.text === orig.text && (ch.condition ?? null) === (orig.condition ?? null)) {
         out.push(origHeader);
       } else {
-        const hPad = leadingWs(origHeader);
-        const hTrail = extractTrailingComment(origHeader);
-        const cond = ch.condition?.trim() ? ` if ${ch.condition.trim()}` : "";
-        out.push(`${hPad}"${escapeRenpyString(ch.text)}"${cond}:${hTrail}`);
+        const patchedHeader = patchChoiceHeaderLine(origHeader, orig.condition, ch.text, ch.condition);
+        if (patchedHeader !== null) {
+          out.push(patchedHeader);
+        } else {
+          const hPad = leadingWs(origHeader);
+          const hTrail = extractTrailingComment(origHeader);
+          const cond = ch.condition?.trim() ? ` if ${ch.condition.trim()}` : "";
+          out.push(`${hPad}"${escapeRenpyString(ch.text)}"${cond}:${hTrail}`);
+        }
       }
       const body = origLines.slice(startRel + 1, endRel + 1);
       updateChoiceDirective(body, "call", orig.call_target, ch.call_target, bodyPad);
@@ -856,6 +1052,14 @@ function patchReplaceKind(origLines: string[], blockStartLine: number, indent: n
     }
     if (kind.type === "define_character") {
       const patched = patchDefineCharacterLine(origLine, kind.display_name, kind.color, kind.image_tag);
+      if (patched !== null) return patched;
+    }
+    if (kind.type === "call") {
+      const patched = patchCallLine(origLine, kind.target);
+      if (patched !== null) return patched;
+    }
+    if (kind.type === "audio") {
+      const patched = patchAudioLine(origLine, kind);
       if (patched !== null) return patched;
     }
     const formatted = formatBlock(kind, indent);

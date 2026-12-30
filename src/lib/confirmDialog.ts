@@ -94,6 +94,7 @@ export async function confirmUnsaved(opts: {
   saveLabel?: string;
   discardLabel?: string;
   cancelLabel?: string;
+  danger?: boolean;
 }): Promise<"save" | "discard" | "cancel"> {
   const res = await enqueueDialog({ mode: "unsaved", ...opts });
   if (res === "save" || res === "discard" || res === "cancel") return res;

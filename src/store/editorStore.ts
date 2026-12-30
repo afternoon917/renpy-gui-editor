@@ -1253,6 +1253,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
             saveLabel: "덮어쓰기",
             discardLabel: "다시 불러오기",
             cancelLabel: "취소",
+            danger: true,
           });
           if (seq !== saveSeq || get().activeFile !== activeFile || get().projectIndex?.root_path !== root) {
             return false;

@@ -1260,6 +1260,10 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 .block-badge.ui-badge {
   background: var(--ui-surface);
 }
+/* '98은 표면이 회색이라 흰 바탕을 써야 배지 글자 대비가 4.5:1을 넘는다 */
+:root[data-ui-theme="win98"] [data-block-idx][aria-selected="false"] .block-badge.ui-badge {
+  background: var(--ui-inset-bg);
+}
 [data-block-idx][aria-selected="true"] .block-badge {
   background: rgb(0 0 0 / 0.22);
   border-color: rgb(255 255 255 / 0.35);

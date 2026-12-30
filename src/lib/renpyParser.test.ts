@@ -290,6 +290,90 @@ describe("renpyParser lossless round-trip & analysis", () => {
     });
     expect(dlgOut).toContain('    s "안녕, 반가워."  # 톤: 밝게');
   });
+
+  it("preserves R-3 call args/from, choice args+if, variable color, and audio clauses in replace_kind", () => {
+    const src = [
+      'define s = Character("실비", color=my_color, what_italic=True)',
+      "label start:",
+      '    play music "illurock.opus" volume 0.5 fadein 1.0 if_changed',
+      "    call shop(1, 2) from _call_shop",
+      "    menu:",
+      '        "학교로 간다." (icon="school") if love > 0:',
+      "            call talk(1) from _call_talk",
+      "    return",
+      "",
+    ].join("\n");
+    const blocks = parseScript(src);
+
+    // R-3a: call with args and from clause
+    const callBlk = blocks.find((b) => b.kind.type === "call")!;
+    expect(callBlk.kind).toEqual({ type: "call", target: "shop" });
+    const callOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: callBlk.start_line,
+      end_line: callBlk.end_line,
+      indent: callBlk.indent,
+      kind: { type: "call", target: "market" },
+    });
+    expect(callOut).toContain("    call market(1, 2) from _call_shop\n");
+
+    // R-3b: menu choice with parenthesized args and if condition (+ call inside choice body)
+    const menuBlk = blocks.find((b) => b.kind.type === "menu")!;
+    if (menuBlk.kind.type !== "menu") throw new Error("expected menu");
+    expect(menuBlk.kind.choices[0].condition).toBe("love > 0");
+    expect(menuBlk.kind.choices[0].call_target).toBe("talk");
+    const menuOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: menuBlk.start_line,
+      end_line: menuBlk.end_line,
+      indent: menuBlk.indent,
+      kind: {
+        ...menuBlk.kind,
+        choices: [{ ...menuBlk.kind.choices[0], text: "학교에 간다." }],
+      },
+    });
+    expect(menuOut).toContain('        "학교에 간다." (icon="school") if love > 0:\n');
+    const menuCondOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: menuBlk.start_line,
+      end_line: menuBlk.end_line,
+      indent: menuBlk.indent,
+      kind: {
+        ...menuBlk.kind,
+        choices: [{ ...menuBlk.kind.choices[0], text: "학교에 간다.", condition: "love >= 2", call_target: "chat" }],
+      },
+    });
+    expect(menuCondOut).toContain('        "학교에 간다." (icon="school") if love >= 2:\n');
+    expect(menuCondOut).toContain("            call chat(1) from _call_talk\n");
+
+    // R-3c: Character variable color (non-quoted) preserved when color draft is null
+    const charBlk = blocks.find((b) => b.kind.type === "define_character")!;
+    expect(charBlk.kind.type === "define_character" && charBlk.kind.color).toBeNull();
+    const charOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: charBlk.start_line,
+      end_line: charBlk.end_line,
+      indent: charBlk.indent,
+      kind: { type: "define_character", var_name: "s", display_name: "실비아", color: null, image_tag: null },
+    });
+    expect(charOut).toContain('define s = Character("실비아", color=my_color, what_italic=True)\n');
+
+    // R-3d: audio extra clauses (volume, if_changed) preserved while updating fadein
+    const audioBlk = blocks.find((b) => b.kind.type === "audio")!;
+    if (audioBlk.kind.type !== "audio") throw new Error("expected audio");
+    const audioOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: audioBlk.start_line,
+      end_line: audioBlk.end_line,
+      indent: audioBlk.indent,
+      kind: { ...audioBlk.kind, fadein: "2.0" },
+    });
+    expect(audioOut).toContain('    play music "illurock.opus" volume 0.5 fadein 2.0 if_changed\n');
+
+    // call expression should stay raw_code
+    const exprBlocks = parseScript("    call expression target_var from _call_expr\n");
+    expect(exprBlocks[0].kind.type).toBe("raw_code");
+  });
 });
 
 import {

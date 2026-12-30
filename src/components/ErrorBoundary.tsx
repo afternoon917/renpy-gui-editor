@@ -51,7 +51,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <div className="flex flex-wrap justify-end gap-2 pt-1">
             <button
               type="button"
-              className="win98-btn-compact"
+              className="win98-btn-compact win98-btn-primary"
               onClick={() => void this.handleCopyBuffer()}
             >
               {this.state.copied ? "복사 완료" : "미저장 원고 클립보드 복사"}
@@ -65,7 +65,7 @@ export class ErrorBoundary extends Component<Props, State> {
             </button>
             <button
               type="button"
-              className="win98-btn-compact win98-btn-primary"
+              className="win98-btn-compact"
               onClick={() => window.location.reload()}
             >
               앱 새로고침

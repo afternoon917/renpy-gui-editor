@@ -446,13 +446,8 @@ fn parse_single_statement(trimmed: &str) -> BlockKind {
     }
 
     if let Some(rest) = no_comment.strip_prefix("call ") {
-        if !rest.starts_with("screen ") {
-            let target = rest.split_whitespace().next().unwrap_or("").trim();
-            if !target.is_empty() {
-                return BlockKind::Call {
-                    target: target.to_string(),
-                };
-            }
+        if let Some(target) = extract_call_target(rest) {
+            return BlockKind::Call { target };
         }
     }
 
@@ -522,8 +517,13 @@ fn parse_menu_block(lines: &[&str], start_idx: usize, menu_indent: usize) -> (Sc
         if Some(ind) == choice_indent {
             if (trimmed.starts_with('"') || trimmed.starts_with('\'')) && trimmed.ends_with(':') {
                 if let Some((text, consumed)) = parse_quoted_string(trimmed) {
-                    let after = trimmed[consumed..].trim();
-                    let condition = after
+                    let mut rem = trimmed[consumed..].trim();
+                    if rem.starts_with('(') {
+                        if let Some(close_idx) = find_matching_paren(rem, 0) {
+                            rem = rem[close_idx + 1..].trim_start();
+                        }
+                    }
+                    let condition = rem
                         .strip_prefix("if ")
                         .map(|rest| rest.strip_suffix(':').unwrap_or(rest).trim().to_string());
                     let mut c_end = j;
@@ -541,8 +541,8 @@ fn parse_menu_block(lines: &[&str], start_idx: usize, menu_indent: usize) -> (Sc
                                     jump_target = Some(t.trim().to_string());
                                 }
                             } else if let Some(t) = kt.strip_prefix("call ") {
-                                if !t.starts_with("screen ") && call_target.is_none() {
-                                    call_target = t.split_whitespace().next().map(|s| s.to_string());
+                                if call_target.is_none() {
+                                    call_target = extract_call_target(t);
                                 }
                             }
                             c_end = k;
@@ -1048,6 +1048,250 @@ fn split_top_level_kwarg(arg: &str) -> Option<(&str, &str)> {
     None
 }
 
+fn extract_call_target(rest: &str) -> Option<String> {
+    let trimmed = rest.trim_start();
+    if trimmed.is_empty()
+        || trimmed.starts_with("screen ")
+        || trimmed.starts_with("expression ")
+    {
+        return None;
+    }
+    let end = trimmed
+        .find(['(', ' ', '\t'])
+        .unwrap_or(trimmed.len());
+    let target = trimmed[..end].trim();
+    if target.is_empty() {
+        None
+    } else {
+        Some(target.to_string())
+    }
+}
+
+fn is_quoted_literal(val: &str) -> bool {
+    let t = val.trim();
+    (t.starts_with('"') && t.ends_with('"') && t.len() >= 2)
+        || (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 2)
+}
+
+fn tokenize_renpy_code(code: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let chars: Vec<char> = code.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        if i >= chars.len() {
+            break;
+        }
+        let start = i;
+        let mut depth = 0usize;
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        while i < chars.len() {
+            let ch = chars[i];
+            if escaped {
+                escaped = false;
+                i += 1;
+                continue;
+            }
+            if let Some(q) = quote {
+                if ch == '\\' {
+                    escaped = true;
+                } else if ch == q {
+                    quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            if ch == '"' || ch == '\'' {
+                quote = Some(ch);
+                i += 1;
+                continue;
+            }
+            if matches!(ch, '(' | '[' | '{') {
+                depth += 1;
+                i += 1;
+                continue;
+            }
+            if matches!(ch, ')' | ']' | '}') {
+                depth = depth.saturating_sub(1);
+                i += 1;
+                continue;
+            }
+            if ch.is_whitespace() && depth == 0 {
+                break;
+            }
+            i += 1;
+        }
+        tokens.push(chars[start..i].iter().collect());
+    }
+    tokens
+}
+
+fn patch_call_line(orig_line: &str, new_target: &str) -> Option<String> {
+    let trailing = extract_trailing_comment(orig_line);
+    let code = &orig_line[..orig_line.len() - trailing.len()];
+    let pad = leading_ws(code);
+    let code_trimmed = code.trim();
+    let rest = code_trimmed.strip_prefix("call ")?;
+    let rest_trim = rest.trim_start();
+    if rest_trim.is_empty()
+        || rest_trim.starts_with("screen ")
+        || rest_trim.starts_with("expression ")
+    {
+        return None;
+    }
+    let name_end = rest_trim
+        .find(['(', ' ', '\t'])
+        .unwrap_or(rest_trim.len());
+    let mut suffix = &rest_trim[name_end..];
+    let target_trim = new_target.trim();
+    if target_trim.contains('(') && suffix.starts_with('(') {
+        if let Some(close_idx) = find_matching_paren(suffix, 0) {
+            suffix = &suffix[close_idx + 1..];
+        }
+    }
+    Some(format!("{pad}call {target_trim}{suffix}{trailing}"))
+}
+
+fn patch_audio_line(orig_line: &str, kind: &BlockKind) -> Option<String> {
+    let BlockKind::Audio {
+        action,
+        channel,
+        file,
+        fadein,
+        fadeout,
+        loop_audio,
+    } = kind
+    else {
+        return None;
+    };
+    let trailing = extract_trailing_comment(orig_line);
+    let code = &orig_line[..orig_line.len() - trailing.len()];
+    let pad = leading_ws(code);
+    let code_trimmed = code.trim();
+    let tokens = tokenize_renpy_code(code_trimmed);
+    if tokens.len() < 2 {
+        return None;
+    }
+    let orig_action = tokens[0].as_str();
+    let orig_channel = tokens[1].as_str();
+    if !matches!(orig_action, "play" | "stop" | "queue")
+        || !matches!(orig_channel, "music" | "sound" | "voice")
+    {
+        return None;
+    }
+    if (orig_action == "stop") != (action == "stop") {
+        return None;
+    }
+    let mut out_tokens = vec![action.clone(), channel.clone()];
+    let mut idx = 2usize;
+    if action != "stop" {
+        if tokens.len() < 3 || !is_quoted_literal(&tokens[2]) {
+            return None;
+        }
+        let file_val = file.as_deref().unwrap_or("");
+        out_tokens.push(format!("\"{}\"", escape_renpy_string(file_val)));
+        idx = 3;
+    }
+
+    let fadein_norm = fadein.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let fadeout_norm = fadeout.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let mut fadein_seen = false;
+    let mut fadeout_seen = false;
+    let mut loop_seen = false;
+
+    while idx < tokens.len() {
+        let tok = tokens[idx].as_str();
+        if tok == "fadein" && idx + 1 < tokens.len() {
+            fadein_seen = true;
+            if let Some(fi) = fadein_norm {
+                out_tokens.push("fadein".to_string());
+                out_tokens.push(fi.to_string());
+            }
+            idx += 2;
+            continue;
+        }
+        if tok == "fadeout" && idx + 1 < tokens.len() {
+            fadeout_seen = true;
+            if let Some(fo) = fadeout_norm {
+                out_tokens.push("fadeout".to_string());
+                out_tokens.push(fo.to_string());
+            }
+            idx += 2;
+            continue;
+        }
+        if tok == "loop" || tok == "noloop" {
+            loop_seen = true;
+            if let Some(la) = loop_audio {
+                out_tokens.push(if *la { "loop" } else { "noloop" }.to_string());
+            }
+            idx += 1;
+            continue;
+        }
+        out_tokens.push(tokens[idx].clone());
+        idx += 1;
+    }
+
+    if !fadein_seen {
+        if let Some(fi) = fadein_norm {
+            out_tokens.push("fadein".to_string());
+            out_tokens.push(fi.to_string());
+        }
+    }
+    if !fadeout_seen {
+        if let Some(fo) = fadeout_norm {
+            out_tokens.push("fadeout".to_string());
+            out_tokens.push(fo.to_string());
+        }
+    }
+    if !loop_seen {
+        if let Some(la) = loop_audio {
+            out_tokens.push(if *la { "loop" } else { "noloop" }.to_string());
+        }
+    }
+
+    Some(format!("{pad}{}{trailing}", out_tokens.join(" ")))
+}
+
+fn patch_choice_header_line(
+    orig_header: &str,
+    orig_cond: Option<&str>,
+    new_text: &str,
+    new_cond: Option<&str>,
+) -> Option<String> {
+    let h_pad = leading_ws(orig_header);
+    let h_trailing = extract_trailing_comment(orig_header);
+    let code = &orig_header[..orig_header.len() - h_trailing.len()];
+    let code_trimmed = code.trim();
+    let (_old_text, consumed) = parse_quoted_string(code_trimmed)?;
+    let after_quote = &code_trimmed[consumed..];
+    let orig_norm = orig_cond.map(str::trim).filter(|s| !s.is_empty());
+    let new_norm = new_cond.map(str::trim).filter(|s| !s.is_empty());
+    if new_norm == orig_norm {
+        return Some(format!(
+            "{h_pad}\"{}\"{after_quote}{h_trailing}",
+            escape_renpy_string(new_text)
+        ));
+    }
+    let trimmed_after = after_quote.trim_start();
+    let ws_len = after_quote.len() - trimmed_after.len();
+    let mut args_prefix = "";
+    if trimmed_after.starts_with('(') {
+        if let Some(close_idx) = find_matching_paren(trimmed_after, 0) {
+            args_prefix = &after_quote[..ws_len + close_idx + 1];
+        }
+    }
+    let cond_part = new_norm
+        .map(|c| format!(" if {c}"))
+        .unwrap_or_default();
+    Some(format!(
+        "{h_pad}\"{}\"{args_prefix}{cond_part}:{h_trailing}",
+        escape_renpy_string(new_text)
+    ))
+}
+
 fn patch_define_character_line(
     orig_line: &str,
     display_name: &str,
@@ -1088,11 +1332,13 @@ fn patch_define_character_line(
         if trimmed.is_empty() {
             continue;
         }
-        if let Some((key, _val)) = split_top_level_kwarg(trimmed) {
+        if let Some((key, val)) = split_top_level_kwarg(trimmed) {
             if key == "color" {
                 color_seen = true;
                 if let Some(c) = color_norm {
                     out_args.push(format!("color=\"{}\"", escape_renpy_string(c)));
+                } else if !is_quoted_literal(val) {
+                    out_args.push(trimmed.to_string());
                 }
                 continue;
             }
@@ -1100,6 +1346,8 @@ fn patch_define_character_line(
                 img_seen = true;
                 if let Some(img) = img_norm {
                     out_args.push(format!("image=\"{}\"", escape_renpy_string(img)));
+                } else if !is_quoted_literal(val) {
+                    out_args.push(trimmed.to_string());
                 }
                 continue;
             }
@@ -1143,7 +1391,7 @@ fn update_choice_directive(
         if !kt.starts_with(&prefix) {
             return false;
         }
-        if keyword == "call" && kt.starts_with("call screen ") {
+        if keyword == "call" && (kt.starts_with("call screen ") || kt.starts_with("call expression ")) {
             return false;
         }
         true
@@ -1151,6 +1399,12 @@ fn update_choice_directive(
 
     if let Some(idx) = match_idx {
         if let Some(target) = new_norm {
+            if keyword == "call" {
+                if let Some(patched) = patch_call_line(&body[idx], target) {
+                    body[idx] = patched;
+                    return;
+                }
+            }
             let line_pad = leading_ws(&body[idx]).to_string();
             let line_trailing = extract_trailing_comment(&body[idx]).to_string();
             body[idx] = format!("{line_pad}{keyword} {target}{line_trailing}");
@@ -1268,6 +1522,13 @@ fn patch_menu_block(
                 let orig_header = orig_lines[start_rel];
                 if ch.text == orig.text && ch.condition == orig.condition {
                     out.push(orig_header.to_string());
+                } else if let Some(patched) = patch_choice_header_line(
+                    orig_header,
+                    orig.condition.as_deref(),
+                    &ch.text,
+                    ch.condition.as_deref(),
+                ) {
+                    out.push(patched);
                 } else {
                     let h_pad = leading_ws(orig_header);
                     let h_trailing = extract_trailing_comment(orig_header);
@@ -1381,6 +1642,16 @@ fn patch_replace_kind(
                     return patched;
                 }
             }
+            BlockKind::Call { target } => {
+                if let Some(patched) = patch_call_line(orig_line, target) {
+                    return patched;
+                }
+            }
+            BlockKind::Audio { .. } => {
+                if let Some(patched) = patch_audio_line(orig_line, kind) {
+                    return patched;
+                }
+            }
             _ => {}
         }
         let formatted = format_block(kind, indent);
@@ -1457,5 +1728,143 @@ mod asset_audio_tests {
             assert!(matches!(blocks[0].kind, BlockKind::Audio { .. }));
             assert_eq!(format_block(&blocks[0].kind, 0), line);
         }
+    }
+
+    #[test]
+    fn r3_preserves_call_args_choice_args_var_color_and_audio_clauses() {
+        let src = [
+            r#"define s = Character("실비", color=my_color, what_italic=True)"#,
+            "label start:",
+            r#"    play music "illurock.opus" volume 0.5 fadein 1.0 if_changed"#,
+            "    call shop(1, 2) from _call_shop",
+            "    menu:",
+            r#"        "학교로 간다." (icon="school") if love > 0:"#,
+            "            call talk(1) from _call_talk",
+            "    return",
+            "",
+        ]
+        .join("\n");
+        let blocks = parse_script(&src);
+
+        // R-3a: call with args and from clause
+        let call_blk = blocks
+            .iter()
+            .find(|b| matches!(b.kind, BlockKind::Call { .. }))
+            .unwrap();
+        assert!(matches!(&call_blk.kind, BlockKind::Call { target } if target == "shop"));
+        let call_out = apply_edit_patch(
+            &src,
+            &BlockEditPatch::ReplaceKind {
+                start_line: call_blk.start_line,
+                end_line: call_blk.end_line,
+                indent: call_blk.indent,
+                kind: BlockKind::Call {
+                    target: "market".to_string(),
+                },
+            },
+        )
+        .unwrap();
+        assert!(call_out.contains("    call market(1, 2) from _call_shop\n"));
+
+        // R-3b: menu choice with parenthesized args and if condition (+ call inside body)
+        let menu_blk = blocks
+            .iter()
+            .find(|b| matches!(b.kind, BlockKind::Menu { .. }))
+            .unwrap();
+        let BlockKind::Menu {
+            caption,
+            caption_speaker,
+            choices,
+        } = &menu_blk.kind
+        else {
+            panic!("expected menu");
+        };
+        assert_eq!(choices[0].condition.as_deref(), Some("love > 0"));
+        assert_eq!(choices[0].call_target.as_deref(), Some("talk"));
+        let mut edited_choices = choices.clone();
+        edited_choices[0].text = "학교에 간다.".to_string();
+        let menu_out = apply_edit_patch(
+            &src,
+            &BlockEditPatch::ReplaceKind {
+                start_line: menu_blk.start_line,
+                end_line: menu_blk.end_line,
+                indent: menu_blk.indent,
+                kind: BlockKind::Menu {
+                    caption: caption.clone(),
+                    caption_speaker: caption_speaker.clone(),
+                    choices: edited_choices,
+                },
+            },
+        )
+        .unwrap();
+        assert!(menu_out.contains(r#"        "학교에 간다." (icon="school") if love > 0:"#));
+
+        let mut cond_choices = choices.clone();
+        cond_choices[0].text = "학교에 간다.".to_string();
+        cond_choices[0].condition = Some("love >= 2".to_string());
+        cond_choices[0].call_target = Some("chat".to_string());
+        let menu_cond_out = apply_edit_patch(
+            &src,
+            &BlockEditPatch::ReplaceKind {
+                start_line: menu_blk.start_line,
+                end_line: menu_blk.end_line,
+                indent: menu_blk.indent,
+                kind: BlockKind::Menu {
+                    caption: caption.clone(),
+                    caption_speaker: caption_speaker.clone(),
+                    choices: cond_choices,
+                },
+            },
+        )
+        .unwrap();
+        assert!(menu_cond_out.contains(r#"        "학교에 간다." (icon="school") if love >= 2:"#));
+        assert!(menu_cond_out.contains("            call chat(1) from _call_talk\n"));
+
+        // R-3c: Character variable color preserved when color is None
+        let char_blk = blocks
+            .iter()
+            .find(|b| matches!(b.kind, BlockKind::DefineCharacter { .. }))
+            .unwrap();
+        let char_out = apply_edit_patch(
+            &src,
+            &BlockEditPatch::ReplaceKind {
+                start_line: char_blk.start_line,
+                end_line: char_blk.end_line,
+                indent: char_blk.indent,
+                kind: BlockKind::DefineCharacter {
+                    var_name: "s".to_string(),
+                    display_name: "실비아".to_string(),
+                    color: None,
+                    image_tag: None,
+                },
+            },
+        )
+        .unwrap();
+        assert!(char_out.contains(r#"define s = Character("실비아", color=my_color, what_italic=True)"#));
+
+        // R-3d: audio extra clauses (volume, if_changed) preserved while updating fadein
+        let audio_blk = blocks
+            .iter()
+            .find(|b| matches!(b.kind, BlockKind::Audio { .. }))
+            .unwrap();
+        let mut next_audio = audio_blk.kind.clone();
+        if let BlockKind::Audio { fadein, .. } = &mut next_audio {
+            *fadein = Some("2.0".to_string());
+        }
+        let audio_out = apply_edit_patch(
+            &src,
+            &BlockEditPatch::ReplaceKind {
+                start_line: audio_blk.start_line,
+                end_line: audio_blk.end_line,
+                indent: audio_blk.indent,
+                kind: next_audio,
+            },
+        )
+        .unwrap();
+        assert!(audio_out.contains(r#"    play music "illurock.opus" volume 0.5 fadein 2.0 if_changed"#));
+
+        // call expression stays RawCode
+        let expr_blocks = parse_script("    call expression target_var from _call_expr\n");
+        assert!(matches!(expr_blocks[0].kind, BlockKind::RawCode { .. }));
     }
 }
