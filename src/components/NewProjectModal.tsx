@@ -10,6 +10,7 @@ import {
   validateFolderName,
 } from "../lib/projectHelpers";
 import type { NewProjectOptions } from "../lib/types";
+import { useModalHandoff } from "../lib/useModalHandoff";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
@@ -73,6 +74,8 @@ export function NewProjectModal() {
   const [sdkReady, setSdkReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handoff = useModalHandoff(newProjectOpen);
 
   useFocusTrap(dialogRef, newProjectOpen, {
     initialFocusRef: titleInputRef,
@@ -191,6 +194,7 @@ export function NewProjectModal() {
 
   return (
     <div
+      data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[90] bg-black/45 flex items-center justify-center p-4"
       onClick={() => {
         if (!busy) setNewProjectOpen(false);

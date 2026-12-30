@@ -168,3 +168,210 @@
   animation: none;
   opacity: 1;
 }
+
+/* ============================================================================
+   Bundle 1: Menus, Native Dialogs, Backdrop Modals & Status Notifications
+   ============================================================================ */
+
+/* Standard menus (.ui-menu): opacity + shift down 4px (no scale because MenuButton measures rect) */
+.ui-menu {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--motion-fast) var(--ease-enter),
+    transform var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-menu {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-shift)));
+  }
+}
+
+/* Flipped-up button menu: opacity only (no vertical shift) */
+.ui-menu[data-flipped="1"] {
+  transform: none;
+  transition: opacity var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-menu[data-flipped="1"] {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+/* Context menu: opacity only, quick */
+.ui-menu[data-menu-kind="context"] {
+  transform: none;
+  transition: opacity var(--motion-quick) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-menu[data-menu-kind="context"] {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+/* Native confirmation & draft dialogs: discrete exit fade (content preserved in ref, close() immediate) */
+.draft-dialog {
+  opacity: 0;
+  transition:
+    opacity var(--motion-exit) var(--ease-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.draft-dialog:not([open]),
+.draft-dialog:not([open])::backdrop {
+  pointer-events: none;
+}
+
+.draft-dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity var(--motion-enter) var(--ease-enter),
+    transform var(--motion-enter) var(--ease-enter),
+    overlay var(--motion-enter) allow-discrete,
+    display var(--motion-enter) allow-discrete;
+}
+
+@starting-style {
+  .draft-dialog[open] {
+    opacity: 0;
+    transform: translateY(var(--motion-shift-md)) scale(var(--motion-scale-in));
+  }
+}
+
+.draft-dialog::backdrop {
+  opacity: 0;
+  transition:
+    opacity var(--motion-exit) var(--ease-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.draft-dialog[open]::backdrop {
+  opacity: 1;
+  transition:
+    opacity var(--motion-fast) var(--ease-enter),
+    overlay var(--motion-fast) allow-discrete,
+    display var(--motion-fast) allow-discrete;
+}
+
+@starting-style {
+  .draft-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* GUI dialogs: same open animation, immediate close */
+.gui-dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity var(--motion-enter) var(--ease-enter),
+    transform var(--motion-enter) var(--ease-enter);
+}
+
+@starting-style {
+  .gui-dialog[open] {
+    opacity: 0;
+    transform: translateY(var(--motion-shift-md)) scale(var(--motion-scale-in));
+  }
+}
+
+.gui-dialog[open]::backdrop {
+  opacity: 1;
+  transition: opacity var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .gui-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* Studio backdrop modals: backdrop opacity fast (skipped on handoff), direct .window transform enter (no duplicate opacity) */
+.studio-modal-backdrop:not([data-handoff="1"]):not([data-modal-kind="palette"]) {
+  opacity: 1;
+  transition: opacity var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .studio-modal-backdrop:not([data-handoff="1"]):not([data-modal-kind="palette"]) {
+    opacity: 0;
+  }
+}
+
+.studio-modal-backdrop:not([data-modal-kind="palette"]) > .window {
+  transform: translateY(0) scale(1);
+  transition: transform var(--motion-enter) var(--ease-enter);
+}
+
+@starting-style {
+  .studio-modal-backdrop:not([data-modal-kind="palette"]) > .window {
+    transform: translateY(var(--motion-shift-md)) scale(var(--motion-scale-in));
+  }
+}
+
+/* Command palette: opacity only, quick (skipped on handoff) */
+.studio-modal-backdrop[data-modal-kind="palette"]:not([data-handoff="1"]) {
+  opacity: 1;
+  transition: opacity var(--motion-quick) var(--ease-enter);
+}
+
+@starting-style {
+  .studio-modal-backdrop[data-modal-kind="palette"]:not([data-handoff="1"]) {
+    opacity: 0;
+  }
+}
+
+/* Status bar notification accent stripe */
+.ui-status-notice {
+  position: relative;
+}
+
+.ui-status-notice[data-notice-accent="1"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background-color: var(--ui-accent);
+  pointer-events: none;
+  opacity: 0;
+  animation: renpy-notice-accent var(--motion-mark) var(--ease-enter);
+}
+
+@keyframes renpy-notice-accent {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+:root:root[data-motion="reduced"] .ui-status-notice[data-notice-accent="1"]::before,
+:root:root[data-motion="off"] .ui-status-notice[data-notice-accent="1"]::before {
+  animation: none;
+  opacity: 1;
+}
+
+/* Status bar error/warning & running badges: initial mount only */
+.ui-status-badge {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--motion-enter) var(--ease-enter),
+    transform var(--motion-enter) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-status-badge {
+    opacity: 0;
+    transform: scale(var(--motion-badge-scale));
+  }
+}

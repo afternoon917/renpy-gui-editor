@@ -137,6 +137,7 @@ interface EditorState {
   timelineFilter: TimelineFilter;
   autoPlaying: boolean;
   statusMessage: string | null;
+  statusSeq: number;
 
   settings: EditorSettings;
   running: boolean;
@@ -347,7 +348,30 @@ function projectResetFields(idx: ProjectIndex, statusMessage: string): Partial<E
   };
 }
 
-export const useEditorStore = create<EditorState>((set, get) => ({
+export const useEditorStore = create<EditorState>((rawSet, get) => {
+  const set = ((partial: unknown, replace?: boolean) => {
+    if (replace) {
+      rawSet(partial as EditorState, true);
+      return;
+    }
+    rawSet((state) => {
+      const next =
+        typeof partial === "function"
+          ? (partial as (s: EditorState) => Partial<EditorState> | EditorState)(state)
+          : (partial as Partial<EditorState>);
+      if (
+        next &&
+        typeof next === "object" &&
+        "statusMessage" in next &&
+        typeof next.statusMessage === "string"
+      ) {
+        return { ...next, statusSeq: state.statusSeq + 1 };
+      }
+      return next;
+    });
+  }) as typeof rawSet;
+
+  return {
   projectIndex: null,
   allScriptContents: {},
   activeFile: null,
@@ -397,6 +421,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   timelineFilter: "all",
   autoPlaying: false,
   statusMessage: null,
+  statusSeq: 0,
 
   settings: {
     engine_mode: "rust_loader",
@@ -2028,4 +2053,5 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return null;
     }
   },
-}));
+};
+});

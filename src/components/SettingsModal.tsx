@@ -24,6 +24,7 @@ import {
   type ThemeColorMode,
 } from "../lib/themes";
 import { formatScalePct, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS } from "../lib/uiScale";
+import { useModalHandoff } from "../lib/useModalHandoff";
 import { type SettingsTab, useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -132,6 +133,8 @@ export function SettingsModal() {
   const initialFocusTargetRef = useRef<HTMLElement | null>(null);
   initialFocusTargetRef.current = tabRefs.current[effectiveTab];
 
+  const handoff = useModalHandoff(settingsOpen);
+
   useFocusTrap(dialogRef, settingsOpen, {
     initialFocusRef: initialFocusTargetRef,
     restoreFocus: true,
@@ -210,6 +213,7 @@ export function SettingsModal() {
 
   return (
     <div
+      data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[85] bg-black/45 flex items-center justify-center p-4"
       onClick={() => setSettingsOpen(false)}
     >

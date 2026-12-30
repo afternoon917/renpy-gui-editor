@@ -13,6 +13,7 @@ import type {
   SdkExportCapabilities,
   ZipExportResult,
 } from "../lib/types";
+import { useModalHandoff } from "../lib/useModalHandoff";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { saveDraft, useBench } from "../store/workbench";
@@ -85,6 +86,8 @@ export function ExportGameModal() {
 
   const initialFocusTargetRef = useRef<HTMLElement | null>(null);
   initialFocusTargetRef.current = tabRefs.current[exportModalTab];
+
+  const handoff = useModalHandoff(exportModalOpen);
 
   useFocusTrap(dialogRef, exportModalOpen, {
     initialFocusRef: initialFocusTargetRef,
@@ -304,6 +307,7 @@ export function ExportGameModal() {
 
   return (
     <div
+      data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[90] bg-black/45 flex items-center justify-center p-4"
       onClick={() => {
         if (!exportRunning && !zipBusy) setExportModalOpen(false);

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing, useFocusTrap } from "../lib/a11y";
 import { assetUrl } from "../lib/api";
+import { useModalHandoff } from "../lib/useModalHandoff";
 import { useEditorStore } from "../store/editorStore";
 import { SilkIcon } from "./SilkIcon";
 import { SectionCard } from "./ui/SectionCard";
@@ -43,6 +44,8 @@ export function ImageLightboxModal() {
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
   }, [lightboxImage?.rel_path]);
+
+  const handoff = useModalHandoff(Boolean(lightboxImage));
 
   useFocusTrap(dialogRef, Boolean(lightboxImage), {
     initialFocusRef: closeBtnRef,
@@ -122,6 +125,7 @@ export function ImageLightboxModal() {
 
   return (
     <div
+      data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[85] bg-black/45 flex items-center justify-center p-4"
       onClick={closeImageLightbox}
     >

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, useFocusTrap } from "../lib/a11y";
 import * as api from "../lib/api";
 import { buildCommandRegistry, parsePaletteQuery, scoreMatch } from "../lib/commands";
+import { useModalHandoff } from "../lib/useModalHandoff";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -37,6 +38,7 @@ export function CommandPalette() {
   const restoreFocusRef = useRef(true);
 
   const open = paletteMode !== null;
+  const handoff = useModalHandoff(open);
 
   useEffect(() => {
     if (!open) return;
@@ -318,6 +320,8 @@ export function CommandPalette() {
 
   return (
     <div
+      data-handoff={handoff ? "1" : undefined}
+      data-modal-kind="palette"
       className="studio-modal-backdrop z-[90] bg-black/35 flex items-start justify-center pt-[calc(10dvh/var(--ui-css-zoom,1))] px-4"
       onClick={closePalette}
     >

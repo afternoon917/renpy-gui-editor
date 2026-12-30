@@ -7,6 +7,11 @@ import {
 
 export function ConfirmDialog() {
   const request = useConfirmDialogStore((s) => s.request);
+  const lastRequestRef = useRef(request);
+  if (request) {
+    lastRequestRef.current = request;
+  }
+  const shown = request ?? lastRequestRef.current;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
   const primaryBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -65,19 +70,19 @@ export function ConfirmDialog() {
         }
       }}
     >
-      {request && (
+      {shown && (
         <div className="min-w-[min(360px,80vw)] max-w-[min(460px,90vw)]">
           <h2 id={titleId} className="text-[13px] font-bold text-[var(--ui-text)]">
-            {request.title}
+            {shown.title}
           </h2>
           <p
             id={descId}
             className="my-3 text-[12px] leading-relaxed text-[var(--ui-text)] whitespace-pre-line"
           >
-            {request.message}
+            {shown.message}
           </p>
           <div className="flex flex-wrap justify-end gap-2">
-            {request.mode === "unsaved" && (
+            {shown.mode === "unsaved" && (
               <>
                 <button
                   ref={cancelBtnRef}
@@ -85,21 +90,21 @@ export function ConfirmDialog() {
                   className="win98-btn-compact"
                   onClick={() => settle("cancel")}
                 >
-                  {request.cancelLabel ?? "취소"}
+                  {shown.cancelLabel ?? "취소"}
                 </button>
                 <button
                   type="button"
                   className="win98-btn-compact"
                   onClick={() => settle("discard")}
                 >
-                  {request.discardLabel ?? "버리기"}
+                  {shown.discardLabel ?? "버리기"}
                 </button>
                 <button
                   ref={primaryBtnRef}
                   type="button"
-                  className={`win98-btn-compact ${request.danger ? "" : "win98-btn-primary"}`}
+                  className={`win98-btn-compact ${shown.danger ? "" : "win98-btn-primary"}`}
                   style={
-                    request.danger
+                    shown.danger
                       ? {
                           color: "var(--ui-danger)",
                           borderColor: "var(--ui-danger)",
@@ -109,11 +114,11 @@ export function ConfirmDialog() {
                   }
                   onClick={() => settle("save")}
                 >
-                  {request.saveLabel ?? "저장 후 계속"}
+                  {shown.saveLabel ?? "저장 후 계속"}
                 </button>
               </>
             )}
-            {request.mode === "confirm" && (
+            {shown.mode === "confirm" && (
               <>
                 <button
                   ref={cancelBtnRef}
@@ -121,14 +126,14 @@ export function ConfirmDialog() {
                   className="win98-btn-compact"
                   onClick={() => settle(false)}
                 >
-                  {request.cancelLabel ?? "취소"}
+                  {shown.cancelLabel ?? "취소"}
                 </button>
                 <button
                   ref={primaryBtnRef}
                   type="button"
-                  className={`win98-btn-compact ${request.danger ? "" : "win98-btn-primary"}`}
+                  className={`win98-btn-compact ${shown.danger ? "" : "win98-btn-primary"}`}
                   style={
-                    request.danger
+                    shown.danger
                       ? {
                           color: "var(--ui-danger)",
                           borderColor: "var(--ui-danger)",
@@ -138,18 +143,18 @@ export function ConfirmDialog() {
                   }
                   onClick={() => settle(true)}
                 >
-                  {request.confirmLabel ?? "확인"}
+                  {shown.confirmLabel ?? "확인"}
                 </button>
               </>
             )}
-            {request.mode === "alert" && (
+            {shown.mode === "alert" && (
               <button
                 ref={primaryBtnRef}
                 type="button"
                 className="win98-btn-compact win98-btn-primary"
                 onClick={() => settle(undefined)}
               >
-                {request.confirmLabel ?? "확인"}
+                {shown.confirmLabel ?? "확인"}
               </button>
             )}
           </div>
