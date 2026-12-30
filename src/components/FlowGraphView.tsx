@@ -116,6 +116,7 @@ function FlowGraphInner() {
   const { fitView, setCenter, zoomTo, getViewport, setViewport } = useReactFlow();
   const project = projectIndex?.root_path ?? "";
   const prevProjectRef = useRef(project);
+  const graphRootRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const zoomTargetRef = useRef<{ zoom: number; at: number } | null>(null);
   const prevRfNodesRef = useRef<Map<string, { base: Node<FlowNodeData>; selected: boolean; cls: string; out: Node<FlowNodeData> }>>(new Map());
@@ -297,6 +298,7 @@ function FlowGraphInner() {
   }, [edges, selectedEdgeId, focusedEdgeId, hoveredEdgeId, selected]);
 
   const center = (id: string) => {
+    zoomTargetRef.current = null;
     setSelection(id);
     setSelectedEdgeId(null);
     setFocusedEdgeId(null);
@@ -326,13 +328,18 @@ function FlowGraphInner() {
     });
   };
 
+  const fitCamera = () => {
+    zoomTargetRef.current = null;
+    void fitView({ duration: motionMs("camera") });
+  };
+
   const stepZoom = (factor: number) => {
     const now = Date.now();
     const base =
       zoomTargetRef.current && now - zoomTargetRef.current.at < 300
         ? zoomTargetRef.current.zoom
         : getViewport().zoom;
-    const next = Math.min(2, Math.max(0.2, base * factor));
+    const next = Math.min(2, Math.max(0.5, base * factor));
     zoomTargetRef.current = { zoom: next, at: now };
     void zoomTo(next, { duration: motionMs("fast") });
   };
@@ -357,7 +364,7 @@ function FlowGraphInner() {
   }, [graph, fitView]);
 
   useEffect(() => {
-    const ids = new Set(nodes.map((n) => n.id));
+    const ids = new Set(nodes.filter((n) => !n.data.is_ending).map((n) => n.id));
     const prev = prevNodeIdsRef.current;
     prevNodeIdsRef.current = { project, ids };
     if (!prev || prev.project !== project || prev.ids.size === 0) return;
@@ -437,7 +444,7 @@ function FlowGraphInner() {
     }
     if (e.key.toLowerCase() === "f" || e.key === "0") {
       e.preventDefault();
-      void fitView({ duration: motionMs("camera") });
+      fitCamera();
     } else if (e.key === "+" || e.key === "=") {
       e.preventDefault();
       stepZoom(1.2);
@@ -452,6 +459,7 @@ function FlowGraphInner() {
 
   return (
     <div
+      ref={graphRootRef}
       tabIndex={0}
       data-pane-region="graph"
       data-pane-focus
@@ -467,11 +475,11 @@ function FlowGraphInner() {
           </span>
           <span className="ui-muted shrink-0">노드 {graph?.nodes.length ?? 0} · 연결 {graph?.edges.length ?? 0}</span>
           <span className="hidden md:inline-flex items-center gap-2 text-[10px]">
-            <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#67c8ff" : "#000080" }} />jump</span>
-            <span><i className="w-3 h-0.5 border-t-2 border-dashed inline-block align-middle mr-0.5" style={{ borderColor: isDark ? "#5eead4" : "#008080" }} />call</span>
-            <span><i className="w-3 h-0.5 border-t-2 border-dashed inline-block align-middle mr-0.5" style={{ borderColor: isDark ? "#fbbf24" : "#b05000" }} />menu</span>
-            <span><i className="w-3 h-0.5 border-t-2 border-dashed inline-block align-middle mr-0.5" style={{ borderColor: isDark ? "#94a3b8" : "#64748b" }} />종료</span>
-            <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#f87171" : "#c00000" }} />깨진 점프</span>
+            <span><i className="w-6 h-0.5 inline-block align-middle mr-1" style={{ backgroundColor: isDark ? "#67c8ff" : "#000080" }} />jump</span>
+            <span><i className="w-6 h-0.5 border-t-2 border-dashed inline-block align-middle mr-1" style={{ borderColor: isDark ? "#5eead4" : "#008080" }} />call</span>
+            <span><i className="w-6 h-0.5 border-t-2 border-dashed inline-block align-middle mr-1" style={{ borderColor: isDark ? "#fbbf24" : "#b05000" }} />menu</span>
+            <span><i className="w-6 h-0.5 border-t-2 border-dashed inline-block align-middle mr-1" style={{ borderColor: isDark ? "#94a3b8" : "#64748b" }} />종료</span>
+            <span><i className="w-6 h-0.5 inline-block align-middle mr-1" style={{ backgroundColor: isDark ? "#f87171" : "#c00000" }} />깨진 점프</span>
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -487,7 +495,7 @@ function FlowGraphInner() {
           <button type="button" className="win98-btn-compact" title="축소" onClick={() => stepZoom(1 / 1.2)}>−</button>
           <ZoomPercentBadge />
           <button type="button" className="win98-btn-compact" title="확대" onClick={() => stepZoom(1.2)}>+</button>
-          <button type="button" className="win98-btn-compact" onClick={() => void fitView({ duration: motionMs("camera") })}>
+          <button type="button" className="win98-btn-compact" onClick={fitCamera}>
             맞춤 (F)
           </button>
           <button type="button" className="win98-btn-compact" onClick={() => void refreshGraph()}>
@@ -543,6 +551,9 @@ function FlowGraphInner() {
           nodeTypes={nodeTypes}
           fitView={!initial}
           defaultViewport={initial}
+          onMoveStart={(event) => {
+            if (event) zoomTargetRef.current = null;
+          }}
           onMoveEnd={(_, v) => viewports.set(project, v)}
           zoomOnDoubleClick={false}
           colorMode={isDark ? "dark" : "light"}
@@ -599,7 +610,7 @@ function FlowGraphInner() {
                   },
                 },
                 { type: "separator" },
-                { id: "fn-fit", label: "화면 맞춤", shortcut: "F", icon: "zoom", onSelect: () => void fitView({ duration: motionMs("camera") }) },
+                { id: "fn-fit", label: "화면 맞춤", shortcut: "F", icon: "zoom", onSelect: fitCamera },
                 { id: "fn-refresh", label: "그래프 새로고침", shortcut: "R", icon: "arrow_refresh", onSelect: () => void refreshGraph() },
               ],
             });
@@ -611,7 +622,7 @@ function FlowGraphInner() {
               y: e.clientY,
               label: "분기 메뉴",
               items: [
-                { id: "fg-fit", label: "화면에 맞추기", shortcut: "F", icon: "zoom", onSelect: () => void fitView({ duration: motionMs("camera") }) },
+                { id: "fg-fit", label: "화면에 맞추기", shortcut: "F", icon: "zoom", onSelect: fitCamera },
                 { id: "fg-zin", label: "확대", shortcut: "+", icon: "zoom_in", onSelect: () => stepZoom(1.2) },
                 { id: "fg-zout", label: "축소", shortcut: "-", icon: "zoom_out", onSelect: () => stepZoom(1 / 1.2) },
                 { id: "fg-refresh", label: "새로고침", shortcut: "R", icon: "arrow_refresh", onSelect: () => void refreshGraph() },
@@ -687,7 +698,9 @@ function FlowGraphInner() {
                     className="win98-btn-compact !min-h-[20px] !min-w-[20px] !px-1 text-[10px] shrink-0"
                     onClick={() => {
                       setSelectedEdgeId(null);
+                      setFocusedEdgeId(null);
                       setHoveredEdgeId(null);
+                      graphRootRef.current?.focus({ preventScroll: true });
                     }}
                   >
                     ×
