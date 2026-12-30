@@ -25,6 +25,9 @@ export interface DockController<P extends string> {
   allPanes: readonly P[];
   meta: Record<P, DockPaneMeta<P>>;
   mimeType: string;
+  activePresetId: string | null;
+  uiScale: number;
+  lastMovedPane: { pane: P; token: number } | null;
   movePane: (source: P, target: P, zone: DockDropZone) => void;
   detachTab: (pane: P, direction?: "right" | "bottom") => void;
   closePane: (pane: P) => void;
@@ -248,6 +251,7 @@ export function GenericPaneFrame<P extends string>({
     <section
       id={`pane-${paneId}`}
       data-pane-region={paneId}
+      data-dock-pane={paneId}
       aria-label={meta.title}
       onPointerDownCapture={activateAndFocusIfNeeded}
       onFocusCapture={() => controller.setActivePane(paneId)}
@@ -346,6 +350,9 @@ export function GenericPaneFrame<P extends string>({
 export function useScenarioDockController(): DockController<DockPaneId> {
   const tree = useLayoutStore((s) => s.dockTree);
   const maximizedPane = useLayoutStore((s) => s.maximizedPane);
+  const activePresetId = useLayoutStore((s) => s.activePresetId);
+  const uiScale = useLayoutStore((s) => s.uiScale);
+  const lastMovedPane = useLayoutStore((s) => s.lastMovedPane);
   const movePane = useLayoutStore((s) => s.moveDockPane);
   const detachTab = useLayoutStore((s) => s.detachDockTab);
   const closePane = useLayoutStore((s) => s.closePane);
@@ -366,6 +373,9 @@ export function useScenarioDockController(): DockController<DockPaneId> {
     allPanes: ALL_DOCK_PANES,
     meta: PANE_META,
     mimeType: RENPY_DOCK_PANE_MIME,
+    activePresetId,
+    uiScale,
+    lastMovedPane,
     movePane,
     detachTab,
     closePane,

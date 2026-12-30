@@ -3,13 +3,20 @@ import { useEditorStore } from "../store/editorStore";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
 
 /** Hold navigation while the inspector owns an uncommitted edit. */
-export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: boolean) {
+export function useDraftGuard(
+  panel: RefObject<HTMLDivElement | null>,
+  dirty: boolean,
+  onAsk?: () => void,
+) {
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef<(() => void) | null>(null);
   const pendingKind = useRef<"save" | "other" | null>(null);
+  const onAskRef = useRef(onAsk);
+  onAskRef.current = onAsk;
 
   function ask(resume: () => void, kind: "save" | "other" = "other") {
     if (!dialog.current || dialog.current.open) return;
+    onAskRef.current?.();
     pending.current = resume;
     pendingKind.current = kind;
     dialog.current.showModal();

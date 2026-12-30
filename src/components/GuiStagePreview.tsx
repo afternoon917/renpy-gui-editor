@@ -917,7 +917,7 @@ export function GuiStagePreview({
                             scale,
                           ),
                         }}
-                        className="relative cursor-pointer transition-transform"
+                        className="relative cursor-pointer"
                         title="선택지 편집"
                       >
                         {label}

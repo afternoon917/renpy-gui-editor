@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   type Viewport,
@@ -9,6 +9,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useStore,
   type Edge,
   type Node,
   type NodeProps,
@@ -16,8 +17,10 @@ import {
 import "@xyflow/react/dist/style.css";
 import dagre from "@dagrejs/dagre";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
+import { motionMs, playArrival, playMotion } from "../lib/motion";
 import { getThemeMeta } from "../lib/themes";
 import type { FlowNode } from "../lib/types";
+import { getCssZoomFactor } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
@@ -33,7 +36,7 @@ type FlowEdgeData = {
   broken: boolean;
 };
 
-function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
+const LabelNode = memo(function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
   if (data.is_ending) {
     return (
       <div
@@ -96,6 +99,11 @@ function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
       <Handle type="source" position={Position.Bottom} className="!bg-[var(--ui-success)] !w-2 !h-2 !border-[var(--ui-surface)]" />
     </div>
   );
+});
+
+function ZoomPercentBadge() {
+  const pct = useStore((s) => Math.round(s.transform[2] * 100));
+  return <span className="w-10 text-center tabular-nums">{pct}%</span>;
 }
 
 const nodeTypes = { labelNode: LabelNode };
@@ -105,11 +113,16 @@ const viewports = new Map<string, Viewport>();
 function FlowGraphInner() {
   const { graph, activeFile, cursorLine, projectIndex, uiTheme, openFile, refreshGraph, setWorkspace, setStatus } = useEditorStore();
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
-  const { fitView, zoomIn, zoomOut, setViewport } = useReactFlow();
+  const { fitView, setCenter, zoomTo, getViewport, setViewport } = useReactFlow();
   const project = projectIndex?.root_path ?? "";
   const prevProjectRef = useRef(project);
+  const graphRootRef = useRef<HTMLDivElement | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const zoomTargetRef = useRef<{ zoom: number; at: number } | null>(null);
+  const prevRfNodesRef = useRef<Map<string, { base: Node<FlowNodeData>; selected: boolean; cls: string; out: Node<FlowNodeData> }>>(new Map());
+  const prevRfEdgesRef = useRef<Map<string, { base: Edge<FlowEdgeData>; cls: string; out: Edge<FlowEdgeData> }>>(new Map());
+  const prevNodeIdsRef = useRef<{ project: string; ids: Set<string> } | null>(null);
   const [initial] = useState(() => viewports.get(project));
-  const [scale, setScale] = useState(initial?.zoom ?? 1);
   const [selection, setSelection] = useState<string>();
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [focusedEdgeId, setFocusedEdgeId] = useState<string | null>(null);
@@ -119,6 +132,8 @@ function FlowGraphInner() {
   useEffect(() => {
     if (prevProjectRef.current === project) return;
     prevProjectRef.current = project;
+    zoomTargetRef.current = null;
+    prevNodeIdsRef.current = null;
     setSelection(undefined);
     setSelectedEdgeId(null);
     setFocusedEdgeId(null);
@@ -126,20 +141,14 @@ function FlowGraphInner() {
     setQuery("");
     const saved = viewports.get(project);
     if (saved) {
-      setScale(saved.zoom);
-      void setViewport(saved);
+      void setViewport(saved, { duration: 0 });
     } else {
-      setScale(1);
-      void fitView({ duration: 200 });
+      void fitView({ duration: 0 });
     }
   }, [project, fitView, setViewport]);
   const current = graph?.nodes.filter(n => n.file === activeFile && n.line <= cursorLine && !n.missing && !n.is_ending)
     .sort((a,b) => b.line - a.line)[0]?.id;
   const selected = selection ?? current;
-  const center = (id: string) => {
-    setSelection(id);
-    void fitView({ nodes: [{ id }], maxZoom: 1.4, duration: 200 });
-  };
   const themeMeta = getThemeMeta(uiTheme);
   const isDark = themeMeta.isDark;
 
@@ -165,6 +174,7 @@ function FlowGraphInner() {
         type: "labelNode",
         width: w,
         height: h,
+        measured: { width: w, height: h },
         position: { x: (pos?.x ?? 0) - w / 2, y: (pos?.y ?? 0) - h / 2 },
         data: n as FlowNodeData,
       };
@@ -222,11 +232,10 @@ function FlowGraphInner() {
         labelShowBg: true,
         labelBgPadding: [6, 3],
         labelBgBorderRadius: 4,
-        animated: e.kind === "menu",
         style: {
           stroke,
-          strokeWidth: 2,
-          strokeDasharray: e.kind === "call" ? "5 4" : e.kind === "return" ? "4 3" : undefined,
+          strokeDasharray:
+            e.kind === "menu" ? "6 3" : e.kind === "call" ? "5 4" : e.kind === "return" ? "4 3" : undefined,
         },
         labelStyle: { fill: "var(--ui-text)", fontSize: 10.5, fontWeight: 600 },
         labelBgStyle: {
@@ -245,27 +254,95 @@ function FlowGraphInner() {
     return { nodes: rfNodes, edges: rfEdges };
   }, [graph, isDark]);
 
-  const rfNodes = useMemo(
-    () =>
-      nodes.map((n) => ({
-        ...n,
-        selected: selected === n.id,
-        className: current === n.id ? "editing-label" : "",
-      })),
-    [nodes, selected, current],
-  );
-  const rfEdges = useMemo(
-    () =>
-      edges.map((edge) => {
-        const emphasize =
-          edge.id === selectedEdgeId ||
-          edge.id === focusedEdgeId ||
-          edge.id === hoveredEdgeId ||
-          (selected && [edge.source, edge.target].includes(selected));
-        return emphasize ? { ...edge, style: { ...edge.style, strokeWidth: 4 } } : edge;
-      }),
-    [edges, selectedEdgeId, focusedEdgeId, hoveredEdgeId, selected],
-  );
+  const rfNodes = useMemo(() => {
+    const prev = prevRfNodesRef.current;
+    const nextMap = new Map<string, { base: Node<FlowNodeData>; selected: boolean; cls: string; out: Node<FlowNodeData> }>();
+    const list = nodes.map((n) => {
+      const isSel = selected === n.id;
+      const cls = current === n.id ? "editing-label" : "";
+      const cached = prev.get(n.id);
+      if (cached && cached.base === n && cached.selected === isSel && cached.cls === cls) {
+        nextMap.set(n.id, cached);
+        return cached.out;
+      }
+      const out: Node<FlowNodeData> = { ...n, selected: isSel, className: cls };
+      nextMap.set(n.id, { base: n, selected: isSel, cls, out });
+      return out;
+    });
+    prevRfNodesRef.current = nextMap;
+    return list;
+  }, [nodes, selected, current]);
+
+  const rfEdges = useMemo(() => {
+    const prev = prevRfEdgesRef.current;
+    const nextMap = new Map<string, { base: Edge<FlowEdgeData>; cls: string; out: Edge<FlowEdgeData> }>();
+    const list = edges.map((edge) => {
+      const emphasize = Boolean(
+        edge.id === selectedEdgeId ||
+        edge.id === focusedEdgeId ||
+        edge.id === hoveredEdgeId ||
+        (selected && (edge.source === selected || edge.target === selected)),
+      );
+      const cls = emphasize ? "is-emphasized" : "";
+      const cached = prev.get(edge.id);
+      if (cached && cached.base === edge && cached.cls === cls) {
+        nextMap.set(edge.id, cached);
+        return cached.out;
+      }
+      const out: Edge<FlowEdgeData> = { ...edge, className: cls };
+      nextMap.set(edge.id, { base: edge, cls, out });
+      return out;
+    });
+    prevRfEdgesRef.current = nextMap;
+    return list;
+  }, [edges, selectedEdgeId, focusedEdgeId, hoveredEdgeId, selected]);
+
+  const center = (id: string) => {
+    zoomTargetRef.current = null;
+    setSelection(id);
+    setSelectedEdgeId(null);
+    setFocusedEdgeId(null);
+    const node = nodes.find((n) => n.id === id);
+    if (!node) return;
+    const w = node.width ?? (node.data.is_ending ? 200 : 220);
+    const h = node.height ?? (node.data.is_ending ? 74 : 104);
+    const cx = node.position.x + w / 2;
+    const cy = node.position.y + h / 2;
+    const vp = getViewport();
+    const z = getCssZoomFactor();
+    const wrapRect = canvasWrapRef.current?.getBoundingClientRect();
+    const vw = (wrapRect?.width ?? window.innerWidth) / z;
+    const vh = (wrapRect?.height ?? window.innerHeight) / z;
+    const curCx = (vw / 2 - vp.x) / Math.max(0.01, vp.zoom);
+    const curCy = (vh / 2 - vp.y) / Math.max(0.01, vp.zoom);
+    const distPx = Math.hypot((cx - curCx) * vp.zoom, (cy - curCy) * vp.zoom);
+    const diag = Math.hypot(vw, vh);
+    const zoom = vp.zoom >= 0.8 && vp.zoom <= 1.4 ? vp.zoom : Math.min(1.4, Math.max(0.8, vp.zoom));
+    const duration = distPx > diag * 1.5 ? 0 : motionMs("camera");
+    void setCenter(cx, cy, { zoom, duration, interpolate: "linear" });
+    window.requestAnimationFrame(() => {
+      const nodeEl = canvasWrapRef.current?.querySelector<HTMLElement>(
+        `.react-flow__node[data-id="${CSS.escape(id)}"]`,
+      );
+      playArrival(nodeEl, "outline");
+    });
+  };
+
+  const fitCamera = () => {
+    zoomTargetRef.current = null;
+    void fitView({ duration: motionMs("camera") });
+  };
+
+  const stepZoom = (factor: number) => {
+    const now = Date.now();
+    const base =
+      zoomTargetRef.current && now - zoomTargetRef.current.at < 300
+        ? zoomTargetRef.current.zoom
+        : getViewport().zoom;
+    const next = Math.min(2, Math.max(0.5, base * factor));
+    zoomTargetRef.current = { zoom: next, at: now };
+    void zoomTo(next, { duration: motionMs("fast") });
+  };
 
   const activeEdge = edges.find((e) => e.id === (selectedEdgeId ?? focusedEdgeId ?? hoveredEdgeId)) ?? null;
   const activeNode =
@@ -281,10 +358,31 @@ function FlowGraphInner() {
   useEffect(() => {
     if (!graph || !prevProjectRef.current) return;
     if (!viewports.has(prevProjectRef.current)) {
-      const id = window.requestAnimationFrame(() => void fitView({ duration: 150 }));
+      const id = window.requestAnimationFrame(() => void fitView({ duration: 0 }));
       return () => window.cancelAnimationFrame(id);
     }
   }, [graph, fitView]);
+
+  useEffect(() => {
+    const ids = new Set(nodes.filter((n) => !n.data.is_ending).map((n) => n.id));
+    const prev = prevNodeIdsRef.current;
+    prevNodeIdsRef.current = { project, ids };
+    if (!prev || prev.project !== project || prev.ids.size === 0) return;
+    const added: string[] = [];
+    for (const id of ids) {
+      if (!prev.ids.has(id)) added.push(id);
+    }
+    if (added.length < 1 || added.length > 20) return;
+    const raf = window.requestAnimationFrame(() => {
+      for (const id of added) {
+        const card = canvasWrapRef.current?.querySelector<HTMLElement>(
+          `.react-flow__node[data-id="${CSS.escape(id)}"] > .window`,
+        );
+        playMotion(card, [{ opacity: 0 }, { opacity: 1 }], "enter");
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [nodes, project]);
 
   const matches = nodes.filter(n => n.data.label_name.toLowerCase().includes(query.trim().toLowerCase()));
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -305,7 +403,7 @@ function FlowGraphInner() {
         } else {
           const selEdge = edges.find((ed) => ed.id === edgeId);
           if (selEdge?.data?.file && selEdge.data.line) {
-            void openFile(selEdge.data.file, selEdge.data.line);
+            void openFile(selEdge.data.file, selEdge.data.line, false, { arrival: true });
           }
         }
         return;
@@ -323,7 +421,7 @@ function FlowGraphInner() {
         } else {
           const nd = graph?.nodes.find((n) => n.id === nodeId);
           if (nd && !nd.missing) {
-            void openFile(nd.file, nd.line);
+            void openFile(nd.file, nd.line, false, { arrival: true });
           }
         }
         return;
@@ -340,19 +438,19 @@ function FlowGraphInner() {
       const selEdge = edges.find((ed) => ed.id === selectedEdgeId);
       if (selEdge?.data?.file && selEdge.data.line) {
         e.preventDefault();
-        void openFile(selEdge.data.file, selEdge.data.line);
+        void openFile(selEdge.data.file, selEdge.data.line, false, { arrival: true });
         return;
       }
     }
     if (e.key.toLowerCase() === "f" || e.key === "0") {
       e.preventDefault();
-      void fitView({ duration: 200 });
+      fitCamera();
     } else if (e.key === "+" || e.key === "=") {
       e.preventDefault();
-      void zoomIn();
+      stepZoom(1.2);
     } else if (e.key === "-") {
       e.preventDefault();
-      void zoomOut();
+      stepZoom(1 / 1.2);
     } else if (e.key.toLowerCase() === "r") {
       e.preventDefault();
       void refreshGraph();
@@ -361,6 +459,7 @@ function FlowGraphInner() {
 
   return (
     <div
+      ref={graphRootRef}
       tabIndex={0}
       data-pane-region="graph"
       data-pane-focus
@@ -376,11 +475,11 @@ function FlowGraphInner() {
           </span>
           <span className="ui-muted shrink-0">노드 {graph?.nodes.length ?? 0} · 연결 {graph?.edges.length ?? 0}</span>
           <span className="hidden md:inline-flex items-center gap-2 text-[10px]">
-            <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#67c8ff" : "#000080" }} />jump</span>
-            <span><i className="w-3 h-0.5 border-t-2 border-dashed inline-block align-middle mr-0.5" style={{ borderColor: isDark ? "#5eead4" : "#008080" }} />call</span>
-            <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#fbbf24" : "#b05000" }} />menu</span>
-            <span><i className="w-3 h-0.5 border-t-2 border-dashed inline-block align-middle mr-0.5" style={{ borderColor: isDark ? "#94a3b8" : "#64748b" }} />종료</span>
-            <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#f87171" : "#c00000" }} />깨진 점프</span>
+            <span><i className="w-6 h-0.5 inline-block align-middle mr-1" style={{ backgroundColor: isDark ? "#67c8ff" : "#000080" }} />jump</span>
+            <span><i className="w-6 h-0.5 border-t-2 border-dashed inline-block align-middle mr-1" style={{ borderColor: isDark ? "#5eead4" : "#008080" }} />call</span>
+            <span><i className="w-6 h-0.5 border-t-2 border-dashed inline-block align-middle mr-1" style={{ borderColor: isDark ? "#fbbf24" : "#b05000" }} />menu</span>
+            <span><i className="w-6 h-0.5 border-t-2 border-dashed inline-block align-middle mr-1" style={{ borderColor: isDark ? "#94a3b8" : "#64748b" }} />종료</span>
+            <span><i className="w-6 h-0.5 inline-block align-middle mr-1" style={{ backgroundColor: isDark ? "#f87171" : "#c00000" }} />깨진 점프</span>
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -393,10 +492,10 @@ function FlowGraphInner() {
             }} />
           {query && <span role="status">{matches.length}건</span>}
           <button type="button" className="win98-btn-compact" disabled={!current} onClick={() => current && center(current)}>현재 라벨</button>
-          <button type="button" className="win98-btn-compact" title="축소" onClick={() => void zoomOut()}>−</button>
-          <span className="w-10 text-center">{Math.round(scale*100)}%</span>
-          <button type="button" className="win98-btn-compact" title="확대" onClick={() => void zoomIn()}>+</button>
-          <button type="button" className="win98-btn-compact" onClick={() => void fitView({ duration: 200 })}>
+          <button type="button" className="win98-btn-compact" title="축소" onClick={() => stepZoom(1 / 1.2)}>−</button>
+          <ZoomPercentBadge />
+          <button type="button" className="win98-btn-compact" title="확대" onClick={() => stepZoom(1.2)}>+</button>
+          <button type="button" className="win98-btn-compact" onClick={fitCamera}>
             맞춤 (F)
           </button>
           <button type="button" className="win98-btn-compact" onClick={() => void refreshGraph()}>
@@ -410,7 +509,7 @@ function FlowGraphInner() {
           <SilkIcon name="error" size={14} />
           <b className="text-[var(--ui-danger)]">경고 {graph.warnings.length}건:</b>
           {graph.warnings.map((w, i) => (
-            <button key={i} type="button" className="win98-btn-compact !min-h-[19px] text-[10px]" onClick={() => void openFile(w.file, w.line)}>
+            <button key={i} type="button" className="win98-btn-compact !min-h-[19px] text-[10px]" onClick={() => void openFile(w.file, w.line, false, { arrival: true })}>
               {w.message} ({w.file}:L{w.line})
             </button>
           ))}
@@ -418,6 +517,7 @@ function FlowGraphInner() {
       )}
 
       <div
+        ref={canvasWrapRef}
         className="relative win98-inset flex-1 min-h-0"
         style={{ backgroundColor: "var(--ui-graph-bg)" }}
         onFocusCapture={(e) => {
@@ -437,9 +537,9 @@ function FlowGraphInner() {
           if (
             !next ||
             (!next.closest('[data-pane-region="graph"]') &&
-              !next.closest('[aria-label="선택된 연결 상세"]')) ||
+              !next.closest("[data-graph-detail]")) ||
             (!next.closest(".react-flow__edge[data-id]") &&
-              !next.closest('[aria-label="선택된 연결 상세"]'))
+              !next.closest("[data-graph-detail]"))
           ) {
             setFocusedEdgeId(null);
           }
@@ -451,7 +551,9 @@ function FlowGraphInner() {
           nodeTypes={nodeTypes}
           fitView={!initial}
           defaultViewport={initial}
-          onMove={(_, v) => setScale(v.zoom)}
+          onMoveStart={(event) => {
+            if (event) zoomTargetRef.current = null;
+          }}
           onMoveEnd={(_, v) => viewports.set(project, v)}
           zoomOnDoubleClick={false}
           colorMode={isDark ? "dark" : "light"}
@@ -467,7 +569,7 @@ function FlowGraphInner() {
             setFocusedEdgeId(null);
           }}
           onNodeDoubleClick={(_e, node) => {
-            if (!node.data.missing) void openFile(node.data.file, node.data.line);
+            if (!node.data.missing) void openFile(node.data.file, node.data.line, false, { arrival: true });
           }}
           onEdgeClick={(_e, edge) => {
             setSelectedEdgeId(edge.id);
@@ -475,7 +577,7 @@ function FlowGraphInner() {
           }}
           onEdgeDoubleClick={(_e, edge) => {
             const d = edge.data;
-            if (d?.file && d.line) void openFile(d.file, d.line);
+            if (d?.file && d.line) void openFile(d.file, d.line, false, { arrival: true });
           }}
           onEdgeMouseEnter={(_e, edge) => setHoveredEdgeId(edge.id)}
           onEdgeMouseLeave={(_e, edge) => setHoveredEdgeId((prev) => (prev === edge.id ? null : prev))}
@@ -494,7 +596,7 @@ function FlowGraphInner() {
                   icon: "bullet_go",
                   disabled: d.missing,
                   onSelect: () => {
-                    if (!d.missing) void openFile(d.file, d.line);
+                    if (!d.missing) void openFile(d.file, d.line, false, { arrival: true });
                   },
                 },
                 {
@@ -508,7 +610,7 @@ function FlowGraphInner() {
                   },
                 },
                 { type: "separator" },
-                { id: "fn-fit", label: "화면 맞춤", shortcut: "F", icon: "zoom", onSelect: () => void fitView({ duration: 200 }) },
+                { id: "fn-fit", label: "화면 맞춤", shortcut: "F", icon: "zoom", onSelect: fitCamera },
                 { id: "fn-refresh", label: "그래프 새로고침", shortcut: "R", icon: "arrow_refresh", onSelect: () => void refreshGraph() },
               ],
             });
@@ -520,9 +622,9 @@ function FlowGraphInner() {
               y: e.clientY,
               label: "분기 메뉴",
               items: [
-                { id: "fg-fit", label: "화면에 맞추기", shortcut: "F", icon: "zoom", onSelect: () => void fitView({ duration: 200 }) },
-                { id: "fg-zin", label: "확대", shortcut: "+", icon: "zoom_in", onSelect: () => void zoomIn() },
-                { id: "fg-zout", label: "축소", shortcut: "-", icon: "zoom_out", onSelect: () => void zoomOut() },
+                { id: "fg-fit", label: "화면에 맞추기", shortcut: "F", icon: "zoom", onSelect: fitCamera },
+                { id: "fg-zin", label: "확대", shortcut: "+", icon: "zoom_in", onSelect: () => stepZoom(1.2) },
+                { id: "fg-zout", label: "축소", shortcut: "-", icon: "zoom_out", onSelect: () => stepZoom(1 / 1.2) },
                 { id: "fg-refresh", label: "새로고침", shortcut: "R", icon: "arrow_refresh", onSelect: () => void refreshGraph() },
                 { type: "separator" },
                 { id: "fg-editor", label: "편집 화면으로 이동", shortcut: "Ctrl+1", icon: "application_split", onSelect: () => setWorkspace("editor") },
@@ -550,82 +652,88 @@ function FlowGraphInner() {
           />
         </ReactFlow>
 
-        {activeEdge?.data && (
+        {(activeEdge?.data || activeNode) && (
           <div
+            data-graph-detail="1"
             role="status"
-            aria-label="선택된 연결 상세"
-            className="absolute bottom-2.5 left-2.5 z-30 ui-hud-pill max-w-[min(380px,calc(100%-185px))] px-2.5 py-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]"
+            aria-label={activeEdge?.data ? "선택된 연결 상세" : "선택된 라벨 상세"}
+            className={
+              activeEdge?.data
+                ? "absolute bottom-2.5 left-2.5 z-30 ui-hud-pill max-w-[min(380px,calc(100%-185px))] px-2.5 py-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]"
+                : "absolute bottom-2.5 left-2.5 z-30 ui-hud-pill max-w-[min(360px,calc(100%-185px))] px-2.5 py-1.5 flex items-center gap-2 text-[11px]"
+            }
           >
-            <span
-              className={`ui-status-pill !py-0 !min-h-[18px] text-[10px] shrink-0 ${
-                activeEdge.data.broken ? "is-warn" : "is-info"
-              }`}
-            >
-              {edgeKindBadge(activeEdge.data)}
-            </span>
-            {activeEdge.data.fullLabel && (
-              <span className="font-semibold text-[var(--ui-text)] whitespace-normal break-words" title={activeEdge.data.fullLabel}>
-                “{activeEdge.data.fullLabel}”
-              </span>
-            )}
-            <span className="font-mono text-[10px] ui-muted shrink-0">
-              {activeEdge.data.sourceName} → {activeEdge.data.targetName}
-              {activeEdge.data.line ? ` · L${activeEdge.data.line}` : ""}
-            </span>
-            {activeEdge.data.file && activeEdge.data.line > 0 && (
-              <button
-                type="button"
-                className="win98-btn-compact !min-h-[20px] !px-2 text-[10px] shrink-0"
-                onClick={() => void openFile(activeEdge.data!.file, activeEdge.data!.line)}
-              >
-                이동
-              </button>
-            )}
-            {selectedEdgeId && (
-              <button
-                type="button"
-                aria-label="연결 고정 해제"
-                title="고정 해제 (Esc)"
-                className="win98-btn-compact !min-h-[20px] !min-w-[20px] !px-1 text-[10px] shrink-0"
-                onClick={() => {
-                  setSelectedEdgeId(null);
-                  setHoveredEdgeId(null);
-                }}
-              >
-                ×
-              </button>
-            )}
-          </div>
-        )}
-        {activeNode && (
-          <div
-            role="status"
-            aria-label="선택된 라벨 상세"
-            className="absolute bottom-2.5 left-2.5 z-30 ui-hud-pill max-w-[min(360px,calc(100%-185px))] px-2.5 py-1.5 flex items-center gap-2 text-[11px]"
-          >
-            <SilkIcon name={activeNode.missing ? "exclamation" : activeNode.is_ending ? "flag_red" : "flag_purple"} size={12} />
-            <span className="font-mono font-semibold text-[var(--ui-text)] truncate">{activeNode.label_name}</span>
-            <span className="font-mono text-[10px] ui-muted shrink-0">
-              {activeNode.file}:{activeNode.line}
-            </span>
-            {!activeNode.missing && (
-              <button
-                type="button"
-                className="win98-btn-compact !min-h-[20px] !px-2 text-[10px] shrink-0"
-                onClick={() => void openFile(activeNode.file, activeNode.line)}
-              >
-                이동
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label="라벨 선택 해제"
-              title="선택 해제 (Esc)"
-              className="win98-btn-compact !min-h-[20px] !min-w-[20px] !px-1 text-[10px] shrink-0"
-              onClick={() => setSelection(undefined)}
-            >
-              ×
-            </button>
+            {activeEdge?.data ? (
+              <>
+                <span
+                  className={`ui-status-pill !py-0 !min-h-[18px] text-[10px] shrink-0 ${
+                    activeEdge.data.broken ? "is-warn" : "is-info"
+                  }`}
+                >
+                  {edgeKindBadge(activeEdge.data)}
+                </span>
+                {activeEdge.data.fullLabel && (
+                  <span className="font-semibold text-[var(--ui-text)] whitespace-normal break-words" title={activeEdge.data.fullLabel}>
+                    “{activeEdge.data.fullLabel}”
+                  </span>
+                )}
+                <span className="font-mono text-[10px] ui-muted shrink-0">
+                  {activeEdge.data.sourceName} → {activeEdge.data.targetName}
+                  {activeEdge.data.line ? ` · L${activeEdge.data.line}` : ""}
+                </span>
+                {activeEdge.data.file && activeEdge.data.line > 0 && (
+                  <button
+                    type="button"
+                    className="win98-btn-compact !min-h-[20px] !px-2 text-[10px] shrink-0"
+                    onClick={() => void openFile(activeEdge.data!.file, activeEdge.data!.line, false, { arrival: true })}
+                  >
+                    이동
+                  </button>
+                )}
+                {selectedEdgeId && (
+                  <button
+                    type="button"
+                    aria-label="연결 고정 해제"
+                    title="고정 해제 (Esc)"
+                    className="win98-btn-compact !min-h-[20px] !min-w-[20px] !px-1 text-[10px] shrink-0"
+                    onClick={() => {
+                      setSelectedEdgeId(null);
+                      setFocusedEdgeId(null);
+                      setHoveredEdgeId(null);
+                      graphRootRef.current?.focus({ preventScroll: true });
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </>
+            ) : activeNode ? (
+              <>
+                <SilkIcon name={activeNode.missing ? "exclamation" : activeNode.is_ending ? "flag_red" : "flag_purple"} size={12} />
+                <span className="font-mono font-semibold text-[var(--ui-text)] truncate">{activeNode.label_name}</span>
+                <span className="font-mono text-[10px] ui-muted shrink-0">
+                  {activeNode.file}:{activeNode.line}
+                </span>
+                {!activeNode.missing && (
+                  <button
+                    type="button"
+                    className="win98-btn-compact !min-h-[20px] !px-2 text-[10px] shrink-0"
+                    onClick={() => void openFile(activeNode.file, activeNode.line, false, { arrival: true })}
+                  >
+                    이동
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="라벨 선택 해제"
+                  title="선택 해제 (Esc)"
+                  className="win98-btn-compact !min-h-[20px] !min-w-[20px] !px-1 text-[10px] shrink-0"
+                  onClick={() => setSelection(undefined)}
+                >
+                  ×
+                </button>
+              </>
+            ) : null}
           </div>
         )}
       </div>

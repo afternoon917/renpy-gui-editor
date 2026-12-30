@@ -20,6 +20,9 @@ export default {
         sans: ['"Pretendard"', '"Noto Sans KR"', '"Malgun Gothic"', '"Segoe UI"', "system-ui", "sans-serif"],
         mono: ['"JetBrains Mono"', '"Cascadia Code"', '"D2Coding"', "ui-monospace", "monospace"],
       },
+      transitionDuration: {
+        DEFAULT: "var(--motion-fast)",
+      },
     },
   },
   plugins: [],

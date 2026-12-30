@@ -231,6 +231,11 @@
   border-color: var(--button-primary-borderColor-hover, rgba(31, 35, 40, 0.15));
 }
 
+:root[data-ui-theme^="primer-"] button.win98-btn-primary:active:not(:disabled) {
+  background: var(--button-primary-bgColor-active, #197432);
+  border-color: var(--button-primary-borderColor-active, rgba(31, 35, 40, 0.15));
+}
+
 :root[data-ui-theme="primer-dark"] button.win98-btn-primary {
   background: var(--button-primary-bgColor-rest, #238636);
   border-color: var(--button-primary-borderColor-rest, rgba(240, 246, 252, 0.1));
@@ -238,6 +243,10 @@
 
 :root[data-ui-theme="primer-dark"] button.win98-btn-primary:hover:not(:disabled) {
   background: var(--button-primary-bgColor-hover, #29903b);
+}
+
+:root[data-ui-theme="primer-dark"] button.win98-btn-primary:active:not(:disabled) {
+  background: #1f7a30;
 }
 
 :root[data-ui-theme^="primer-"] .studio-toolbar [role="tablist"] {
@@ -365,6 +374,13 @@
   outline: 1px solid #000000;
   background: #c0c0c0;
   color: #000000;
+}
+
+:root[data-ui-theme="win98"] button.win98-btn-primary:hover:not(:disabled),
+:root[data-ui-theme="win98"] button.win98-btn-primary:active:not(:disabled) {
+  background: #d8d8d8;
+  color: #000000;
+  border-color: #000000;
 }
 
 :root[data-ui-theme="win98"] .window {
@@ -524,6 +540,18 @@
   border-color: #c6c843;
 }
 
+:root[data-ui-theme="psone"] button.win98-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(90deg, #32708a, #4aa0bd, #32708a);
+  color: #ffffff;
+  border-color: #e5e858;
+}
+
+:root[data-ui-theme="psone"] button.win98-btn-primary:active:not(:disabled) {
+  background: linear-gradient(90deg, #1d495b, #2f7187, #1d495b);
+  color: #ffffff;
+  border-color: #e5e858;
+}
+
 :root[data-ui-theme="psone"] .ui-pane-frame.is-active-pane > .ui-pane-header {
   background: linear-gradient(180deg, #1d3ca8 0%, #102473 100%);
   color: #f7f48b;
@@ -645,6 +673,12 @@
   border-bottom-right-radius: 85px 7px;
   border-top-left-radius: 85px 7px;
   border-top-right-radius: 8px 65px;
+}
+
+:root[data-ui-theme="paper"] button.win98-btn-primary:active:not(:disabled) {
+  background: #064c8f;
+  border-color: #2b2a28;
+  color: #ffffff;
 }
 
 :root[data-ui-theme="paper"] .win98-inset {
@@ -827,6 +861,11 @@
   color: var(--ui-accent-hover);
 }
 :root[data-ui-theme^="spectrum"] button.win98-btn-primary { border-radius: 20px; }
+:root[data-ui-theme="spectrum"] button.win98-btn-primary:active:not(:disabled) {
+  background: var(--spectrum-global-color-blue-700, #0256bd);
+  border-color: var(--spectrum-global-color-blue-700, #0256bd);
+  color: #ffffff;
+}
 :root[data-ui-theme="spectrum-dark"] button.win98-btn-primary {
   background: #1473e6;
   border-color: #348ff4;
@@ -834,6 +873,10 @@
 }
 :root[data-ui-theme="spectrum-dark"] button.win98-btn-primary:hover:not(:disabled) {
   background: #0d66d0;
+  border-color: #54a3f6;
+}
+:root[data-ui-theme="spectrum-dark"] button.win98-btn-primary:active:not(:disabled) {
+  background: #0a58b8;
   border-color: #54a3f6;
 }
 :root[data-ui-theme^="spectrum"] .studio-toolbar [role=tablist] {

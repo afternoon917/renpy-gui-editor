@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, useFocusTrap } from "../lib/a11y";
 import * as api from "../lib/api";
 import { buildCommandRegistry, parsePaletteQuery, scoreMatch } from "../lib/commands";
+import { useModalHandoff } from "../lib/useModalHandoff";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -37,6 +38,7 @@ export function CommandPalette() {
   const restoreFocusRef = useRef(true);
 
   const open = paletteMode !== null;
+  const handoff = useModalHandoff(open);
 
   useEffect(() => {
     if (!open) return;
@@ -82,6 +84,7 @@ export function CommandPalette() {
             onSelect: () => {
               editor.setWorkspace("editor");
               editor.setCursorLine(clamped);
+              if (editor.activeFile) editor.emitJumpArrival(editor.activeFile, clamped);
               requestFocus("code");
               announce(`${clamped}번 줄로 이동했습니다`);
             },
@@ -100,6 +103,7 @@ export function CommandPalette() {
           onSelect: () => {
             editor.setWorkspace("editor");
             editor.setCursorLine(cur);
+            if (editor.activeFile) editor.emitJumpArrival(editor.activeFile, cur);
             requestFocus("code");
           },
         },
@@ -237,7 +241,7 @@ export function CommandPalette() {
               icon: "flag_purple",
               score: ls + 10,
               onSelect: () => {
-                void editor.openFile(sc.rel_path, lbl.line);
+                void editor.openFile(sc.rel_path, lbl.line, false, { arrival: true });
                 requestFocus("code");
                 announce(`라벨 ${lbl.name} (L${lbl.line}) 이동`);
               },
@@ -318,6 +322,8 @@ export function CommandPalette() {
 
   return (
     <div
+      data-handoff={handoff ? "1" : undefined}
+      data-modal-kind="palette"
       className="studio-modal-backdrop z-[90] bg-black/35 flex items-start justify-center pt-[calc(10dvh/var(--ui-css-zoom,1))] px-4"
       onClick={closePalette}
     >

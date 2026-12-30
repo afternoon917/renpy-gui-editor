@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { CommandPalette } from "./components/CommandPalette";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { DockRenderer } from "./components/dock/DockRenderer";
@@ -17,6 +17,7 @@ import { ContextMenu } from "./components/ui/ContextMenu";
 import { cyclePaneRegion, installFocusModalityTracker, isImeComposing, isTextInputElement } from "./lib/a11y";
 import * as api from "./lib/api";
 import { confirmAction, confirmUnsaved } from "./lib/confirmDialog";
+import { applyMotionLevel, playMotion } from "./lib/motion";
 import { applyUiScale, formatScalePct, UI_SCALE_KEY_STEP, UI_SCALE_WHEEL_STEP } from "./lib/uiScale";
 import { useEditorStore } from "./store/editorStore";
 import { useLayoutStore } from "./store/layoutStore";
@@ -44,6 +45,15 @@ export function App() {
 
   const announcement = useUiOverlayStore((s) => s.announcement);
   const openPalette = useUiOverlayStore((s) => s.openPalette);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const prevWorkspaceRef = useRef(activeWorkspace);
+
+  useEffect(() => {
+    if (prevWorkspaceRef.current !== activeWorkspace) {
+      prevWorkspaceRef.current = activeWorkspace;
+      playMotion(mainRef.current, [{ opacity: 0.4 }, { opacity: 1 }], "fast");
+    }
+  }, [activeWorkspace]);
 
   useEffect(() => {
     void init();
@@ -51,9 +61,14 @@ export function App() {
     const mq = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
     const onScheme = (ev: MediaQueryListEvent) => useEditorStore.getState().syncSystemTheme(ev.matches);
     mq?.addEventListener?.("change", onScheme);
+    const mqMotion =
+      typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    const onMotionPref = () => applyMotionLevel();
+    mqMotion?.addEventListener?.("change", onMotionPref);
     const uninstallFocus = installFocusModalityTracker();
     return () => {
       mq?.removeEventListener?.("change", onScheme);
+      mqMotion?.removeEventListener?.("change", onMotionPref);
       uninstallFocus();
     };
   }, [init]);
@@ -532,7 +547,7 @@ export function App() {
     <div className="h-full w-full flex flex-col bg-[var(--ui-bg)] text-[var(--ui-text)] overflow-hidden">
       <Toolbar />
 
-      <main className="flex-1 flex min-h-0 overflow-hidden bg-[var(--ui-bg)]">
+      <main ref={mainRef} className="flex-1 flex min-h-0 overflow-hidden bg-[var(--ui-bg)]">
         {activeWorkspace === "editor" && <DockRenderer />}
         {activeWorkspace === "graph" && <FlowGraphView />}
         {activeWorkspace === "gui" && <AssetWorkspace />}

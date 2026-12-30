@@ -122,6 +122,7 @@ export function ContextMenu() {
         e.stopPropagation();
       }}
       style={{ left: coords.x, top: coords.y }}
+      data-menu-kind="context"
       className="ui-menu fixed z-[100] min-w-[190px] max-w-[300px] max-h-[82vh] overflow-y-auto py-1"
     >
       {contextMenu.items.map((item, idx) => {

@@ -165,6 +165,8 @@ interface LayoutState {
   assetDockTree: DockNode<AssetDockPaneId>;
   assetActivePresetId: string | null;
   assetMaximizedPane: AssetDockPaneId | null;
+  lastMovedPane: { pane: DockPaneId; token: number } | null;
+  lastMovedAssetPane: { pane: AssetDockPaneId; token: number } | null;
   customPresets: CustomLayoutPreset[];
   uiScale: number;
 
@@ -207,16 +209,27 @@ interface LayoutState {
 
 const initial = loadPersistedLayout();
 const initialAsset = loadPersistedAssetLayout();
+let dockMoveSeq = 0;
 
 export const useLayoutStore = create<LayoutState>((set, get) => {
   const persistCurrent = (nextTree: DockNode, nextPresetId: string | null, nextScale: number) => {
     savePersistedLayout({ dockTree: nextTree, activePresetId: nextPresetId, uiScale: nextScale });
   };
 
-  const commitTree = (nextTree: DockNode, nextPresetId: string | null = null, nextMax: DockPaneId | null = get().maximizedPane) => {
+  const commitTree = (
+    nextTree: DockNode,
+    nextPresetId: string | null = null,
+    nextMax: DockPaneId | null = get().maximizedPane,
+    movedPane?: DockPaneId,
+  ) => {
     const validMax = nextMax && hasPane(nextTree, nextMax) ? nextMax : null;
     persistCurrent(nextTree, nextPresetId, get().uiScale);
-    set({ dockTree: nextTree, activePresetId: nextPresetId, maximizedPane: validMax });
+    set({
+      dockTree: nextTree,
+      activePresetId: nextPresetId,
+      maximizedPane: validMax,
+      ...(movedPane ? { lastMovedPane: { pane: movedPane, token: ++dockMoveSeq } } : {}),
+    });
   };
 
   const persistAssetCurrent = (nextTree: DockNode<AssetDockPaneId>, nextPresetId: string | null) => {
@@ -227,10 +240,16 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     nextTree: DockNode<AssetDockPaneId>,
     nextPresetId: string | null = null,
     nextMax: AssetDockPaneId | null = get().assetMaximizedPane,
+    movedPane?: AssetDockPaneId,
   ) => {
     const validMax = nextMax && hasPane(nextTree, nextMax) ? nextMax : null;
     persistAssetCurrent(nextTree, nextPresetId);
-    set({ assetDockTree: nextTree, assetActivePresetId: nextPresetId, assetMaximizedPane: validMax });
+    set({
+      assetDockTree: nextTree,
+      assetActivePresetId: nextPresetId,
+      assetMaximizedPane: validMax,
+      ...(movedPane ? { lastMovedAssetPane: { pane: movedPane, token: ++dockMoveSeq } } : {}),
+    });
   };
 
   return {
@@ -242,6 +261,8 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     assetDockTree: initialAsset.dockTree,
     assetActivePresetId: initialAsset.activePresetId,
     assetMaximizedPane: null,
+    lastMovedPane: null,
+    lastMovedAssetPane: null,
     customPresets: loadCustomPresets(),
     uiScale: initial.uiScale,
 
@@ -300,14 +321,14 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     moveDockPane: (source, target, zone) => {
       const next = movePane(get().dockTree, source, target, zone);
       if (next !== get().dockTree) {
-        commitTree(next, null, null);
+        commitTree(next, null, null, source);
       }
     },
 
     detachDockTab: (pane, direction = "right") => {
       const next = detachTab(get().dockTree, pane, direction);
       if (next !== get().dockTree) {
-        commitTree(next, null, null);
+        commitTree(next, null, null, pane);
       }
     },
 
@@ -411,14 +432,14 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     moveAssetDockPane: (source, target, zone) => {
       const next = movePane(get().assetDockTree, source, target, zone, ASSET_PANE_META);
       if (next !== get().assetDockTree) {
-        commitAssetTree(next, null, null);
+        commitAssetTree(next, null, null, source);
       }
     },
 
     detachAssetDockTab: (pane, direction = "right") => {
       const next = detachTab(get().assetDockTree, pane, direction, ASSET_PANE_META);
       if (next !== get().assetDockTree) {
-        commitAssetTree(next, null, null);
+        commitAssetTree(next, null, null, pane);
       }
     },
 

@@ -1,0 +1,547 @@
+/* ============================================================================
+   Ren'Py Studio — Shared Motion Tokens, Reduced/Off Overrides & Arrival Cues
+   ============================================================================ */
+
+:root {
+  --motion-quick: 80ms;
+  --motion-fast: 120ms;
+  --motion-enter: 140ms;
+  --motion-exit: 90ms;
+  --motion-move: 180ms;
+  --motion-mark: 600ms;
+  --motion-shift: 4px;
+  --motion-shift-md: 6px;
+  --motion-shift-lg: 8px;
+  --motion-shift-xl: 12px;
+  --motion-scale-in: 0.985;
+  --motion-badge-scale: 0.96;
+  --ease-enter: cubic-bezier(.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(.4, 0, 1, 1);
+  --ease-move: cubic-bezier(.3, 0, .1, 1);
+  --ease-color: ease;
+}
+
+/* PSX: crisp stepped motion, instant camera */
+:root[data-ui-theme="psone"] {
+  --motion-quick: 80ms;
+  --motion-fast: 80ms;
+  --motion-enter: 80ms;
+  --motion-exit: 0ms;
+  --motion-move: 120ms;
+  --motion-mark: 600ms;
+  --motion-shift: 4px;
+  --ease-enter: steps(3, end);
+  --ease-move: steps(4, end);
+}
+
+/* Reduced motion: eliminate movement and scale, keep opacity/color and 700ms static arrival */
+:root:root[data-motion="reduced"] {
+  --motion-quick: 80ms;
+  --motion-fast: 100ms;
+  --motion-enter: 100ms;
+  --motion-exit: 90ms;
+  --motion-move: 0ms;
+  --motion-mark: 700ms;
+  --motion-shift: 0px;
+  --motion-shift-md: 0px;
+  --motion-shift-lg: 0px;
+  --motion-shift-xl: 0px;
+  --motion-scale-in: 1;
+  --motion-badge-scale: 1;
+}
+
+/* Off ('98 theme or user off): zero transitions except 700ms static arrival (never disable caret blink via *) */
+:root:root[data-motion="off"] {
+  --motion-quick: 0ms;
+  --motion-fast: 0ms;
+  --motion-enter: 0ms;
+  --motion-exit: 0ms;
+  --motion-move: 0ms;
+  --motion-mark: 700ms;
+  --motion-shift: 0px;
+  --motion-shift-md: 0px;
+  --motion-shift-lg: 0px;
+  --motion-shift-xl: 0px;
+  --motion-scale-in: 1;
+  --motion-badge-scale: 1;
+}
+
+/* Freeze transitioned controls for 2 frames while switching themes so colors change atomically */
+:root[data-theme-switching] button.win98-btn-compact,
+:root[data-theme-switching] .ui-segmented > button,
+:root[data-theme-switching] .ui-splitter::before,
+:root[data-theme-switching] .aw-folder-row,
+:root[data-theme-switching] .learn-progress-fill,
+:root[data-theme-switching] .ui-menu,
+:root[data-theme-switching] .ui-palette,
+:root[data-theme-switching] .draft-dialog,
+:root[data-theme-switching] .draft-dialog::backdrop,
+:root[data-theme-switching] .gui-dialog,
+:root[data-theme-switching] .gui-dialog::backdrop,
+:root[data-theme-switching] .studio-modal-backdrop,
+:root[data-theme-switching] .studio-modal-backdrop > .window,
+:root[data-theme-switching] .ui-dock-drop-overlay,
+:root[data-theme-switching] .ui-dock-drop-overlay::before,
+:root[data-theme-switching] .react-flow__edge-path,
+:root[data-theme-switching] .react-flow__node::before,
+:root[data-theme-switching] [data-graph-detail],
+:root[data-theme-switching] .ui-tree-chevron,
+:root[data-theme-switching] .ui-tree-children,
+:root[data-theme-switching] .ui-status-notice,
+:root[data-theme-switching] .ui-status-badge,
+:root[data-theme-switching] .transition-colors,
+:root[data-theme-switching] .hover\:transition-transform {
+  transition-duration: 0ms !important;
+}
+
+/* LearningHub checklist progress bar (transform instead of width) */
+.learn-progress-fill {
+  transition: transform var(--motion-move) var(--ease-move);
+}
+
+/* Common arrival highlight (overlay ::after, never animates background-color) */
+:where([data-arrive="default"], [data-arrive="subtle"], [data-arrive="outline"]) {
+  position: relative;
+}
+
+[data-arrive="default"]::after,
+[data-arrive="subtle"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  z-index: 2;
+}
+
+[data-arrive="default"]::after {
+  animation: renpy-arrive-default var(--motion-mark) var(--ease-enter);
+}
+
+[data-arrive="subtle"]::after {
+  animation: renpy-arrive-subtle var(--motion-mark) var(--ease-enter);
+}
+
+[data-arrive="outline"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  border-radius: inherit;
+  border: 2px solid var(--ui-accent);
+  opacity: 0;
+  z-index: 3;
+  animation: renpy-arrive-outline var(--motion-mark) var(--ease-enter);
+}
+
+@keyframes renpy-arrive-default {
+  from { opacity: 0.24; }
+  to { opacity: 0; }
+}
+
+@keyframes renpy-arrive-subtle {
+  from { opacity: 0.14; }
+  to { opacity: 0; }
+}
+
+@keyframes renpy-arrive-outline {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+:root:root[data-motion="reduced"] [data-arrive="default"]::after,
+:root:root[data-motion="off"] [data-arrive="default"]::after {
+  animation: none;
+  opacity: 0.22;
+}
+
+:root:root[data-motion="reduced"] [data-arrive="subtle"]::after,
+:root:root[data-motion="off"] [data-arrive="subtle"]::after {
+  animation: none;
+  opacity: 0.14;
+}
+
+:root:root[data-motion="reduced"] [data-arrive="outline"]::after,
+:root:root[data-motion="off"] [data-arrive="outline"]::after {
+  animation: none;
+  opacity: 1;
+}
+
+/* ============================================================================
+   Bundle 1: Menus, Native Dialogs, Backdrop Modals & Status Notifications
+   ============================================================================ */
+
+/* Standard menus (.ui-menu): opacity + shift down 4px (no scale because MenuButton measures rect) */
+.ui-menu {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--motion-fast) var(--ease-enter),
+    transform var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-menu {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-shift)));
+  }
+}
+
+/* Flipped-up button menu: opacity only (no vertical shift) */
+.ui-menu[data-flipped="1"] {
+  transform: none;
+  transition: opacity var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-menu[data-flipped="1"] {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+/* Context menu: opacity only, quick */
+.ui-menu[data-menu-kind="context"] {
+  transform: none;
+  transition: opacity var(--motion-quick) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-menu[data-menu-kind="context"] {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+/* Native confirmation & draft dialogs: discrete exit fade (content preserved in ref, close() immediate) */
+.draft-dialog {
+  opacity: 0;
+  transition:
+    opacity var(--motion-exit) var(--ease-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.draft-dialog:not([open]),
+.draft-dialog:not([open])::backdrop {
+  pointer-events: none;
+}
+
+.draft-dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity var(--motion-enter) var(--ease-enter),
+    transform var(--motion-enter) var(--ease-enter),
+    overlay var(--motion-enter) allow-discrete,
+    display var(--motion-enter) allow-discrete;
+}
+
+@starting-style {
+  .draft-dialog[open] {
+    opacity: 0;
+    transform: translateY(var(--motion-shift-md)) scale(var(--motion-scale-in));
+  }
+}
+
+.draft-dialog::backdrop {
+  opacity: 0;
+  transition:
+    opacity var(--motion-exit) var(--ease-exit),
+    overlay var(--motion-exit) allow-discrete,
+    display var(--motion-exit) allow-discrete;
+}
+
+.draft-dialog[open]::backdrop {
+  opacity: 1;
+  transition:
+    opacity var(--motion-fast) var(--ease-enter),
+    overlay var(--motion-fast) allow-discrete,
+    display var(--motion-fast) allow-discrete;
+}
+
+@starting-style {
+  .draft-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* GUI dialogs: same open animation, immediate close */
+.gui-dialog[open] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity var(--motion-enter) var(--ease-enter),
+    transform var(--motion-enter) var(--ease-enter);
+}
+
+@starting-style {
+  .gui-dialog[open] {
+    opacity: 0;
+    transform: translateY(var(--motion-shift-md)) scale(var(--motion-scale-in));
+  }
+}
+
+.gui-dialog[open]::backdrop {
+  opacity: 1;
+  transition: opacity var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .gui-dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+
+/* Studio backdrop modals: backdrop opacity fast (skipped on handoff), direct .window transform enter (no duplicate opacity) */
+.studio-modal-backdrop:not([data-handoff="1"]):not([data-modal-kind="palette"]) {
+  opacity: 1;
+  transition: opacity var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .studio-modal-backdrop:not([data-handoff="1"]):not([data-modal-kind="palette"]) {
+    opacity: 0;
+  }
+}
+
+.studio-modal-backdrop:not([data-modal-kind="palette"]) > .window {
+  transform: translateY(0) scale(1);
+  transition: transform var(--motion-enter) var(--ease-enter);
+}
+
+@starting-style {
+  .studio-modal-backdrop:not([data-modal-kind="palette"]) > .window {
+    transform: translateY(var(--motion-shift-md)) scale(var(--motion-scale-in));
+  }
+}
+
+/* Command palette: opacity only, quick (skipped on handoff) */
+.studio-modal-backdrop[data-modal-kind="palette"]:not([data-handoff="1"]) {
+  opacity: 1;
+  transition: opacity var(--motion-quick) var(--ease-enter);
+}
+
+@starting-style {
+  .studio-modal-backdrop[data-modal-kind="palette"]:not([data-handoff="1"]) {
+    opacity: 0;
+  }
+}
+
+/* Status bar notification accent stripe */
+.ui-status-notice {
+  position: relative;
+}
+
+.ui-status-notice[data-notice-accent="1"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background-color: var(--ui-accent);
+  pointer-events: none;
+  opacity: 0;
+  animation: renpy-notice-accent var(--motion-mark) var(--ease-enter);
+}
+
+@keyframes renpy-notice-accent {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+:root:root[data-motion="reduced"] .ui-status-notice[data-notice-accent="1"]::before,
+:root:root[data-motion="off"] .ui-status-notice[data-notice-accent="1"]::before {
+  animation: none;
+  opacity: 1;
+}
+
+/* Status bar error/warning & running badges: initial mount only */
+.ui-status-badge {
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity var(--motion-enter) var(--ease-enter),
+    transform var(--motion-enter) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-status-badge {
+    opacity: 0;
+    transform: scale(var(--motion-badge-scale));
+  }
+}
+
+/* ============================================================================
+   Bundle 2: Block Drop Edge, CodeMirror Arrival Line & Tree Expand Motion
+   ============================================================================ */
+
+/* Drag insertion line drawn on actual landing side (top or bottom), no motion */
+[data-block-idx][data-drop-edge="top"]::before,
+[data-block-idx][data-drop-edge="bottom"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background-color: var(--ui-accent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+[data-block-idx][data-drop-edge="top"]::before {
+  top: -1px;
+}
+
+[data-block-idx][data-drop-edge="bottom"]::before {
+  bottom: -1px;
+}
+
+/* CodeMirror arrival line overlay (no background-color animation) */
+.cm-line.cm-arrival-line {
+  position: relative;
+}
+
+.cm-line.cm-arrival-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: currentColor;
+  opacity: 0;
+  animation: renpy-arrive-default var(--motion-mark) var(--ease-enter);
+}
+
+.cm-line.cm-arrival-line.cm-arrival-line-subtle::after {
+  animation: renpy-arrive-subtle var(--motion-mark) var(--ease-enter);
+}
+
+:root:root[data-motion="reduced"] .cm-line.cm-arrival-line::after,
+:root:root[data-motion="off"] .cm-line.cm-arrival-line::after {
+  animation: none;
+  opacity: 0.22;
+}
+
+:root:root[data-motion="reduced"] .cm-line.cm-arrival-line.cm-arrival-line-subtle::after,
+:root:root[data-motion="off"] .cm-line.cm-arrival-line.cm-arrival-line-subtle::after {
+  animation: none;
+  opacity: 0.14;
+}
+
+/* File / label tree user-triggered expand only */
+.ui-tree-chevron {
+  display: inline-block;
+  transform: rotate(0deg);
+}
+
+.ui-tree-chevron[data-expanded="1"] {
+  transform: rotate(90deg);
+}
+
+.ui-tree-chevron[data-user-toggle="1"] {
+  transition: transform var(--motion-fast) var(--ease-enter);
+}
+
+.ui-tree-children {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--motion-fast) var(--ease-enter),
+    transform var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-tree-children {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-shift)));
+  }
+}
+
+/* ============================================================================
+   Bundle 3: Docking Drop Overlay & Move/Maximize Ghost
+   ============================================================================ */
+
+.ui-dock-drop-overlay {
+  opacity: 1;
+  transition: opacity var(--motion-quick) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-dock-drop-overlay {
+    opacity: 0;
+  }
+}
+
+.ui-dock-drop-overlay::before {
+  transition: inset var(--motion-fast) var(--ease-move);
+}
+
+.ui-dock-ghost {
+  position: fixed;
+  pointer-events: none;
+  z-index: 60;
+  transform-origin: top left;
+  background-color: var(--ui-focus-ring);
+  border-radius: var(--ui-radius-sm);
+  border: none;
+  will-change: transform, opacity;
+}
+
+/* ============================================================================
+   Bundle 4: FlowGraph Edges, Node Selection Ring & Unified Detail Card
+   ============================================================================ */
+
+.react-flow__edge .react-flow__edge-path {
+  stroke-width: 2;
+  transition: stroke-width var(--motion-quick) var(--ease-enter);
+}
+
+.react-flow__edge.is-emphasized .react-flow__edge-path {
+  stroke-width: 4;
+  transition-duration: var(--motion-fast);
+}
+
+.react-flow__node::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: calc(var(--ui-radius) + 2px);
+  border: 2px solid var(--ui-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 28%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0ms;
+}
+
+.react-flow__node.selected::before {
+  opacity: 1;
+  transition: opacity var(--motion-quick) var(--ease-enter);
+}
+
+.react-flow__node[data-arrive="outline"]::after {
+  inset: -7px;
+  border-radius: calc(var(--ui-radius) + 7px);
+}
+
+.ui-pane-frame[data-arrive="outline"]::after {
+  inset: 0;
+}
+
+[data-graph-detail] {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--motion-fast) var(--ease-enter),
+    transform var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  [data-graph-detail] {
+    opacity: 0;
+    transform: translateY(var(--motion-shift));
+  }
+}

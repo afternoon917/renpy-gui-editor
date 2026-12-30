@@ -2,6 +2,7 @@ import {useBench} from "../store/workbench";
 import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { ASSET_PANE_META, hasPane, PANE_META } from "../lib/dockLayout";
+import { motionMs, playArrival, playMotion } from "../lib/motion";
 import { getThemeMeta } from "../lib/themes";
 import { formatScalePct, UI_SCALE_PRESETS } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
@@ -38,7 +39,13 @@ export function ConsolePane() {
                 label: `오류 위치로 이동 (${m[1]}:L${m[2]})`,
                 shortcut: "Enter",
                 icon: "bullet_go" as const,
-                onSelect: () => void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2])),
+                onSelect: () =>
+                  void openFile(
+                    m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"),
+                    Number(m[2]),
+                    false,
+                    { arrival: true },
+                  ),
               },
               { type: "separator" as const },
             ]
@@ -114,7 +121,12 @@ export function ConsolePane() {
       const m = entry?.line.match(FILE_LINE_RE);
       if (m) {
         e.preventDefault();
-        void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2]));
+        void openFile(
+          m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"),
+          Number(m[2]),
+          false,
+          { arrival: true },
+        );
       }
     }
   };
@@ -170,7 +182,14 @@ export function ConsolePane() {
                 <button
                   type="button"
                   tabIndex={-1}
-                  onClick={() => void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2]))}
+                  onClick={() =>
+                    void openFile(
+                      m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"),
+                      Number(m[2]),
+                      false,
+                      { arrival: true },
+                    )
+                  }
                   className="win98-plain-btn underline text-left"
                 >
                   {entry.line}
@@ -196,7 +215,9 @@ export function StatusBar() {
   const size = useEditorStore((s) => s.activeGuiDesign?.resolution);
   const {
     logs,
-    statusMessage, dirty,
+    statusMessage,
+    statusSeq,
+    dirty,
     running,
     cursorLine,
     cursorCol,
@@ -219,11 +240,65 @@ export function StatusBar() {
   const errors = logs.filter(l => /error|exception|오류|실패/i.test(l.line)).length;
   const warnings = logs.filter(l => /warning|경고/i.test(l.line)).length;
   const [notice, setNotice] = useState(statusMessage);
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  const lastNoticeAtRef = useRef(0);
+  const lastNoticeSeqRef = useRef(statusSeq);
+  const accentTimerRef = useRef<number | null>(null);
+  const accentRafRef = useRef<number | null>(null);
+  const [noticeAccent, setNoticeAccent] = useState(false);
   useEffect(() => {
     setNotice(statusMessage);
-    const id = window.setTimeout(() => setNotice(null), 5500);
-    return () => clearTimeout(id);
-  }, [statusMessage]);
+    if (!statusMessage) {
+      setNoticeAccent(false);
+      return;
+    }
+    if (statusSeq !== lastNoticeSeqRef.current) {
+      lastNoticeSeqRef.current = statusSeq;
+      const now = Date.now();
+      const shouldAnimate = now - lastNoticeAtRef.current >= 400;
+      lastNoticeAtRef.current = now;
+      if (shouldAnimate) {
+        const reducedOrOff =
+          document.documentElement.dataset.motion === "reduced" ||
+          document.documentElement.dataset.motion === "off";
+        playMotion(
+          noticeRef.current,
+          reducedOrOff
+            ? [{ opacity: 0 }, { opacity: 1 }]
+            : [{ opacity: 0, transform: "translateY(3px)" }, { opacity: 1, transform: "translateY(0)" }],
+          "enter",
+        );
+        if (accentRafRef.current !== null) {
+          window.cancelAnimationFrame(accentRafRef.current);
+          accentRafRef.current = null;
+        }
+        if (accentTimerRef.current !== null) {
+          window.clearTimeout(accentTimerRef.current);
+          accentTimerRef.current = null;
+        }
+        setNoticeAccent(false);
+        accentRafRef.current = window.requestAnimationFrame(() => {
+          accentRafRef.current = null;
+          setNoticeAccent(true);
+          accentTimerRef.current = window.setTimeout(() => {
+            accentTimerRef.current = null;
+            setNoticeAccent(false);
+          }, motionMs("mark"));
+        });
+      }
+    }
+    const id = window.setTimeout(() => {
+      setNotice(null);
+      setNoticeAccent(false);
+    }, 5500);
+    return () => {
+      clearTimeout(id);
+    };
+  }, [statusMessage, statusSeq]);
+  useEffect(() => () => {
+    if (accentRafRef.current !== null) window.cancelAnimationFrame(accentRafRef.current);
+    if (accentTimerRef.current !== null) window.clearTimeout(accentTimerRef.current);
+  }, []);
   const themeMeta = getThemeMeta(uiTheme);
   const consoleVisible = hasPane(dockTree, "console");
   const paneMeta = PANE_META[activePane] ?? PANE_META.blocks;
@@ -333,15 +408,28 @@ export function StatusBar() {
             {errors + warnings > 0 && (
               <button
                 type="button"
-                className="ui-status-pill is-warn !py-0 !min-h-[20px] shrink-0 cursor-pointer tabular-nums"
-                onClick={() => useLayoutStore.getState().ensurePaneVisible("console")}
+                className="ui-status-pill ui-status-badge is-warn !py-0 !min-h-[20px] shrink-0 cursor-pointer tabular-nums"
+                onClick={() => {
+                  const ls = useLayoutStore.getState();
+                  const alreadyVisible =
+                    hasPane(ls.dockTree, "console") &&
+                    useEditorStore.getState().activeWorkspace === "editor" &&
+                    ls.maximizedPane === null;
+                  if (alreadyVisible) {
+                    const el = document.getElementById("pane-console");
+                    if (el && el.getBoundingClientRect().height > 0) {
+                      playArrival(el, "outline");
+                    }
+                  }
+                  ls.ensurePaneVisible("console");
+                }}
                 title="로그에서 오류·경고 문구가 있는 줄 수"
               >
                 오류 {errors} · 경고 {warnings}
               </button>
             )}
             {running && (
-              <span className="ui-status-pill is-ok !py-0 !min-h-[20px] shrink-0">
+              <span className="ui-status-pill ui-status-badge is-ok !py-0 !min-h-[20px] shrink-0">
                 실행 중
               </span>
             )}
@@ -390,7 +478,11 @@ export function StatusBar() {
             <span className="font-semibold text-[var(--ui-accent)]">{paneMeta.shortTitle}</span>
           </div>
         ) : null}
-        <div className="px-1 py-0.5 flex-1 min-w-0 truncate text-[10.5px] ui-muted">
+        <div
+          ref={noticeRef}
+          data-notice-accent={notice && noticeAccent ? "1" : undefined}
+          className="ui-status-notice pl-2 pr-1 py-0.5 flex-1 min-w-0 truncate text-[10.5px] ui-muted"
+        >
           {notice ?? (asset ? (work.dirty ? "수정 중" : "준비됨") : dirty ? "저장하지 않은 변경 사항" : "준비됨")}
         </div>
       </div>

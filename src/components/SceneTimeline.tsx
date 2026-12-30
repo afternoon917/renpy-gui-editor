@@ -456,7 +456,7 @@ export function SceneTimeline() {
                 if (e.pointerType !== "touch") setHovered((cur) => (cur?.id === flag.id ? null : cur));
               }}
               style={{ left: `${flag.pct}%` }}
-              className={`win98-plain-btn absolute top-[1px] -translate-x-1/2 z-20 flex flex-col items-center transition-transform ${
+              className={`win98-plain-btn absolute top-[1px] -translate-x-1/2 z-20 flex flex-col items-center hover:transition-transform ${
                 active ? "scale-110 z-30" : "hover:scale-110 hover:z-30"
               }`}
               title={`L${flag.line} · ${flag.title}: ${flag.detail}`}

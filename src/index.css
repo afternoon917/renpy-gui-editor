@@ -309,7 +309,7 @@ button.win98-btn-compact {
   justify-content: center;
   gap: 4px;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-color), border-color var(--motion-fast) var(--ease-color);
 }
 
 button.win98-btn-compact:hover:not(:disabled) {
@@ -323,6 +323,10 @@ button.win98-btn-compact.is-active {
   background: var(--ui-btn-active-bg);
   border-color: var(--ui-accent);
   font-weight: 700;
+}
+
+button.win98-btn-compact:active:not(:disabled) {
+  transition-duration: 0ms;
 }
 
 button.win98-btn-compact:disabled {
@@ -341,6 +345,13 @@ button.win98-btn-primary:hover:not(:disabled) {
   background: var(--ui-accent-hover);
   border-color: var(--ui-accent-hover);
   color: var(--ui-accent-text);
+}
+
+button.win98-btn-primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-accent-hover) 82%, #000);
+  border-color: color-mix(in srgb, var(--ui-accent-hover) 82%, #000);
+  color: var(--ui-accent-text);
+  transition-duration: 0ms;
 }
 
 /* Plain unstyled interactive button (low specificity so Tailwind bg/text/padding utilities win) */
@@ -483,12 +494,16 @@ fieldset.ui-section-card {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-color), color var(--motion-fast) var(--ease-color), border-color var(--motion-fast) var(--ease-color);
 }
 
 .ui-segmented > button:hover:not(:disabled) {
   color: var(--ui-text);
   background-color: var(--ui-hover-bg);
+}
+
+.ui-segmented > button:active:not(:disabled) {
+  transition-duration: 0ms;
 }
 
 .ui-segmented > button[aria-pressed="true"],
@@ -705,7 +720,7 @@ fieldset.ui-section-card {
   display: block;
   background-color: var(--ui-border-strong);
   opacity: 0.45;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-color), opacity var(--motion-fast) var(--ease-color);
 }
 
 .ui-splitter-vertical {
@@ -1024,36 +1039,24 @@ button.ui-dock-tab.is-active {
 }
 
 .ui-dock-drop-overlay.is-left::before {
-  top: 2px;
-  bottom: 2px;
-  left: 2px;
-  width: calc(50% - 4px);
+  inset: 2px calc(50% + 2px) 2px 2px;
 }
 
 .ui-dock-drop-overlay.is-right::before {
-  top: 2px;
-  bottom: 2px;
-  right: 2px;
-  width: calc(50% - 4px);
+  inset: 2px 2px 2px calc(50% + 2px);
 }
 
 .ui-dock-drop-overlay.is-top::before {
-  left: 2px;
-  right: 2px;
-  top: 2px;
-  height: calc(50% - 4px);
+  inset: 2px 2px calc(50% + 2px) 2px;
 }
 
 .ui-dock-drop-overlay.is-bottom::before {
-  left: 2px;
-  right: 2px;
-  bottom: 2px;
-  height: calc(50% - 4px);
+  inset: calc(50% + 2px) 2px 2px 2px;
 }
 
 .ui-dock-drop-overlay.is-tab::before,
 .ui-dock-drop-overlay.is-swap::before {
-  inset: 3px;
+  inset: 3px 3px 3px 3px;
 }
 
 .ui-dock-drop-badge {
@@ -1343,7 +1346,6 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
 .react-flow__node.selected { outline: none; }
 .react-flow__node.selected > .window {
   border-color: var(--ui-accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-accent) 32%, transparent);
 }
 .react-flow__edge:focus-visible .react-flow__edge-path {
   stroke-width: 4;

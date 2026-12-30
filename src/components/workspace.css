@@ -103,7 +103,7 @@
   min-height: 26px;
   padding-right: 6px;
   border-left: 3px solid transparent;
-  transition: background-color 100ms ease, border-color 100ms ease;
+  transition: background-color var(--motion-fast) var(--ease-color), border-color var(--motion-fast) var(--ease-color);
 }
 .aw-folder-row:hover {
   background: var(--ui-hover-bg);

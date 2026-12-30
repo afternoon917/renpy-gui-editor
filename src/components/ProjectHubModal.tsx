@@ -3,6 +3,7 @@ import { useFocusTrap } from "../lib/a11y";
 import * as api from "../lib/api";
 import { confirmAction } from "../lib/confirmDialog";
 import { formatFileSize, slugifyBuildName } from "../lib/projectHelpers";
+import { useModalHandoff } from "../lib/useModalHandoff";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { saveDraft, useBench } from "../store/workbench";
@@ -46,6 +47,8 @@ export function ProjectHubModal() {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handoff = useModalHandoff(projectHubOpen);
 
   useFocusTrap(dialogRef, projectHubOpen, {
     initialFocusRef: firstBtnRef,
@@ -161,6 +164,7 @@ export function ProjectHubModal() {
 
   return (
     <div
+      data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[90] bg-black/45 flex items-center justify-center p-4"
       onClick={() => {
         if (!busy) setProjectHubOpen(false);

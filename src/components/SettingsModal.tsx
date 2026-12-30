@@ -11,12 +11,20 @@ import {
 } from "../lib/dockLayout";
 import { ASSET_BUILTIN_PRESETS, BUILTIN_PRESETS } from "../lib/dockPresets";
 import {
+  loadMotionPref,
+  type MotionPref,
+  resolveSystemReducedMotion,
+  saveMotionPref,
+  subscribeMotionChange,
+} from "../lib/motion";
+import {
   getThemeFamilyId,
   resolveSystemPrefersDark,
   THEME_FAMILIES,
   type ThemeColorMode,
 } from "../lib/themes";
 import { formatScalePct, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_PRESETS } from "../lib/uiScale";
+import { useModalHandoff } from "../lib/useModalHandoff";
 import { type SettingsTab, useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -43,6 +51,12 @@ const COLOR_MODES: { id: ThemeColorMode; label: string }[] = [
   { id: "light", label: "라이트" },
   { id: "dark", label: "다크" },
   { id: "system", label: "시스템" },
+];
+
+const MOTION_PREFS: { id: MotionPref; label: string }[] = [
+  { id: "on", label: "켜기" },
+  { id: "reduced", label: "줄이기" },
+  { id: "off", label: "끄기" },
 ];
 
 export function SettingsModal() {
@@ -84,6 +98,8 @@ export function SettingsModal() {
   useEffect(() => setCheck(""), [draft, settingsOpen]);
   const [presetName, setPresetName] = useState("");
   const [layoutTarget, setLayoutTarget] = useState<"editor" | "asset">("editor");
+  const [motionPref, setMotionPref] = useState<MotionPref>(() => loadMotionPref());
+  const [osReducedMotion, setOsReducedMotion] = useState<boolean>(() => resolveSystemReducedMotion());
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
     theme: null,
@@ -91,6 +107,19 @@ export function SettingsModal() {
     engine: null,
   });
   const radioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const motionRadioRefs = useRef<Record<MotionPref, HTMLButtonElement | null>>({
+    on: null,
+    reduced: null,
+    off: null,
+  });
+
+  useEffect(() => {
+    const sync = () => {
+      setMotionPref(loadMotionPref());
+      setOsReducedMotion(resolveSystemReducedMotion());
+    };
+    return subscribeMotionChange(sync);
+  }, []);
 
   useEffect(() => {
     if (settingsOpen) {
@@ -103,6 +132,8 @@ export function SettingsModal() {
   const visibleAssetPanes = listVisiblePanes(assetDockTree);
   const initialFocusTargetRef = useRef<HTMLElement | null>(null);
   initialFocusTargetRef.current = tabRefs.current[effectiveTab];
+
+  const handoff = useModalHandoff(settingsOpen);
 
   useFocusTrap(dialogRef, settingsOpen, {
     initialFocusRef: initialFocusTargetRef,
@@ -182,6 +213,7 @@ export function SettingsModal() {
 
   return (
     <div
+      data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[85] bg-black/45 flex items-center justify-center p-4"
       onClick={() => setSettingsOpen(false)}
     >
@@ -263,6 +295,54 @@ export function SettingsModal() {
                       {m.label}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Screen motion preference switch */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-[11.5px]">화면 움직임</span>
+                  {uiTheme === "win98" ? (
+                    <span className="text-[10px] ui-muted">'98 테마에서는 움직임이 꺼집니다</span>
+                  ) : osReducedMotion && motionPref === "on" ? (
+                    <span className="text-[10px] ui-muted">OS 동작 줄이기 설정 우선 적용 중</span>
+                  ) : null}
+                </div>
+                <div role="radiogroup" aria-label="화면 움직임" className="ui-segmented">
+                  {MOTION_PREFS.map((m, idx) => {
+                    const checked = motionPref === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        ref={(el) => {
+                          motionRadioRefs.current[m.id] = el;
+                        }}
+                        type="button"
+                        role="radio"
+                        aria-checked={checked}
+                        tabIndex={checked ? 0 : -1}
+                        onClick={() => saveMotionPref(m.id)}
+                        onKeyDown={(e) => {
+                          if (isImeComposing(e)) return;
+                          const next = computeRovingIndex(idx, MOTION_PREFS.length, e.key, {
+                            orientation: "horizontal",
+                            wrap: true,
+                          });
+                          if (next !== null) {
+                            e.preventDefault();
+                            const target = MOTION_PREFS[next];
+                            saveMotionPref(target.id);
+                            motionRadioRefs.current[target.id]?.focus();
+                          }
+                        }}
+                        className={`!min-h-[24px] !px-3 text-[11px] ${
+                          checked ? "is-active font-semibold" : ""
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

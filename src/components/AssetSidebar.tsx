@@ -9,6 +9,7 @@ import {
   PRESET_CHAR_TAGS,
   saveCharacterTagsMap,
 } from "../lib/characterProfile";
+import { playArrival } from "../lib/motion";
 import {
   buildScriptTemplate,
   buildTranslationRelPath,
@@ -29,6 +30,8 @@ export type DraggedAssetPayload =
   | { kind: "character"; varName: string; displayName: string };
 
 export const RENPY_ASSET_MIME = "application/x-renpy-asset";
+
+let lastConsumedSidebarArrivalToken = 0;
 
 interface FlatTreeNode {
   id: string;
@@ -52,6 +55,7 @@ export function AssetSidebar() {
     sidebarActionRequest,
     selectedCharacterVar,
     runtimeCaps,
+    sidebarArrival,
     setSidebarTab,
     setSelectedCharacterVar,
     openFile,
@@ -123,8 +127,32 @@ export function AssetSidebar() {
   const imgInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const createInputRef = useRef<HTMLInputElement | null>(null);
+  const lastUserExpandedRef = useRef<{ key: string; at: number } | null>(null);
 
   useEffect(() => () => audioRef.current?.pause(), []);
+  useEffect(() => {
+    if (!sidebarArrival || sidebarArrival.token <= lastConsumedSidebarArrivalToken) return;
+    if (Date.now() - sidebarArrival.at > 3000) {
+      lastConsumedSidebarArrivalToken = sidebarArrival.token;
+      return;
+    }
+    const container = bodyRef.current;
+    if (!container) return;
+    const tone = sidebarArrival.kind === "image" ? "outline" : "default";
+    let count = 0;
+    for (const k of sidebarArrival.keys) {
+      if (count >= 24) break;
+      const fullKey = `${sidebarArrival.kind}:${k}`;
+      const el = container.querySelector<HTMLElement>(`[data-arrival-key="${CSS.escape(fullKey)}"]`);
+      if (el) {
+        playArrival(el, tone);
+        count += 1;
+      }
+    }
+    if (count > 0) {
+      lastConsumedSidebarArrivalToken = sidebarArrival.token;
+    }
+  }, [sidebarArrival, sidebarTab, projectIndex, expandedPaths]);
   useEffect(() => {
     audioRef.current?.pause();
     audioRef.current = null;
@@ -370,7 +398,15 @@ export function AssetSidebar() {
     expandedPaths[fileTerm ? `search:${key}` : key] ?? (Boolean(fileTerm) || defaultOpen);
 
   const toggleExpanded = (key: string, defaultOpen = false) => {
-    setExpandedPaths((prev) => ({ ...prev, [fileTerm ? `search:${key}` : key]: !isExpanded(key, defaultOpen) }));
+    const currentlyOpen = isExpanded(key, defaultOpen);
+    lastUserExpandedRef.current = !currentlyOpen ? { key, at: Date.now() } : null;
+    setExpandedPaths((prev) => ({ ...prev, [fileTerm ? `search:${key}` : key]: !currentlyOpen }));
+  };
+
+  const isRecentUserToggle = (key: string): boolean => {
+    if (fileTerm) return false;
+    const rec = lastUserExpandedRef.current;
+    return Boolean(rec && rec.key === key && Date.now() - rec.at < 250);
   };
 
   // Flat visible tree nodes for WAI-ARIA Tree View keyboard navigation
@@ -527,7 +563,7 @@ export function AssetSidebar() {
         void openFile(node.relPath);
         if (e.key === "Enter") requestFocus("code");
       } else if (node.kind === "label" && node.relPath && node.line) {
-        void openFile(node.relPath, node.line);
+        void openFile(node.relPath, node.line, false, { arrival: true });
         if (e.key === "Enter") requestFocus("code");
       }
       return;
@@ -600,7 +636,14 @@ export function AssetSidebar() {
           shortcut: "Enter",
           icon: node.kind === "label" ? "flag_purple" : "page_white_code",
           onSelect: () => {
-            if (node.relPath) void openFile(node.relPath, node.line);
+            if (node.relPath) {
+              void openFile(
+                node.relPath,
+                node.line,
+                false,
+                node.kind === "label" ? { arrival: true } : undefined,
+              );
+            }
             requestFocus("code");
           },
         },
@@ -777,6 +820,7 @@ export function AssetSidebar() {
         aria-label={`${img.spec} (${isBg ? "배경" : "스프라이트"})`}
         tabIndex={isFocused ? 0 : -1}
         data-img-idx={idx}
+        data-arrival-key={`image:${img.rel_path}`}
         data-pane-focus={isFocused ? "" : undefined}
         draggable
         onFocus={() => setFocusedImgIdx(idx)}
@@ -1317,6 +1361,7 @@ export function AssetSidebar() {
                     <div
                       role="treeitem"
                       data-tree-id={fileId}
+                      data-arrival-key={fileId}
                       data-pane-focus={effectiveFocusedTreeId === fileId ? "" : undefined}
                       aria-selected={isOpenFile}
                       aria-expanded={hasLabels ? expanded : undefined}
@@ -1353,7 +1398,13 @@ export function AssetSidebar() {
                           }}
                           className="win98-plain-btn w-3.5 h-3.5 inline-flex items-center justify-center shrink-0 text-[10px]"
                         >
-                          {expanded ? "▾" : "▸"}
+                          <span
+                            className="ui-tree-chevron"
+                            data-expanded={expanded ? "1" : "0"}
+                            data-user-toggle={isRecentUserToggle(script.rel_path) ? "1" : undefined}
+                          >
+                            ▸
+                          </span>
                         </button>
                       ) : (
                         <span className="w-3.5 shrink-0" />
@@ -1377,7 +1428,12 @@ export function AssetSidebar() {
                     </div>
 
                     {hasLabels && expanded && (
-                      <div role="group" className="pl-4 space-y-0.5 border-l border-dotted border-[var(--ui-border-strong)] ml-2.5 mt-0.5">
+                      <div
+                        role="group"
+                        className={`pl-4 space-y-0.5 border-l border-dotted border-[var(--ui-border-strong)] ml-2.5 mt-0.5 ${
+                          isRecentUserToggle(script.rel_path) ? "ui-tree-children" : ""
+                        }`}
+                      >
                         {script.labels.map((lbl) => {
                           const lblId = `lbl:${script.rel_path}:${lbl.name}:${lbl.line}`;
                           const lblNode: FlatTreeNode = {
@@ -1399,10 +1455,10 @@ export function AssetSidebar() {
                               onFocus={() => setFocusedTreeId(lblId)}
                               onClick={() => {
                                 setFocusedTreeId(lblId);
-                                void openFile(script.rel_path, lbl.line);
+                                void openFile(script.rel_path, lbl.line, false, { arrival: true });
                               }}
                               onDoubleClick={() => {
-                                void openFile(script.rel_path, lbl.line);
+                                void openFile(script.rel_path, lbl.line, false, { arrival: true });
                                 requestFocus("code");
                               }}
                               onContextMenu={(e) => {
@@ -1450,12 +1506,23 @@ export function AssetSidebar() {
                     }}
                     className="w-full text-left px-1 py-1 text-[11px] text-[var(--ui-text-muted)] ui-row-hover flex items-center gap-1 rounded-sm cursor-pointer ui-focus-inset"
                   >
-                    <span className="w-3.5 text-center text-[10px]">{isExpanded("__tl__", false) ? "▾" : "▸"}</span>
+                    <span className="w-3.5 text-center text-[10px]">
+                      <span
+                        className="ui-tree-chevron"
+                        data-expanded={isExpanded("__tl__", false) ? "1" : "0"}
+                        data-user-toggle={isRecentUserToggle("__tl__") ? "1" : undefined}
+                      >
+                        ▸
+                      </span>
+                    </span>
                     <SilkIcon name="folder_go" size={12} />
                     <span>번역 파일 tl/ ({tlScripts.length})</span>
                   </div>
                   {isExpanded("__tl__", false) && (
-                    <div role="group" className="pl-4 space-y-0.5 mt-0.5">
+                    <div
+                      role="group"
+                      className={`pl-4 space-y-0.5 mt-0.5 ${isRecentUserToggle("__tl__") ? "ui-tree-children" : ""}`}
+                    >
                       {tlScripts.map((sc) => {
                         const tlId = `file:${sc.rel_path}`;
                         const tlNode: FlatTreeNode = {
@@ -1471,6 +1538,7 @@ export function AssetSidebar() {
                             key={tlId}
                             role="treeitem"
                             data-tree-id={tlId}
+                            data-arrival-key={tlId}
                             aria-selected={sc.rel_path === activeFile}
                             tabIndex={effectiveFocusedTreeId === tlId ? 0 : -1}
                             onFocus={() => setFocusedTreeId(tlId)}
@@ -1690,6 +1758,7 @@ export function AssetSidebar() {
                     tabIndex={isFocused ? 0 : -1}
                     data-playing={isPlaying}
                     data-audio-idx={idx}
+                    data-arrival-key={`audio:${a.rel_path}`}
                     data-pane-focus={isFocused ? "" : undefined}
                     draggable
                     onFocus={() => setFocusedAudioIdx(idx)}

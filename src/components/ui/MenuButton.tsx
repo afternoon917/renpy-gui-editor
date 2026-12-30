@@ -43,11 +43,16 @@ export function MenuButton({
   const [openToLast, setOpenToLast] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const [coords, setCoords] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [flippedUp, setFlippedUp] = useState(false);
 
   const actionable = items.filter(isActionItem);
 
   useLayoutEffect(() => {
-    if (!open || !triggerRef.current || !menuRef.current) return;
+    if (!open) {
+      setFlippedUp(false);
+      return;
+    }
+    if (!triggerRef.current || !menuRef.current) return;
     const z = getCssZoomFactor();
     const tRect = triggerRef.current.getBoundingClientRect();
     const mRect = menuRef.current.getBoundingClientRect();
@@ -63,10 +68,18 @@ export function MenuButton({
     const desiredX = align === "right" ? tRight - mw : tLeft;
     const x = Math.min(Math.max(6, desiredX), Math.max(6, vw - mw - 8));
     const spaceBelow = vh - tBottom;
-    const y =
-      spaceBelow >= mh + 8 || spaceBelow >= tTop
-        ? Math.min(tBottom + 2, Math.max(6, vh - mh - 8))
-        : Math.max(6, tTop - mh - 2);
+    const openBelow = spaceBelow >= mh + 8 || spaceBelow >= tTop;
+    const y = openBelow
+      ? Math.min(tBottom + 2, Math.max(6, vh - mh - 8))
+      : Math.max(6, tTop - mh - 2);
+    setFlippedUp(!openBelow);
+    if (!openBelow && typeof menuRef.current.getAnimations === "function") {
+      for (const anim of menuRef.current.getAnimations()) {
+        if ("transitionProperty" in anim && (anim as CSSTransition).transitionProperty === "transform") {
+          anim.cancel();
+        }
+      }
+    }
     setCoords({ x, y });
   }, [open, align, items.length]);
 
@@ -195,6 +208,7 @@ export function MenuButton({
               e.stopPropagation();
             }}
             style={{ left: coords.x, top: coords.y }}
+            data-flipped={flippedUp ? "1" : undefined}
             className="ui-menu fixed z-[100] min-w-[196px] max-w-[300px] max-h-[82vh] overflow-y-auto py-1"
           >
             {items.map((item, idx) => {
