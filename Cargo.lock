@@ -2266,7 +2266,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "renpy-editor-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -2277,7 +2277,7 @@ dependencies = [
 
 [[package]]
 name = "renpy-gui-editor"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "renpy-editor-core",
  "serde",
