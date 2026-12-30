@@ -38,7 +38,7 @@ function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
     return (
       <div
         title={`${data.preview_text}\n(${data.file} · L${data.line} — 더블클릭하여 코드 열기)`}
-        className="window w-[200px] cursor-pointer shadow-md border-[var(--ui-border-strong)]"
+        className="flow-end-card window w-[200px] cursor-pointer border-[var(--ui-border-strong)]"
       >
         <Handle type="target" position={Position.Top} className="!bg-[var(--ui-danger)] !w-2 !h-2 !border-[var(--ui-surface)]" />
         <div className="title-bar !py-[2px] !px-[6px] inactive !bg-[var(--ui-subbar-bg)] !text-[var(--ui-subbar-text)]">
@@ -47,11 +47,11 @@ function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
               <SilkIcon name="flag_red" size={11} />
               <span>END</span>
             </span>
-            <span className="font-mono text-[9.5px] opacity-80">L{data.line}</span>
+            <span className="font-mono text-[10px] opacity-90">L{data.line}</span>
           </div>
         </div>
         <div className="window-body !m-0 px-2 py-1.5 bg-[var(--ui-card-bg)] text-[var(--ui-text)]">
-          <div className="text-[10.5px] leading-snug line-clamp-2 overflow-hidden break-words">
+          <div className="text-[11px] leading-[1.4] line-clamp-2 overflow-hidden break-words">
             {data.preview_text}
           </div>
         </div>
@@ -60,7 +60,7 @@ function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
   }
 
   return (
-    <div title="클릭하여 연결 강조 · 더블클릭하여 코드 열기" className="window w-[220px] cursor-pointer shadow-md">
+    <div title="클릭하여 연결 강조 · 더블클릭하여 코드 열기" className="window w-[220px] cursor-pointer">
       <Handle type="target" position={Position.Top} className="!bg-[var(--ui-accent)] !w-2 !h-2 !border-[var(--ui-surface)]" />
       <div
         className={`title-bar !py-[2px] !px-[5px] ${
@@ -87,7 +87,7 @@ function LabelNode({ data }: NodeProps<Node<FlowNodeData>>) {
         {data.preview_text && (
           <div
             title={data.preview_text}
-            className="text-[10px] leading-snug bg-[var(--ui-inset-bg)] text-[var(--ui-text)] win98-inset px-1.5 py-1 line-clamp-2 overflow-hidden break-words"
+            className="mt-1 text-[11px] leading-[1.4] text-[var(--ui-text)] line-clamp-2 overflow-hidden break-words"
           >
             {data.preview_text}
           </div>
@@ -112,6 +112,7 @@ function FlowGraphInner() {
   const [scale, setScale] = useState(initial?.zoom ?? 1);
   const [selection, setSelection] = useState<string>();
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [focusedEdgeId, setFocusedEdgeId] = useState<string | null>(null);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
@@ -120,6 +121,7 @@ function FlowGraphInner() {
     prevProjectRef.current = project;
     setSelection(undefined);
     setSelectedEdgeId(null);
+    setFocusedEdgeId(null);
     setHoveredEdgeId(null);
     setQuery("");
     const saved = viewports.get(project);
@@ -171,7 +173,7 @@ function FlowGraphInner() {
     const compactLabel = (raw: string | null, kind: string): string | undefined => {
       const text = raw ?? (kind === "call" ? "call" : "");
       if (!text) return undefined;
-      return text.length > 16 ? `${text.slice(0, 15)}…` : text;
+      return text.length > 28 ? `${text.slice(0, 27)}…` : text;
     };
 
     const edgeColor = (e: { broken: boolean; kind: string }) => {
@@ -210,18 +212,18 @@ function FlowGraphInner() {
         data,
         labelShowBg: true,
         labelBgPadding: [6, 3],
-        labelBgBorderRadius: 0,
+        labelBgBorderRadius: 4,
         animated: e.kind === "menu",
         style: {
           stroke,
           strokeWidth: 2,
           strokeDasharray: e.kind === "call" ? "5 4" : e.kind === "return" ? "4 3" : undefined,
         },
-        labelStyle: { fill: isDark ? "#fde68a" : "#000000", fontSize: 10, fontWeight: 700 },
+        labelStyle: { fill: "var(--ui-text)", fontSize: 10.5, fontWeight: 600 },
         labelBgStyle: {
-          fill: isDark ? "#1e2636" : "#ffffe1",
+          fill: "var(--ui-surface)",
           fillOpacity: 1,
-          stroke: isDark ? "#64748b" : "#000000",
+          stroke: "var(--ui-border-strong)",
           strokeWidth: 1,
         },
         markerEnd: {
@@ -234,7 +236,7 @@ function FlowGraphInner() {
     return { nodes: rfNodes, edges: rfEdges };
   }, [graph, isDark]);
 
-  const activeEdge = edges.find((e) => e.id === (selectedEdgeId ?? hoveredEdgeId)) ?? null;
+  const activeEdge = edges.find((e) => e.id === (selectedEdgeId ?? focusedEdgeId ?? hoveredEdgeId)) ?? null;
   const activeNode =
     !activeEdge && selected ? graph?.nodes.find((n) => n.id === selected) ?? null : null;
   const edgeKindBadge = (d: FlowEdgeData) => {
@@ -257,9 +259,49 @@ function FlowGraphInner() {
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e) || isTextInputElement(e.target)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "Escape" && (selectedEdgeId || selection)) {
+    const targetEl = e.target instanceof Element ? e.target : null;
+    const edgeEl = targetEl?.closest(".react-flow__edge[data-id]") ?? null;
+    const nodeEl = targetEl?.closest(".react-flow__node[data-id]") ?? null;
+    if (edgeEl && (e.key === "Enter" || e.key === " ")) {
+      const edgeId = edgeEl.getAttribute("data-id");
+      if (edgeId) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (selectedEdgeId !== edgeId) {
+          setSelectedEdgeId(edgeId);
+          setFocusedEdgeId(edgeId);
+          setSelection(undefined);
+        } else {
+          const selEdge = edges.find((ed) => ed.id === edgeId);
+          if (selEdge?.data?.file && selEdge.data.line) {
+            void openFile(selEdge.data.file, selEdge.data.line);
+          }
+        }
+        return;
+      }
+    }
+    if (nodeEl && e.key === "Enter") {
+      const nodeId = nodeEl.getAttribute("data-id");
+      if (nodeId) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (selection !== nodeId) {
+          setSelection(nodeId);
+          setSelectedEdgeId(null);
+          setFocusedEdgeId(null);
+        } else {
+          const nd = graph?.nodes.find((n) => n.id === nodeId);
+          if (nd && !nd.missing) {
+            void openFile(nd.file, nd.line);
+          }
+        }
+        return;
+      }
+    }
+    if (e.key === "Escape" && (selectedEdgeId || focusedEdgeId || selection)) {
       e.preventDefault();
       setSelectedEdgeId(null);
+      setFocusedEdgeId(null);
       setSelection(undefined);
       return;
     }
@@ -306,6 +348,7 @@ function FlowGraphInner() {
             <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#67c8ff" : "#000080" }} />jump</span>
             <span><i className="w-3 h-0.5 border-t-2 border-dashed inline-block align-middle mr-0.5" style={{ borderColor: isDark ? "#5eead4" : "#008080" }} />call</span>
             <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#fbbf24" : "#b05000" }} />menu</span>
+            <span><i className="w-3 h-0.5 border-t-2 border-dashed inline-block align-middle mr-0.5" style={{ borderColor: isDark ? "#94a3b8" : "#64748b" }} />종료</span>
             <span><i className="w-3 h-0.5 inline-block align-middle mr-0.5" style={{ backgroundColor: isDark ? "#f87171" : "#c00000" }} />깨진 점프</span>
           </span>
         </div>
@@ -343,12 +386,40 @@ function FlowGraphInner() {
         </div>
       )}
 
-      <div className="relative win98-inset flex-1 min-h-0" style={{ backgroundColor: "var(--ui-graph-bg)" }}>
+      <div
+        className="relative win98-inset flex-1 min-h-0"
+        style={{ backgroundColor: "var(--ui-graph-bg)" }}
+        onFocusCapture={(e) => {
+          const t = e.target instanceof Element ? e.target : null;
+          const edgeEl = t?.closest(".react-flow__edge[data-id]");
+          if (edgeEl) {
+            const id = edgeEl.getAttribute("data-id");
+            if (id) setFocusedEdgeId(id);
+            return;
+          }
+          if (t?.closest(".react-flow__node[data-id]")) {
+            setFocusedEdgeId(null);
+          }
+        }}
+        onBlurCapture={(e) => {
+          const next = e.relatedTarget instanceof Element ? e.relatedTarget : null;
+          if (
+            !next ||
+            (!next.closest('[data-pane-region="graph"]') &&
+              !next.closest('[aria-label="선택된 연결 상세"]')) ||
+            (!next.closest(".react-flow__edge[data-id]") &&
+              !next.closest('[aria-label="선택된 연결 상세"]'))
+          ) {
+            setFocusedEdgeId(null);
+          }
+        }}
+      >
         <ReactFlow<Node<FlowNodeData>, Edge<FlowEdgeData>>
           nodes={nodes.map(n => ({ ...n, selected: selected === n.id, className: current === n.id ? "editing-label" : "" }))}
           edges={edges.map((edge) => {
             const emphasize =
               edge.id === selectedEdgeId ||
+              edge.id === focusedEdgeId ||
               edge.id === hoveredEdgeId ||
               (selected && [edge.source, edge.target].includes(selected));
             return emphasize ? { ...edge, style: { ...edge.style, strokeWidth: 4 } } : edge;
@@ -363,11 +434,13 @@ function FlowGraphInner() {
           onPaneClick={() => {
             setSelection(undefined);
             setSelectedEdgeId(null);
+            setFocusedEdgeId(null);
             setHoveredEdgeId(null);
           }}
           onNodeClick={(_e, node) => {
             setSelection(node.id);
             setSelectedEdgeId(null);
+            setFocusedEdgeId(null);
           }}
           onNodeDoubleClick={(_e, node) => {
             if (!node.data.missing) void openFile(node.data.file, node.data.line);
@@ -438,16 +511,16 @@ function FlowGraphInner() {
           <MiniMap
             pannable
             zoomable
-            bgColor={isDark ? "#151c27" : "#efefef"}
-            maskColor={isDark ? "rgba(1, 170, 255, 0.14)" : "rgba(0, 0, 128, 0.12)"}
-            nodeStrokeColor={isDark ? "#cbd5e1" : "#000000"}
-            nodeStrokeWidth={2}
+            bgColor="var(--ui-surface)"
+            maskColor="color-mix(in srgb, var(--ui-text) 8%, transparent)"
+            nodeStrokeColor="transparent"
+            nodeStrokeWidth={0}
             style={{ width: 150, height: 100, border: "1px solid var(--ui-border-strong)" }}
             nodeColor={(n) => {
               const d = n.data as FlowNodeData | undefined;
               if (d?.missing) return isDark ? "#f87171" : "#c00000";
               if (d?.is_ending) return isDark ? "#94a3b8" : "#64748b";
-              if (d?.is_entry) return isDark ? "#01aaff" : "#000080";
+              if (d?.is_entry) return "var(--ui-accent)";
               return isDark ? "#64748b" : "#6b7280";
             }}
           />

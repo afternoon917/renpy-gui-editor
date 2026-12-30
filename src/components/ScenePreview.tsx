@@ -297,28 +297,28 @@ export function ScenePreview() {
           )}
 
           {/* Top HUD badges */}
-          <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-2 pointer-events-none z-30">
-            <div className="flex items-center gap-1">
+          <div className="preview-hud absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-2 pointer-events-none z-30">
+            <div className="flex items-center gap-1 min-w-0">
               {sceneState?.active_label && (
-                <span className="px-1.5 py-0.5 bg-[#000080]/85 text-white border border-white/50 text-[10px] font-mono inline-flex items-center gap-1">
+                <span className="preview-hud-pill inline-flex items-center gap-1 font-mono truncate">
                   <SilkIcon name="flag_purple" size={10} />
-                  {sceneState.active_label} · L{cursorLine}
+                  <span className="truncate">{sceneState.active_label} · L{cursorLine}</span>
                 </span>
               )}
               {sceneState?.transition && (
-                <span className="px-1.5 py-0.5 ui-tip text-[9.5px] inline-flex items-center gap-1">
+                <span className="preview-hud-pill inline-flex items-center gap-1 shrink-0">
                   <SilkIcon name="wand" size={10} />
                   with {sceneState.transition}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1 pointer-events-auto">
+            <div className="flex items-center gap-1 pointer-events-auto min-w-0 shrink-0">
               {sceneState?.bgm_file && (
                 <button
                   type="button"
                   onClick={() => sceneState.bgm_line && setCursorLine(sceneState.bgm_line)}
                   title={sceneState.bgm_line ? `클릭: BGM 코드(L${sceneState.bgm_line})로 이동` : undefined}
-                  className="win98-plain-btn px-1.5 py-0.5 ui-tip text-[9.5px] inline-flex items-center gap-1 max-w-[160px] truncate hover:opacity-90"
+                  className="win98-plain-btn preview-hud-pill inline-flex items-center gap-1 max-w-[160px] truncate hover:opacity-90"
                 >
                   <SilkIcon name="music" size={10} />
                   <span className="truncate">{sceneState.bgm_file.split("/").pop()}</span>
@@ -572,20 +572,32 @@ export function ScenePreview() {
                 >
                   {renderRenpyText(sceneState.dialogue_text)}
                 </p>
-                {(dialogueTruncated || dialogueExpanded) && (
-                  <div className="flex justify-end mt-0.5">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDialogueExpanded((v) => !v);
-                      }}
-                      className="win98-plain-btn text-[10px] underline text-[#93c5fd] hover:text-white px-1 py-0.5"
-                    >
-                      {dialogueExpanded ? "접기" : "전문 보기"}
-                    </button>
-                  </div>
-                )}
+                {(dialogueTruncated || dialogueExpanded) && (() => {
+                  const plain = sceneState.dialogue_text.replace(/\{[^}]*\}/g, "");
+                  const isLong = plain.length >= 140 || (plain.match(/\n/g)?.length ?? 0) >= 3;
+                  return (
+                    <div className="flex items-center justify-between gap-2 mt-0.5">
+                      {dialogueTruncated && isLong ? (
+                        <span className="text-[10px] text-amber-300 font-semibold inline-flex items-center gap-1 truncate">
+                          <SilkIcon name="error" size={11} />
+                          긴 대사 — 게임에서 잘릴 수 있음
+                        </span>
+                      ) : (
+                        <span />
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDialogueExpanded((v) => !v);
+                        }}
+                        className="win98-plain-btn text-[10px] underline text-[#93c5fd] hover:text-white px-1 py-0.5 shrink-0"
+                      >
+                        {dialogueExpanded ? "접기" : "전문 보기"}
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}

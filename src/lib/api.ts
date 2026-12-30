@@ -115,8 +115,57 @@ export function triggerBlobDownload(blob: Blob, fileName: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1200);
 }
 
+export interface SaveScriptOptions {
+  lineEnding?: "lf" | "crlf";
+  hasBom?: boolean;
+  expectedHash?: string | null;
+  force?: boolean;
+}
+
+export const EXTERNAL_CONFLICT_PREFIX = "EXTERNAL_CONFLICT:";
+
+export function isExternalConflictError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes(EXTERNAL_CONFLICT_PREFIX);
+}
+
+export function detectLineEnding(text: string): "lf" | "crlf" {
+  let crlf = 0;
+  let lf = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\r" && text[i + 1] === "\n") {
+      crlf += 1;
+      i += 1;
+    } else if (text[i] === "\n") {
+      lf += 1;
+    }
+  }
+  return crlf > 0 && crlf >= lf ? "crlf" : "lf";
+}
+
+export function formatTextForDisk(content: string, lineEnding: "lf" | "crlf", hasBom: boolean): string {
+  const stripped = content.startsWith("\uFEFF") ? content.slice(1) : content;
+  const normalized = stripped.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  const withLe = lineEnding === "crlf" ? normalized.replace(/\n/g, "\r\n") : normalized;
+  return hasBom ? `\uFEFF${withLe}` : withLe;
+}
+
+function hashTextSync(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= c ^ (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}-${text.length.toString(16)}`;
+}
+
 // Browser preview in-memory virtual FS backed by public/sample-project/
 const browserFiles = new Map<string, string>();
+const browserFileMeta = new Map<string, { hasBom: boolean; lineEnding: "lf" | "crlf"; contentHash: string }>();
 const browserEncodingWarnings = new Map<string, string>();
 const NON_UTF8_WARNING =
   "UTF-8이 아닌 인코딩(예: CP949/EUC-KR) 바이트가 포함되어 읽기 전용으로 열었습니다. 원본 손상을 막기 위해 저장이 잠겨 있습니다. 외부 편집기에서 UTF-8로 변환한 뒤 다시 열어 주세요.";
@@ -221,23 +270,32 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
   const manifest: { name: string; scripts: string[]; images: string[]; audio: string[] } = await manifestRes.json();
 
   browserFiles.clear();
+  browserFileMeta.clear();
   browserEncodingWarnings.clear();
   const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
   const lossyUtf8 = new TextDecoder("utf-8");
   for (const rel of manifest.scripts) {
     const res = await fetch(`/sample-project/game/${rel}`);
     let text = "";
+    let hasBom = false;
+    let contentHash = hashTextSync("");
     if (res.ok) {
       const buf = await res.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      hasBom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+      let rawText = "";
       try {
-        text = strictUtf8.decode(buf);
+        rawText = strictUtf8.decode(buf);
       } catch {
-        text = lossyUtf8.decode(buf);
+        rawText = lossyUtf8.decode(buf);
         browserEncodingWarnings.set(rel, NON_UTF8_WARNING);
       }
-      if (text.startsWith("\uFEFF")) text = text.slice(1);
+      contentHash = hashTextSync(rawText);
+      text = rawText.startsWith("\uFEFF") ? rawText.slice(1) : rawText;
     }
+    const lineEnding = detectLineEnding(text);
     browserFiles.set(rel, text);
+    browserFileMeta.set(rel, { hasBom, lineEnding, contentHash });
   }
 
   const images = manifest.images.map((rel) => {
@@ -314,23 +372,63 @@ export async function openSampleProject(): Promise<ProjectIndex> {
 export async function readScriptFile(projectRoot: string, relPath: string): Promise<ScriptFilePayload> {
   if (isTauri()) return invoke<ScriptFilePayload>("read_script_file", { projectRoot, relPath });
   const content = browserFiles.get(relPath) ?? "";
+  const meta = browserFileMeta.get(relPath);
+  const lineEnding = meta?.lineEnding ?? detectLineEnding(content);
+  const hasBom = meta?.hasBom ?? false;
+  const contentHash = meta?.contentHash ?? hashTextSync(formatTextForDisk(content, lineEnding, hasBom));
   return {
     rel_path: relPath,
     content,
     blocks: parseScript(content),
     encoding_warning: browserEncodingWarnings.get(relPath) ?? null,
+    has_bom: hasBom,
+    line_ending: lineEnding,
+    content_hash: contentHash,
   };
 }
 
-export async function saveScriptFile(projectRoot: string, relPath: string, content: string): Promise<ScriptFilePayload> {
-  if (isTauri()) return invoke<ScriptFilePayload>("save_script_file", { projectRoot, relPath, content });
+export async function saveScriptFile(
+  projectRoot: string,
+  relPath: string,
+  content: string,
+  opts?: SaveScriptOptions,
+): Promise<ScriptFilePayload> {
+  if (isTauri()) {
+    return invoke<ScriptFilePayload>("save_script_file", {
+      projectRoot,
+      relPath,
+      content,
+      lineEnding: opts?.lineEnding ?? null,
+      hasBom: opts?.hasBom ?? null,
+      expectedHash: opts?.expectedHash ?? null,
+      force: opts?.force ?? false,
+    });
+  }
   if (browserEncodingWarnings.has(relPath) && content.includes("\uFFFD")) {
     throw new Error("UTF-8이 아닌 원본 파일을 깨진 문자(\uFFFD)가 포함된 상태로 덮어쓸 수 없습니다. 먼저 원본 파일을 UTF-8로 변환해 주세요.");
   }
+  const existingMeta = browserFileMeta.get(relPath);
+  if (!opts?.force && opts?.expectedHash && existingMeta && existingMeta.contentHash !== opts.expectedHash) {
+    throw new Error(`${EXTERNAL_CONFLICT_PREFIX}디스크의 '${relPath}' 파일이 외부에서 변경되었습니다.`);
+  }
+  const lineEnding = opts?.lineEnding ?? existingMeta?.lineEnding ?? detectLineEnding(content);
+  const hasBom = opts?.hasBom ?? existingMeta?.hasBom ?? false;
+  const diskText = formatTextForDisk(content, lineEnding, hasBom);
+  const contentHash = hashTextSync(diskText);
+  const cleanContent = diskText.startsWith("\uFEFF") ? diskText.slice(1) : diskText;
   browserEncodingWarnings.delete(relPath);
-  browserFiles.set(relPath, content);
+  browserFiles.set(relPath, cleanContent);
+  browserFileMeta.set(relPath, { hasBom, lineEnding, contentHash });
   refreshBrowserIndex();
-  return { rel_path: relPath, content, blocks: parseScript(content), encoding_warning: null };
+  return {
+    rel_path: relPath,
+    content: cleanContent,
+    blocks: parseScript(cleanContent),
+    encoding_warning: null,
+    has_bom: hasBom,
+    line_ending: lineEnding,
+    content_hash: contentHash,
+  };
 }
 
 export async function createScriptFile(projectRoot: string, relPath: string, content: string): Promise<ScriptFilePayload> {
@@ -340,10 +438,21 @@ export async function createScriptFile(projectRoot: string, relPath: string, con
   if (browserFiles.has(normalized)) {
     throw new Error(`이미 존재하는 파일입니다: ${normalized}`);
   }
+  const lineEnding = detectLineEnding(content);
+  const contentHash = hashTextSync(content);
   browserEncodingWarnings.delete(normalized);
   browserFiles.set(normalized, content);
+  browserFileMeta.set(normalized, { hasBom: false, lineEnding, contentHash });
   refreshBrowserIndex();
-  return { rel_path: normalized, content, blocks: parseScript(content), encoding_warning: null };
+  return {
+    rel_path: normalized,
+    content,
+    blocks: parseScript(content),
+    encoding_warning: null,
+    has_bom: false,
+    line_ending: lineEnding,
+    content_hash: contentHash,
+  };
 }
 
 export async function importAssetFiles(

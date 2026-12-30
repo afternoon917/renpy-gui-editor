@@ -66,12 +66,15 @@ export function Toolbar() {
   const previewOpen = hasPane(dockTree, "preview");
   const inspectorOpen = hasPane(dockTree, "inspector");
 
+  const historyScopeActive = activeWorkspace === "editor" || activeWorkspace === "gui";
   const undoDisabled =
+    !historyScopeActive ||
     (activeWorkspace === "gui" && !media && !work.editing) ||
     (media
       ? !work.mediaHistory?.canUndo
       : (activeWorkspace === "gui" ? guiPast : undoStack).length === 0);
   const redoDisabled =
+    !historyScopeActive ||
     (activeWorkspace === "gui" && !media && !work.editing) ||
     (media
       ? !work.mediaHistory?.canRedo

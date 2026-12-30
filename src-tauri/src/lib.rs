@@ -8,12 +8,12 @@ use std::sync::Mutex;
 
 use renpy_editor_core::{
     apply_edit_patch, apply_project_gui_design as core_apply_gui_design, build_flow_graph,
-    create_asset_folder_in_project, decode_base64,
-    delete_managed_project as core_delete_managed_project, encode_base64, evaluate_scene_state,
-    export_project_zip_to_bytes, export_project_zip_to_file, import_asset_bytes_to_project,
-    import_font_bytes_to_project, import_project_font as core_import_project_font,
-    import_project_zip_bytes, list_managed_projects as core_list_managed_projects,
-    move_asset_file_in_project, parse_script,
+    content_hash_bytes, create_asset_folder_in_project, decode_base64,
+    delete_managed_project as core_delete_managed_project, detect_line_ending, encode_base64,
+    evaluate_scene_state, export_project_zip_to_bytes, export_project_zip_to_file,
+    format_text_for_disk, import_asset_bytes_to_project, import_font_bytes_to_project,
+    import_project_font as core_import_project_font, import_project_zip_bytes,
+    list_managed_projects as core_list_managed_projects, move_asset_file_in_project, parse_script,
     read_project_build_config as core_read_build_config,
     read_project_gui_design as core_read_gui_design, read_text_checked, resolve_game_dir,
     restore_project_gui_backup as core_restore_gui_backup, sanitize_rel_path,
@@ -45,6 +45,12 @@ struct ScriptFilePayload {
     blocks: Vec<ScriptBlock>,
     #[serde(default)]
     encoding_warning: Option<String>,
+    #[serde(default)]
+    has_bom: bool,
+    #[serde(default)]
+    line_ending: String,
+    #[serde(default)]
+    content_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -266,10 +272,63 @@ fn find_bundled_sample_dir(app: &AppHandle) -> Option<PathBuf> {
     extract_sample_from_embedded_assets(app)
 }
 
+fn ensure_writable_sample_copy(app: &AppHandle, source_dir: &Path) -> PathBuf {
+    let Ok(data_dir) = app.path().app_data_dir() else {
+        return source_dir.to_path_buf();
+    };
+    let target_dir = data_dir.join("sample-project");
+    let src_canon = strip_windows_verbatim_prefix(
+        &source_dir.canonicalize().unwrap_or_else(|_| source_dir.to_path_buf()),
+    );
+    let tgt_canon = strip_windows_verbatim_prefix(
+        &target_dir.canonicalize().unwrap_or_else(|_| target_dir.clone()),
+    );
+    if src_canon.starts_with(&tgt_canon) {
+        return src_canon;
+    }
+    let marker = target_dir.join(".sample-v1");
+    if marker.is_file() && target_dir.join("game").join("script.rpy").is_file() {
+        return strip_windows_verbatim_prefix(
+            &target_dir.canonicalize().unwrap_or(target_dir),
+        );
+    }
+    let mut copied = 0usize;
+    for entry in walkdir::WalkDir::new(&src_canon)
+        .into_iter()
+        .filter_map(|e| e.ok())
+    {
+        let Ok(rel) = entry.path().strip_prefix(&src_canon) else {
+            continue;
+        };
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        let dest = target_dir.join(rel);
+        if entry.file_type().is_dir() {
+            let _ = fs::create_dir_all(&dest);
+        } else if entry.file_type().is_file() {
+            if let Some(parent) = dest.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if fs::copy(entry.path(), &dest).is_ok() {
+                copied += 1;
+            }
+        }
+    }
+    if copied > 0 && target_dir.join("game").join("script.rpy").is_file() {
+        let _ = fs::write(&marker, "v1\n");
+        return strip_windows_verbatim_prefix(
+            &target_dir.canonicalize().unwrap_or(target_dir),
+        );
+    }
+    src_canon
+}
+
 #[tauri::command]
 fn open_sample_project(app: AppHandle) -> Result<ProjectIndex, String> {
-    let sample_dir = find_bundled_sample_dir(&app)
+    let bundled_dir = find_bundled_sample_dir(&app)
         .ok_or_else(|| "내장 샘플 프로젝트(sample-project)를 찾을 수 없습니다.".to_string())?;
+    let sample_dir = ensure_writable_sample_copy(&app, &bundled_dir);
     let index = scan_project(&sample_dir)?;
     allow_project_assets(&app, &index.root_path);
     Ok(index)
@@ -321,31 +380,72 @@ fn read_script_file(project_root: String, rel_path: String) -> Result<ScriptFile
         content: res.content,
         blocks,
         encoding_warning,
+        has_bom: res.has_bom,
+        line_ending: res.line_ending,
+        content_hash: Some(res.content_hash),
     })
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn save_script_file(
     project_root: String,
     rel_path: String,
     content: String,
+    line_ending: Option<String>,
+    has_bom: Option<bool>,
+    expected_hash: Option<String>,
+    force: Option<bool>,
 ) -> Result<ScriptFilePayload, String> {
     let (_root, game_dir) = resolve_game_dir(Path::new(&project_root))?;
     let (clean_rel, full) = resolve_safe_script_path(&game_dir, &rel_path)?;
-    if full.exists() && content.contains('\u{FFFD}') {
-        if let Ok(bytes) = fs::read(&full) {
-            if std::str::from_utf8(&bytes).is_err() {
-                return Err("UTF-8이 아닌 원본 파일을 깨진 문자(\u{FFFD})가 포함된 상태로 덮어쓸 수 없습니다. 먼저 원본 파일을 UTF-8로 변환해 주세요.".to_string());
+    let existing_bytes = if full.exists() { fs::read(&full).ok() } else { None };
+    if let Some(bytes) = existing_bytes.as_deref() {
+        if content.contains('\u{FFFD}') && std::str::from_utf8(bytes).is_err() {
+            return Err("UTF-8이 아닌 원본 파일을 깨진 문자(\u{FFFD})가 포함된 상태로 덮어쓸 수 없습니다. 먼저 원본 파일을 UTF-8로 변환해 주세요.".to_string());
+        }
+        if !force.unwrap_or(false) {
+            if let Some(expected) = expected_hash.as_deref().filter(|s| !s.is_empty()) {
+                let disk_hash = content_hash_bytes(bytes);
+                if disk_hash != expected {
+                    return Err(format!(
+                        "EXTERNAL_CONFLICT:디스크의 '{clean_rel}' 파일이 외부에서 변경되었습니다."
+                    ));
+                }
             }
         }
     }
-    write_text_atomic(&full, &content)?;
-    let blocks = parse_script(&content);
+    let effective_le: &str = match line_ending.as_deref() {
+        Some("crlf") => "crlf",
+        Some("lf") => "lf",
+        _ => existing_bytes
+            .as_deref()
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .map(detect_line_ending)
+            .unwrap_or_else(|| detect_line_ending(&content)),
+    };
+    let effective_bom = has_bom.unwrap_or_else(|| {
+        existing_bytes
+            .as_deref()
+            .map(|b| b.starts_with(&[0xEF, 0xBB, 0xBF]))
+            .unwrap_or(false)
+    });
+    let disk_text = format_text_for_disk(&content, effective_le, effective_bom);
+    write_text_atomic(&full, &disk_text)?;
+    let new_hash = content_hash_bytes(disk_text.as_bytes());
+    let clean_content = disk_text
+        .strip_prefix('\u{feff}')
+        .unwrap_or(&disk_text)
+        .to_string();
+    let blocks = parse_script(&clean_content);
     Ok(ScriptFilePayload {
         rel_path: clean_rel,
-        content,
+        content: clean_content,
         blocks,
         encoding_warning: None,
+        has_bom: effective_bom,
+        line_ending: effective_le.to_string(),
+        content_hash: Some(new_hash),
     })
 }
 
@@ -375,6 +475,8 @@ fn create_script_file(
         fs::create_dir_all(parent)
             .map_err(|e| format!("디렉터리를 생성할 수 없습니다: {e}"))?;
     }
+    let line_ending = detect_line_ending(&content).to_string();
+    let content_hash = content_hash_bytes(content.as_bytes());
     fs::write(&full, &content).map_err(|e| format!("파일 생성 실패: {e}"))?;
     allow_project_assets(&app, &root.to_string_lossy());
     let blocks = parse_script(&content);
@@ -383,6 +485,9 @@ fn create_script_file(
         content,
         blocks,
         encoding_warning: None,
+        has_bom: false,
+        line_ending,
+        content_hash: Some(content_hash),
     })
 }
 
@@ -509,9 +614,12 @@ fn apply_block_edit(
     let blocks = parse_script(&updated);
     Ok(ScriptFilePayload {
         rel_path,
-        content: updated,
+        content: updated.clone(),
         blocks,
         encoding_warning: None,
+        has_bom: false,
+        line_ending: detect_line_ending(&updated).to_string(),
+        content_hash: None,
     })
 }
 

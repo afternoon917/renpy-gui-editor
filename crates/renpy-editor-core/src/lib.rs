@@ -13,9 +13,10 @@ pub use gui_ops::*;
 pub use model::*;
 pub use parser::{apply_edit_patch, delete_lines, format_block, insert_lines_after, move_block, parse_script, patch_block};
 pub use project::{
-    derive_image_spec, read_text_checked, read_text_lossy, resolve_game_dir, resolve_image_asset,
-    sanitize_rel_path, scan_project, strip_windows_verbatim_prefix, unique_dest_path,
-    write_text_atomic, ReadTextResult,
+    content_hash_bytes, derive_image_spec, detect_line_ending, format_text_for_disk,
+    read_text_checked, read_text_lossy, resolve_game_dir, resolve_image_asset, sanitize_rel_path,
+    scan_project, strip_windows_verbatim_prefix, unique_dest_path, write_text_atomic,
+    ReadTextResult,
 };
 pub use project_ops::*;
 pub use scene_state::evaluate_scene_state;
@@ -969,6 +970,45 @@ label start:
         let bom_res = read_text_checked(&bom_path).unwrap();
         assert!(!bom_res.had_invalid_utf8);
         assert_eq!(bom_res.content, "label start:\n    \"안녕\"\n");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v032_part2_crlf_bom_and_content_hash() {
+        assert_eq!(detect_line_ending("a\r\nb\r\nc\r\n"), "crlf");
+        assert_eq!(detect_line_ending("a\nb\nc\n"), "lf");
+        assert_eq!(detect_line_ending("a\r\nb\nc\nd\n"), "lf");
+
+        let crlf_bom_disk = format_text_for_disk("\u{feff}label start:\n    \"안녕\"\n", "crlf", true);
+        assert!(crlf_bom_disk.starts_with('\u{feff}'));
+        assert_eq!(crlf_bom_disk.matches('\u{feff}').count(), 1);
+        assert_eq!(crlf_bom_disk, "\u{feff}label start:\r\n    \"안녕\"\r\n");
+
+        let lf_clean = format_text_for_disk("\u{feff}label start:\r\n    \"안녕\"\r\n", "lf", false);
+        assert_eq!(lf_clean, "label start:\n    \"안녕\"\n");
+
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("renpy_studio_v032_p2_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("script.rpy");
+        fs::write(&path, crlf_bom_disk.as_bytes()).unwrap();
+
+        let r1 = read_text_checked(&path).unwrap();
+        assert!(r1.has_bom);
+        assert_eq!(r1.line_ending, "crlf");
+        assert_eq!(r1.content, "label start:\r\n    \"안녕\"\r\n");
+
+        // Same bytes -> identical hash; external edit -> different hash
+        let r1_again = read_text_checked(&path).unwrap();
+        assert_eq!(r1.content_hash, r1_again.content_hash);
+
+        let updated = format_text_for_disk("label start:\n    \"수정됨\"\n", "crlf", true);
+        fs::write(&path, updated.as_bytes()).unwrap();
+        let r2 = read_text_checked(&path).unwrap();
+        assert_ne!(r1.content_hash, r2.content_hash);
+        assert!(r2.has_bom);
+        assert_eq!(r2.line_ending, "crlf");
 
         let _ = fs::remove_dir_all(&dir);
     }

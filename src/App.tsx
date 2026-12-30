@@ -120,9 +120,15 @@ export function App() {
   // Keep native OS title bar synchronized
   useEffect(() => {
     const proj = projectIndex?.name ?? "프로젝트 없음";
-    const filePart = activeWorkspace==="gui" ? " · "+(work.current?.name??"에셋")+(work.dirty?"*":"") : activeFile ? ` [${activeFile}${dirty ? "*" : ""}]` : "";
-    document.title = `Ren'Py Studio — ${proj}${filePart}`;
-  }, [projectIndex?.name, activeFile, dirty,activeWorkspace,work.current?.name,work.dirty]);
+    const filePart = activeWorkspace === "gui" ? " · " + (work.current?.name ?? "에셋") + (work.dirty ? "*" : "") : activeFile ? ` [${activeFile}${dirty ? "*" : ""}]` : "";
+    const title = `Ren'Py Studio — ${proj}${filePart}`;
+    document.title = title;
+    if (api.isTauri() && !/Android/i.test(navigator.userAgent)) {
+      void import("@tauri-apps/api/window")
+        .then(({ getCurrentWindow }) => getCurrentWindow().setTitle(title))
+        .catch(() => {});
+    }
+  }, [projectIndex?.name, activeFile, dirty, activeWorkspace, work.current?.name, work.dirty]);
 
   // Global Ctrl + Mouse Wheel UI Scale (yields to React Flow canvas zoom)
   useEffect(() => {
@@ -446,7 +452,11 @@ export function App() {
           setWorkspace("learn");
           return;
         }
-        if ((key === "z" || key === "y") && !isTextInputElement(e.target)) {
+        if (
+          (key === "z" || key === "y") &&
+          !isTextInputElement(e.target) &&
+          (es.activeWorkspace === "editor" || es.activeWorkspace === "gui")
+        ) {
           e.preventDefault();
           if (key === "y" || e.shiftKey) redo();
           else undo();

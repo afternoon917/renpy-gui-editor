@@ -327,7 +327,7 @@ export function SceneTimeline() {
             aria-label="타임라인 범위"
             value={timelineScope}
             onChange={(e) => setTimelineScope(e.target.value as "label" | "file")}
-            className="h-[20px] pl-1 pr-5 w-[84px] shrink-0 text-[10.5px] leading-none"
+            className="h-[22px] pl-1 pr-5 min-w-[88px] w-auto shrink-0 text-[10.5px] leading-none"
             title="범위 전환 (S)"
           >
             <option value="file">파일 전체</option>
@@ -338,7 +338,7 @@ export function SceneTimeline() {
             aria-label="타임라인 플래그 필터"
             value={timelineFilter}
             onChange={(e) => setTimelineFilter(e.target.value as "all" | "visual" | "dialogue")}
-            className="h-[20px] pl-1 pr-5 w-[90px] shrink-0 text-[10.5px] leading-none"
+            className="h-[22px] pl-1 pr-5 min-w-[98px] w-auto shrink-0 text-[10.5px] leading-none"
             title="필터 순환 (V)"
           >
             <option value="all">전체 플래그</option>
@@ -367,7 +367,7 @@ export function SceneTimeline() {
           e.stopPropagation();
           openTimelineMenu(e.clientX, e.clientY, e.currentTarget);
         }}
-        className="relative h-[34px] shrink-0 win98-inset overflow-visible cursor-ew-resize mx-0.5 ui-focus-inset touch-pan-y"
+        className="relative h-[38px] shrink-0 win98-inset overflow-visible cursor-ew-resize mx-0.5 ui-focus-inset touch-pan-y"
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           if ((e.target as HTMLElement).closest("[data-flag-pin='1']")) return;
@@ -390,7 +390,7 @@ export function SceneTimeline() {
           draggingRef.current = false;
         }}
       >
-        <div className="absolute inset-x-[2px] bottom-[2px] h-[9px] overflow-hidden flex">
+        <div className="absolute inset-x-[2px] bottom-[1px] h-[11px] overflow-hidden flex">
           {data.sceneBands.map((band, i) => (
             <div
               key={`${band.spec}-${i}`}
@@ -403,7 +403,7 @@ export function SceneTimeline() {
               className="timeline-band h-full border-r border-white/60 flex items-center px-1 overflow-hidden"
               title={`${band.spec} (L${band.startLine}–L${band.endLine})`}
             >
-              <span className="text-[8.5px] text-white font-bold truncate drop-shadow">{band.spec}</span>
+              <span className="text-[9px] leading-none text-white font-bold truncate drop-shadow">{band.spec}</span>
             </div>
           ))}
         </div>
@@ -429,7 +429,7 @@ export function SceneTimeline() {
                 if (e.pointerType !== "touch") setHovered((cur) => (cur?.id === flag.id ? null : cur));
               }}
               style={{ left: `${flag.pct}%`, backgroundColor: active ? "#ff3b30" : flag.color }}
-              className="win98-plain-btn absolute bottom-[11px] -translate-x-1/2 w-[3px] h-[7px] opacity-80 hover:opacity-100 hover:w-[5px] z-10"
+              className="win98-plain-btn absolute bottom-[14px] -translate-x-1/2 w-[3px] h-[7px] opacity-80 hover:opacity-100 hover:w-[5px] z-10"
               title={`L${flag.line} · ${flag.title}: ${flag.detail}`}
             />
           );

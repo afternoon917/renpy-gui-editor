@@ -102,6 +102,9 @@ interface EditorState {
   savedContent: string;
   blocks: ScriptBlock[];
   encodingWarning: string | null;
+  fileHasBom: boolean;
+  fileLineEnding: "lf" | "crlf";
+  fileDiskHash: string | null;
   dirty: boolean;
   undoStack: HistoryEntry[];
   redoStack: HistoryEntry[];
@@ -312,6 +315,10 @@ export function lineColToOffset(text: string, line: number, col: number): number
   return offset + Math.max(0, Math.min(col - 1, lines[safeLine - 1].length));
 }
 
+function normalizeLf(text: string): string {
+  return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+}
+
 function projectResetFields(idx: ProjectIndex, statusMessage: string): Partial<EditorState> {
   return {
     projectIndex: idx,
@@ -321,6 +328,9 @@ function projectResetFields(idx: ProjectIndex, statusMessage: string): Partial<E
     savedContent: "",
     blocks: [],
     encodingWarning: null,
+    fileHasBom: false,
+    fileLineEnding: "lf",
+    fileDiskHash: null,
     undoStack: [],
     redoStack: [],
     allScriptContents: {},
@@ -345,6 +355,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   savedContent: "",
   blocks: [],
   encodingWarning: null,
+  fileHasBom: false,
+  fileLineEnding: "lf",
+  fileDiskHash: null,
   dirty: false,
   undoStack: [],
   redoStack: [],
@@ -548,6 +561,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           savedContent: file.content,
           blocks: file.blocks,
           encodingWarning: file.encoding_warning ?? null,
+          fileHasBom: Boolean(file.has_bom),
+          fileLineEnding: file.line_ending === "crlf" ? "crlf" : api.detectLineEnding(file.content),
+          fileDiskHash: file.content_hash ?? null,
           allScriptContents: { ...s.allScriptContents, [file.rel_path]: file.content },
           dirty: false,
           undoStack: [],
@@ -631,6 +647,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           savedContent: file.content,
           blocks: file.blocks,
           encodingWarning: file.encoding_warning ?? null,
+          fileHasBom: Boolean(file.has_bom),
+          fileLineEnding: file.line_ending === "crlf" ? "crlf" : api.detectLineEnding(file.content),
+          fileDiskHash: file.content_hash ?? null,
           allScriptContents: nextContents,
           dirty: false,
           undoStack: [],
@@ -932,7 +951,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         updatedLine = start;
         const updated = await api.applyBlockEdit(orig.file, filePayload.content, makePatch(start, end));
         if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
-        await api.saveScriptFile(projectIndex.root_path, orig.file, updated.content);
+        await api.saveScriptFile(projectIndex.root_path, orig.file, updated.content, {
+          lineEnding: filePayload.line_ending,
+          hasBom: filePayload.has_bom,
+          expectedHash: filePayload.content_hash,
+        });
         if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
         set((s) => ({
           allScriptContents: { ...s.allScriptContents, [orig.file]: updated.content },
@@ -1065,7 +1088,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       content: next,
       allScriptContents: active ? { ...s.allScriptContents, [active]: next } : s.allScriptContents,
-      dirty: next !== s.savedContent,
+      dirty: normalizeLf(next) !== normalizeLf(s.savedContent),
       undoStack: coalesce ? s.undoStack : [...s.undoStack.slice(-49), prevEntry],
       redoStack: [],
       selectionRestore: null,
@@ -1128,7 +1151,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         content: updated.content,
         blocks: updated.blocks,
         allScriptContents: { ...s.allScriptContents, [activeFile]: updated.content },
-        dirty: updated.content !== s.savedContent,
+        dirty: normalizeLf(updated.content) !== normalizeLf(s.savedContent),
         undoStack: [...s.undoStack.slice(-49), prevEntry],
         redoStack: [],
         cursorLine: nextLine,
@@ -1184,38 +1207,94 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return activeSavePromise;
     }
     const runSaveOnce = async (): Promise<boolean> => {
-      const { projectIndex, activeFile, content } = get();
+      const { projectIndex, activeFile, content, fileHasBom, fileLineEnding, fileDiskHash } = get();
       if (!projectIndex || !activeFile) return false;
       const seq = ++saveSeq;
       const root = projectIndex.root_path;
       resetEditBurst();
-      let savedOk = false;
-      try {
-        const saved = await api.saveScriptFile(root, activeFile, content);
-        if (seq !== saveSeq || get().activeFile !== activeFile || get().projectIndex?.root_path !== root) {
-          return false;
-        }
-        const editedDuringSave = get().content !== content;
+      const commitSavedState = (saved: Awaited<ReturnType<typeof api.saveScriptFile>>) => {
+        const editedDuringSave = normalizeLf(get().content) !== normalizeLf(content);
         const msg = editedDuringSave
           ? `저장 후 추가 수정됨: ${activeFile}`
           : !api.isTauri()
             ? `임시 저장됨 (브라우저 세션): ${activeFile}`
             : `저장 완료: ${activeFile}`;
         set((s) => ({
-          blocks: s.content === content ? saved.blocks : s.blocks,
+          blocks: normalizeLf(s.content) === normalizeLf(content) ? saved.blocks : s.blocks,
           savedContent: content,
+          fileHasBom: saved.has_bom ?? fileHasBom,
+          fileLineEnding: saved.line_ending === "crlf" ? "crlf" : saved.line_ending === "lf" ? "lf" : fileLineEnding,
+          fileDiskHash: saved.content_hash ?? s.fileDiskHash,
           allScriptContents: { ...s.allScriptContents, [activeFile]: s.content },
-          dirty: s.content !== content,
+          dirty: normalizeLf(s.content) !== normalizeLf(content),
           statusMessage: msg,
         }));
         useUiOverlayStore.getState().announce(msg);
+      };
+      let savedOk = false;
+      try {
+        const saved = await api.saveScriptFile(root, activeFile, content, {
+          lineEnding: fileLineEnding,
+          hasBom: fileHasBom,
+          expectedHash: fileDiskHash,
+          force: false,
+        });
+        if (seq !== saveSeq || get().activeFile !== activeFile || get().projectIndex?.root_path !== root) {
+          return false;
+        }
+        commitSavedState(saved);
         savedOk = true;
       } catch (e) {
-        const errMsg = `저장 실패: ${String(e)}`;
-        get().pushLog("stderr", String(e));
-        set({ consoleOpen: true, statusMessage: errMsg });
-        useUiOverlayStore.getState().announce(errMsg);
-        return false;
+        if (api.isExternalConflictError(e)) {
+          const choice = await confirmUnsaved({
+            title: "외부 파일 변경 감지",
+            message: `‘${activeFile}’ 파일이 외부 편집기에서 변경되었습니다.\n현재 편집 내용으로 덮어쓸까요, 아니면 디스크의 최신 내용을 다시 불러올까요?`,
+            saveLabel: "덮어쓰기",
+            discardLabel: "다시 불러오기",
+            cancelLabel: "취소",
+          });
+          if (seq !== saveSeq || get().activeFile !== activeFile || get().projectIndex?.root_path !== root) {
+            return false;
+          }
+          if (choice === "save") {
+            try {
+              const forced = await api.saveScriptFile(root, activeFile, content, {
+                lineEnding: fileLineEnding,
+                hasBom: fileHasBom,
+                expectedHash: null,
+                force: true,
+              });
+              if (seq !== saveSeq || get().activeFile !== activeFile || get().projectIndex?.root_path !== root) {
+                return false;
+              }
+              commitSavedState(forced);
+              savedOk = true;
+            } catch (forceErr) {
+              const errMsg = `저장 실패: ${String(forceErr)}`;
+              get().pushLog("stderr", String(forceErr));
+              set({ consoleOpen: true, statusMessage: errMsg });
+              useUiOverlayStore.getState().announce(errMsg);
+              return false;
+            }
+          } else if (choice === "discard") {
+            await get().openFile(activeFile, get().cursorLine, true);
+            const msg = "외부 변경 내용을 다시 불러왔습니다";
+            set({ statusMessage: msg });
+            useUiOverlayStore.getState().announce(msg);
+            return false;
+          } else {
+            const msg = "저장을 취소했습니다 (외부 변경 감지)";
+            set({ statusMessage: msg });
+            useUiOverlayStore.getState().announce(msg);
+            return false;
+          }
+        } else {
+          const errMsg = `저장 실패: ${String(e)}`;
+          get().pushLog("stderr", String(e));
+          set({ consoleOpen: true, statusMessage: errMsg });
+          useUiOverlayStore.getState().announce(errMsg);
+          return false;
+        }
       }
       if (savedOk) {
         try {
@@ -1247,7 +1326,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   undo: () => {
-    if (get().activeWorkspace === "gui") {
+    const ws = get().activeWorkspace;
+    if (ws !== "editor" && ws !== "gui") return;
+    if (ws === "gui") {
       if (useBench.getState().current?.data.kind !== "gui") {
         useBench.getState().mediaHistory?.undo();
         return;
@@ -1283,7 +1364,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       content: target.content,
       allScriptContents: activeFile ? { ...s.allScriptContents, [activeFile]: target.content } : s.allScriptContents,
-      dirty: target.content !== s.savedContent,
+      dirty: normalizeLf(target.content) !== normalizeLf(s.savedContent),
       undoStack: s.undoStack.slice(0, -1),
       redoStack: [...s.redoStack.slice(-49), currentEntry],
       cursorLine: target.cursorLine,
@@ -1313,7 +1394,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   redo: () => {
-    if (get().activeWorkspace === "gui") {
+    const ws = get().activeWorkspace;
+    if (ws !== "editor" && ws !== "gui") return;
+    if (ws === "gui") {
       if (useBench.getState().current?.data.kind !== "gui") {
         useBench.getState().mediaHistory?.redo();
         return;
@@ -1349,7 +1432,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set((s) => ({
       content: target.content,
       allScriptContents: activeFile ? { ...s.allScriptContents, [activeFile]: target.content } : s.allScriptContents,
-      dirty: target.content !== s.savedContent,
+      dirty: normalizeLf(target.content) !== normalizeLf(s.savedContent),
       undoStack: [...s.undoStack.slice(-49), currentEntry],
       redoStack: s.redoStack.slice(0, -1),
       cursorLine: target.cursorLine,
@@ -1663,7 +1746,15 @@ export const useEditorStore = create<EditorState>((set, get) => ({
                 ? s.allScriptContents
                 : { ...s.allScriptContents, [rel]: f.content },
             ...(shouldReplaceActive
-              ? { content: f.content, savedContent: f.content, blocks: f.blocks, dirty: false }
+              ? {
+                  content: f.content,
+                  savedContent: f.content,
+                  blocks: f.blocks,
+                  fileHasBom: Boolean(f.has_bom),
+                  fileLineEnding: f.line_ending === "crlf" ? "crlf" : api.detectLineEnding(f.content),
+                  fileDiskHash: f.content_hash ?? null,
+                  dirty: false,
+                }
               : {}),
           };
         });

@@ -224,6 +224,9 @@ export interface ScriptFilePayload {
   content: string;
   blocks: ScriptBlock[];
   encoding_warning?: string | null;
+  has_bom?: boolean;
+  line_ending?: "lf" | "crlf";
+  content_hash?: string | null;
 }
 
 export interface EditorSettings {

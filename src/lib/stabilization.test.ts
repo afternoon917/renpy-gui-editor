@@ -200,7 +200,12 @@ describe("v0.3.1 stabilization regressions", () => {
     });
     expect(await useEditorStore.getState().openFile("b.rpy")).toBe(true);
     expect(promptCount).toBe(1);
-    expect(mockSaveScriptFile).toHaveBeenCalledWith("/p1", "a.rpy", 'label a:\n    "edited"\n');
+    expect(mockSaveScriptFile).toHaveBeenCalledWith(
+      "/p1",
+      "a.rpy",
+      'label a:\n    "edited"\n',
+      expect.objectContaining({ force: false }),
+    );
     expect(useEditorStore.getState().activeFile).toBe("b.rpy");
   });
 
@@ -257,5 +262,181 @@ describe("v0.3.1 stabilization regressions", () => {
     expect(slowOk).toBe(false);
     expect(useEditorStore.getState().activeFile).toBe("fast.rpy");
     expect(useEditorStore.getState().content).toBe('label fast:\n    "ok"\n');
+  });
+});
+
+describe("v0.3.2 part 2 regressions (F-06/F-07/F-09)", () => {
+  const prevWindow = (globalThis as { window?: Window }).window;
+
+  beforeEach(() => {
+    mockReadScriptFile.mockReset();
+    mockSaveScriptFile.mockReset();
+    setConfirmTestHandler(null);
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        setTimeout: globalThis.setTimeout.bind(globalThis),
+        clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      },
+    });
+  });
+
+  afterEach(() => {
+    setConfirmTestHandler(null);
+    if (prevWindow === undefined) {
+      delete (globalThis as { window?: Window }).window;
+    } else {
+      Object.defineProperty(globalThis, "window", { configurable: true, value: prevWindow });
+    }
+  });
+
+  it("preserves CRLF and BOM on disk format and treats CRLF->LF identical text as clean (F-06)", async () => {
+    const api = await import("./api");
+    expect(api.detectLineEnding("a\r\nb\r\n")).toBe("crlf");
+    expect(api.detectLineEnding("a\nb\n")).toBe("lf");
+
+    const disk = api.formatTextForDisk('label s:\n    "hi"\n', "crlf", true);
+    expect(disk).toBe('\uFEFFlabel s:\r\n    "hi"\r\n');
+    expect(api.formatTextForDisk(disk, "crlf", true)).toBe(disk);
+
+    // Loading a CRLF file and reverting an edit in LF clears dirty back to false
+    useEditorStore.setState({
+      activeFile: "crlf.rpy",
+      content: 'label s:\r\n    "hi"\r\n',
+      savedContent: 'label s:\r\n    "hi"\r\n',
+      fileHasBom: true,
+      fileLineEnding: "crlf",
+      fileDiskHash: "h1",
+      dirty: false,
+      undoStack: [],
+      redoStack: [],
+      encodingWarning: null,
+      activeWorkspace: "editor",
+    });
+
+    useEditorStore.getState().setContentFromEditor('label s:\n    "changed"\n');
+    expect(useEditorStore.getState().dirty).toBe(true);
+    useEditorStore.getState().setContentFromEditor('label s:\n    "hi"\n');
+    expect(useEditorStore.getState().dirty).toBe(false);
+  });
+
+  it("handles EXTERNAL_CONFLICT with cancel, discard(reload), and force overwrite (F-07)", async () => {
+    useEditorStore.setState({
+      projectIndex: {
+        name: "Proj",
+        root_path: "/p1",
+        game_path: "/p1/game",
+        scripts: [],
+        images: [],
+        audio: [],
+        characters: [],
+        asset_folders: [],
+      },
+      activeFile: "script.rpy",
+      content: 'label start:\n    "local"\n',
+      savedContent: 'label start:\n    "orig"\n',
+      fileHasBom: false,
+      fileLineEnding: "crlf",
+      fileDiskHash: "old-hash",
+      dirty: true,
+      encodingWarning: null,
+      activeWorkspace: "editor",
+      consoleOpen: false,
+    });
+
+    // 1. Cancel keeps buffer dirty and does not force-open console
+    mockSaveScriptFile.mockRejectedValueOnce(
+      new Error("EXTERNAL_CONFLICT:디스크의 'script.rpy' 파일이 외부에서 변경되었습니다."),
+    );
+    setConfirmTestHandler(() => "cancel");
+    const cancelOk = await useEditorStore.getState().saveActiveFile();
+    expect(cancelOk).toBe(false);
+    expect(useEditorStore.getState().dirty).toBe(true);
+    expect(useEditorStore.getState().consoleOpen).toBe(false);
+    expect(useEditorStore.getState().content).toBe('label start:\n    "local"\n');
+
+    // 2. Discard reloads external content via readScriptFile
+    mockSaveScriptFile.mockRejectedValueOnce(
+      new Error("EXTERNAL_CONFLICT:디스크의 'script.rpy' 파일이 외부에서 변경되었습니다."),
+    );
+    mockReadScriptFile.mockResolvedValueOnce({
+      rel_path: "script.rpy",
+      content: 'label start:\r\n    "external"\r\n',
+      blocks: [],
+      encoding_warning: null,
+      has_bom: true,
+      line_ending: "crlf",
+      content_hash: "ext-hash",
+    });
+    setConfirmTestHandler(() => "discard");
+    const reloadOk = await useEditorStore.getState().saveActiveFile();
+    expect(reloadOk).toBe(false);
+    expect(useEditorStore.getState().content).toBe('label start:\r\n    "external"\r\n');
+    expect(useEditorStore.getState().fileDiskHash).toBe("ext-hash");
+    expect(useEditorStore.getState().fileHasBom).toBe(true);
+    expect(useEditorStore.getState().dirty).toBe(false);
+
+    // 3. Overwrite retries with force: true and clears dirty
+    useEditorStore.setState({
+      content: 'label start:\n    "forced"\n',
+      dirty: true,
+    });
+    mockSaveScriptFile
+      .mockRejectedValueOnce(
+        new Error("EXTERNAL_CONFLICT:디스크의 'script.rpy' 파일이 외부에서 변경되었습니다."),
+      )
+      .mockResolvedValueOnce({
+        rel_path: "script.rpy",
+        content: 'label start:\r\n    "forced"\r\n',
+        blocks: [],
+        encoding_warning: null,
+        has_bom: true,
+        line_ending: "crlf",
+        content_hash: "new-hash",
+      });
+    setConfirmTestHandler(() => "save");
+    const forceOk = await useEditorStore.getState().saveActiveFile();
+    expect(forceOk).toBe(true);
+    expect(mockSaveScriptFile).toHaveBeenLastCalledWith(
+      "/p1",
+      "script.rpy",
+      'label start:\n    "forced"\n',
+      expect.objectContaining({ force: true, expectedHash: null }),
+    );
+    expect(useEditorStore.getState().dirty).toBe(false);
+    expect(useEditorStore.getState().fileDiskHash).toBe("new-hash");
+  });
+
+  it("ignores undo and redo outside editor/gui workspaces (F-09)", () => {
+    useEditorStore.setState({
+      activeFile: "script.rpy",
+      content: "v2",
+      savedContent: "v1",
+      dirty: true,
+      undoStack: [
+        { content: "v1", cursorLine: 1, cursorCol: 1, selectionAnchor: 0, selectionHead: 0 },
+      ],
+      redoStack: [
+        { content: "v3", cursorLine: 1, cursorCol: 1, selectionAnchor: 0, selectionHead: 0 },
+      ],
+      activeWorkspace: "graph",
+    });
+
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().content).toBe("v2");
+    useEditorStore.getState().redo();
+    expect(useEditorStore.getState().content).toBe("v2");
+
+    useEditorStore.setState({ activeWorkspace: "learn" });
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().content).toBe("v2");
+    useEditorStore.getState().redo();
+    expect(useEditorStore.getState().content).toBe("v2");
+
+    useEditorStore.setState({ activeWorkspace: "editor" });
+    useEditorStore.getState().undo();
+    expect(useEditorStore.getState().content).toBe("v1");
+    useEditorStore.getState().redo();
+    expect(useEditorStore.getState().content).toBe("v2");
   });
 });

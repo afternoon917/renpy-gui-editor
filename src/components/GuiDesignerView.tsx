@@ -529,12 +529,21 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
               type="button"
               onClick={() => useBench.setState({ editing: !editing })}
               title={editing ? "클릭해 탐색(읽기 전용) 모드로 전환" : "클릭해 편집 모드로 전환"}
+              aria-label={editing ? "편집 중 (클릭해 읽기 전용 전환)" : "편집 시작 (현재 읽기 전용)"}
               aria-pressed={editing}
-              className={`ui-status-pill cursor-pointer shrink-0 ${editing ? "is-info" : "is-neutral"}`}
+              className={`win98-btn-compact shrink-0 !min-h-[24px] !px-2 text-[11px] ${
+                editing ? "is-active" : "win98-btn-primary"
+              }`}
             >
-              {editing ? "편집 중" : "읽기 전용"}
+              <SilkIcon name={editing ? "tick" : "wrench"} size={12} />
+              <span>{editing ? "편집 중" : "편집 시작"}</span>
             </button>
           </div>
+          {!editing && (
+            <div className="px-2.5 py-1.5 bg-[var(--ui-status-warn-bg)] text-[var(--ui-status-warn-fg)] border-b border-[var(--ui-border)] text-[10.5px] leading-snug shrink-0">
+              현재 읽기 전용 미리보기입니다. 값을 바꾸려면 위 &lsquo;편집 시작&rsquo;을 누르세요.
+            </div>
+          )}
           <div ref={inspector}
             onPointerDownCapture={() => {
               rangeGesture.current = false;

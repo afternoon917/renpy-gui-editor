@@ -579,7 +579,7 @@
   --ui-inset-bg: #fffef9;
   --ui-well-bg: #eee7d5;
   --ui-text: #41403e;
-  --ui-text-muted: #6c6a64;
+  --ui-text-muted: #57554f;
   --ui-border: #41403e;
   --ui-border-strong: #2b2a28;
   --ui-accent: #0b74d5;
@@ -664,7 +664,7 @@
   --ui-inset-bg: var(--ui-surface-alt);
   --ui-well-bg: var(--spectrum-global-color-gray-200);
   --ui-text: var(--spectrum-global-color-gray-800);
-  --ui-text-muted: var(--spectrum-global-color-gray-600);
+  --ui-text-muted: var(--spectrum-global-color-gray-700, #4b4b4b);
   --ui-border: var(--spectrum-global-color-gray-300);
   --ui-border-strong: var(--spectrum-global-color-gray-400);
   --ui-accent: var(--spectrum-global-color-blue-500);

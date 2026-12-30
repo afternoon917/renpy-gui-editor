@@ -662,8 +662,8 @@ export function ScenarioBlockList() {
                   : summary}
               </span>
               <span
-                className={`text-[9px] font-mono shrink-0  ${
-                  isSelected ? "text-white/80" : "ui-muted"
+                className={`text-[10.5px] font-mono shrink-0 ${
+                  isSelected ? "text-inherit opacity-95" : "ui-muted"
                 }`}
               >
                 L{block.start_line}
@@ -677,11 +677,11 @@ export function ScenarioBlockList() {
                     moveBlockUp(idx);
                   }}
                   disabled={idx === 0}
-                  className="win98-btn-compact !min-h-[16px] !px-0.5"
+                  className="win98-btn-compact"
                   aria-label="위로 이동"
                   title="위로 이동 (Alt+↑)"
                 >
-                  <SilkIcon name="arrow_up" size={11} />
+                  <SilkIcon name="arrow_up" size={12} />
                 </button>
                 <button
                   type="button"
@@ -691,11 +691,11 @@ export function ScenarioBlockList() {
                     moveBlockDown(idx);
                   }}
                   disabled={idx === blocks.length - 1 || (block.kind.type === "label" && Boolean(owners[idx] && folded.has(owners[idx]!)))}
-                  className="win98-btn-compact !min-h-[16px] !px-0.5"
+                  className="win98-btn-compact"
                   aria-label="아래로 이동"
                   title="아래로 이동 (Alt+↓)"
                 >
-                  <SilkIcon name="arrow_down" size={11} />
+                  <SilkIcon name="arrow_down" size={12} />
                 </button>
                 <button
                   type="button"
@@ -704,11 +704,11 @@ export function ScenarioBlockList() {
                     e.stopPropagation();
                     deleteBlock(idx);
                   }}
-                  className="win98-btn-compact !min-h-[16px] !px-0.5"
+                  className="win98-btn-compact"
                   aria-label="삭제"
                   title="삭제 (Del)"
                 >
-                  <SilkIcon name="delete" size={11} />
+                  <SilkIcon name="delete" size={12} />
                 </button>
                 <button
                   type="button"
@@ -718,7 +718,7 @@ export function ScenarioBlockList() {
                     const rect = e.currentTarget.getBoundingClientRect();
                     openBlockContextMenu(idx, rect.left, rect.bottom, e.currentTarget);
                   }}
-                  className="win98-btn-compact !min-h-[16px] !px-1 font-bold"
+                  className="win98-btn-compact font-bold"
                   aria-label="블록 메뉴 열기"
                   title="블록 작업 메뉴"
                 >

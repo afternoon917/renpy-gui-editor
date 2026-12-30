@@ -104,24 +104,91 @@ pub fn derive_image_spec(rel_path: &str) -> (String, String, Vec<String>) {
     (spec, tag, attrs)
 }
 
+pub fn content_hash_bytes(bytes: &[u8]) -> String {
+    const FNV_OFFSET_1: u64 = 0xcbf29ce484222325;
+    const FNV_OFFSET_2: u64 = 0x84222325cbf29ce4;
+    const FNV_PRIME: u64 = 0x100000001b3;
+    let mut h1 = FNV_OFFSET_1;
+    for &b in bytes {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(FNV_PRIME);
+    }
+    let mut h2 = FNV_OFFSET_2;
+    for &b in bytes.iter().rev() {
+        h2 ^= b as u64;
+        h2 = h2.wrapping_mul(FNV_PRIME);
+    }
+    format!("{h1:016x}{h2:016x}-{:x}", bytes.len())
+}
+
+pub fn detect_line_ending(text: &str) -> &'static str {
+    let bytes = text.as_bytes();
+    let mut crlf = 0usize;
+    let mut lf = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+            crlf += 1;
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'\n' {
+            lf += 1;
+        }
+        i += 1;
+    }
+    if crlf > 0 && crlf >= lf {
+        "crlf"
+    } else {
+        "lf"
+    }
+}
+
+pub fn format_text_for_disk(content: &str, line_ending: &str, has_bom: bool) -> String {
+    let stripped = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let normalized = stripped.replace("\r\n", "\n").replace('\r', "\n");
+    let with_le = if line_ending.eq_ignore_ascii_case("crlf") {
+        normalized.replace('\n', "\r\n")
+    } else {
+        normalized
+    };
+    if has_bom {
+        let mut out = String::with_capacity(3 + with_le.len());
+        out.push('\u{feff}');
+        out.push_str(&with_le);
+        out
+    } else {
+        with_le
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ReadTextResult {
     pub content: String,
     pub had_invalid_utf8: bool,
+    pub has_bom: bool,
+    pub line_ending: String,
+    pub content_hash: String,
 }
 
 pub fn read_text_checked(path: &Path) -> Result<ReadTextResult, String> {
     let bytes = fs::read(path)
         .map_err(|e| format!("파일을 읽을 수 없습니다 ({}): {e}", path.display()))?;
+    let content_hash = content_hash_bytes(&bytes);
     let (raw, had_invalid_utf8) = match String::from_utf8(bytes) {
         Ok(s) => (s, false),
         Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
     };
+    let has_bom = raw.starts_with('\u{feff}');
     // Strip UTF-8 BOM if present
     let content = raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string();
+    let line_ending = detect_line_ending(&content).to_string();
     Ok(ReadTextResult {
         content,
         had_invalid_utf8,
+        has_bom,
+        line_ending,
+        content_hash,
     })
 }
 
