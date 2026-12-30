@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { alertNotice } from "../lib/confirmDialog";
+import { playArrival } from "../lib/motion";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import {
   ALL_ASSET_DOCK_PANES,
@@ -79,6 +80,7 @@ function AssetWorkspaceInner() {
     createAssetFolder,
     moveAssetFile,
     runtimeCaps,
+    sidebarArrival,
     setStatus,
   } = useEditorStore();
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
@@ -171,6 +173,27 @@ function AssetWorkspaceInner() {
 
   const input = useRef<HTMLInputElement>(null);
   const [tools, host] = useState<HTMLDivElement | null>(null);
+  const consumedSidebarArrivalRef = useRef(0);
+
+  useEffect(() => {
+    if (!sidebarArrival || sidebarArrival.token <= consumedSidebarArrivalRef.current) return;
+    if (sidebarArrival.kind === "file") {
+      consumedSidebarArrivalRef.current = sidebarArrival.token;
+      return;
+    }
+    consumedSidebarArrivalRef.current = sidebarArrival.token;
+    const tone = sidebarArrival.kind === "image" ? "outline" : "default";
+    let count = 0;
+    for (const k of sidebarArrival.keys) {
+      if (count >= 24) break;
+      const fullKey = `${sidebarArrival.kind}:${k}`;
+      const el = document.querySelector<HTMLElement>(`.aw [data-arrival-key="${CSS.escape(fullKey)}"]`);
+      if (el) {
+        playArrival(el, tone);
+        count += 1;
+      }
+    }
+  }, [sidebarArrival, p, activeTab]);
 
   useEffect(() => {
     setSelectedFolders({ image: "images", audio: null });
@@ -424,6 +447,7 @@ function AssetWorkspaceInner() {
       return (
         <div key={node.path || "__root__"}>
           <div
+            data-arrival-key={`folder:${node.path}`}
             className={`aw-folder-row ${isSelected ? "is-selected" : ""} ${dropFolder === node.path ? "is-drop-target" : ""}`}
             style={{ paddingLeft: `${6 + node.depth * 14}px` }}
             {...makeFolderDropHandlers(node.path)}
@@ -1015,6 +1039,7 @@ function AssetWorkspaceInner() {
                               <button
                                 key={f.rel_path}
                                 type="button"
+                                data-arrival-key={`image:${f.rel_path}`}
                                 draggable
                                 onDragStart={(e) => {
                                   const payload = {
@@ -1054,6 +1079,7 @@ function AssetWorkspaceInner() {
                           return (
                             <div
                               key={f.rel_path}
+                              data-arrival-key={`${mediaKind}:${f.rel_path}`}
                               className={`aw-item-row-wrap ${data.kind === mediaKind && data.path === f.rel_path ? "is-selected" : ""}`}
                               draggable
                               onDragStart={(e) => {

@@ -84,6 +84,7 @@ export function CommandPalette() {
             onSelect: () => {
               editor.setWorkspace("editor");
               editor.setCursorLine(clamped);
+              if (editor.activeFile) editor.emitJumpArrival(editor.activeFile, clamped);
               requestFocus("code");
               announce(`${clamped}번 줄로 이동했습니다`);
             },
@@ -102,6 +103,7 @@ export function CommandPalette() {
           onSelect: () => {
             editor.setWorkspace("editor");
             editor.setCursorLine(cur);
+            if (editor.activeFile) editor.emitJumpArrival(editor.activeFile, cur);
             requestFocus("code");
           },
         },
@@ -239,7 +241,7 @@ export function CommandPalette() {
               icon: "flag_purple",
               score: ls + 10,
               onSelect: () => {
-                void editor.openFile(sc.rel_path, lbl.line);
+                void editor.openFile(sc.rel_path, lbl.line, false, { arrival: true });
                 requestFocus("code");
                 announce(`라벨 ${lbl.name} (L${lbl.line}) 이동`);
               },

@@ -52,11 +52,12 @@ export function InspectorPanel() {
   const [editing, setEditing] = useState<"raw" | "form" | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const guard = useDraftGuard(panelRef, Boolean(editing) && !isReadOnly);
-  const guardLineRef = useRef<number>(block?.start_line ?? 1);
-  if (block && !guard.dialog.current?.open) {
-    guardLineRef.current = block.start_line;
-  }
+  const [askedLine, setAskedLine] = useState<number>(block?.start_line ?? 1);
+  const latestStartLineRef = useRef<number>(block?.start_line ?? 1);
+  latestStartLineRef.current = block?.start_line ?? 1;
+  const guard = useDraftGuard(panelRef, Boolean(editing) && !isReadOnly, () => {
+    setAskedLine(latestStartLineRef.current);
+  });
   const setInspectorDirty = useUiOverlayStore((s) => s.setInspectorDirty);
   const clearFocusRequest = useUiOverlayStore((s) => s.clearFocusRequest);
 
@@ -153,6 +154,7 @@ export function InspectorPanel() {
     return applyEdit(
       { op: "replace_kind", start_line: block.start_line, end_line: block.end_line, indent: block.indent, kind },
       block.start_line,
+      { arrivalTone: "subtle" },
     );
   };
 
@@ -160,6 +162,7 @@ export function InspectorPanel() {
     return applyEdit(
       { op: "replace", start_line: block.start_line, end_line: block.end_line, replacement: rawDraft },
       block.start_line,
+      { arrivalTone: "subtle" },
     );
   };
 
@@ -718,7 +721,7 @@ export function InspectorPanel() {
         }}
       >
         <strong>수정한 내용을 스크립트에 적용할까요?</strong>
-        <p className="my-3">L{guardLineRef.current} · 버리면 입력한 내용이 사라집니다.</p>
+        <p className="my-3">L{askedLine} · 버리면 입력한 내용이 사라집니다.</p>
         <div className="flex justify-end gap-2">
           <button type="button" disabled={busy} className="win98-btn-compact" onClick={() => guard.finish(false)}>취소</button>
           <button type="button" disabled={busy} className="win98-btn-compact" onClick={() => { resetDrafts(); guard.finish(true); }}>버리기</button>

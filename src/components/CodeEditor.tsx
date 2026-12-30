@@ -9,10 +9,11 @@ import {
 } from "@codemirror/commands";
 import { HighlightStyle, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
-import { Compartment, EditorState, Text } from "@codemirror/state";
-import { Decoration, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, Text } from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { computeRovingIndex, isImeComposing, isTextInputElement } from "../lib/a11y";
+import { motionMs } from "../lib/motion";
 import { getThemeMeta } from "../lib/themes";
 import { getCssZoomFactor } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
@@ -20,6 +21,43 @@ import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { RENPY_ASSET_MIME, type DraggedAssetPayload } from "./AssetSidebar";
 import { SilkIcon } from "./SilkIcon";
+
+let lastConsumedArrivalToken = 0;
+
+const setArrivalLinesEffect = StateEffect.define<{
+  from: number;
+  to: number;
+  tone: "default" | "subtle";
+}>();
+const clearArrivalLinesEffect = StateEffect.define<null>();
+
+const arrivalHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    let next = deco.map(tr.changes);
+    for (const eff of tr.effects) {
+      if (eff.is(clearArrivalLinesEffect)) {
+        return Decoration.none;
+      }
+      if (eff.is(setArrivalLinesEffect)) {
+        const { from, to, tone } = eff.value;
+        const doc = tr.state.doc;
+        const startLine = Math.max(1, Math.min(from, doc.lines));
+        const endLine = Math.max(startLine, Math.min(to, startLine + 19, doc.lines));
+        const builder = new RangeSetBuilder<Decoration>();
+        const lineDeco = Decoration.line({
+          class: tone === "subtle" ? "cm-arrival-line cm-arrival-line-subtle" : "cm-arrival-line",
+        });
+        for (let ln = startLine; ln <= endLine; ln++) {
+          builder.add(doc.line(ln).from, doc.line(ln).from, lineDeco);
+        }
+        next = builder.finish();
+      }
+    }
+    return next;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
 
 const renpyLanguage = StreamLanguage.define({
   languageData: {
@@ -171,12 +209,15 @@ export function CodeEditor() {
   const tabFocusModeRef = useRef(false);
 
   const content = useEditorStore((s) => s.content);
+  const activeFile = useEditorStore((s) => s.activeFile);
   const encodingWarning = useEditorStore((s) => s.encodingWarning);
   const jumpRequest = useEditorStore((s) => s.jumpRequest);
+  const arrival = useEditorStore((s) => s.arrival);
   const uiTheme = useEditorStore((s) => s.uiTheme);
   const setContentFromEditor = useEditorStore((s) => s.setContentFromEditor);
   const lastJumpTokenRef = useRef<number | null>(null);
   const lastRestoreTokenRef = useRef<number | null>(null);
+  const arrivalTimerRef = useRef<number | null>(null);
   const selectionRestore = useEditorStore((s) => s.selectionRestore);
   const clearFocusRequest = useUiOverlayStore((s) => s.clearFocusRequest);
   const setCursorPos = useEditorStore((s) => s.setCursorPos);
@@ -321,6 +362,7 @@ export function CodeEditor() {
         ]),
         wrapMode.current.of(EditorView.lineWrapping),
         blockHighlight.current.of([]),
+        arrivalHighlightField,
         EditorView.domEventHandlers({
           drop(event) {
             if (event.dataTransfer?.types.includes(RENPY_ASSET_MIME)) {
@@ -337,6 +379,17 @@ export function CodeEditor() {
         EditorView.updateListener.of((update) => {
           if (syncingRef.current) return;
           if (update.docChanged) {
+            if (arrivalTimerRef.current !== null) {
+              window.clearTimeout(arrivalTimerRef.current);
+              arrivalTimerRef.current = null;
+            }
+            if (update.view.state.field(arrivalHighlightField, false)?.size) {
+              window.queueMicrotask(() => {
+                if (viewRef.current === update.view) {
+                  update.view.dispatch({ effects: clearArrivalLinesEffect.of(null) });
+                }
+              });
+            }
             let changeCount = 0;
             let firstFrom = 0;
             let lastTo = 0;
@@ -518,6 +571,38 @@ export function CodeEditor() {
     });
     syncingRef.current = false;
   }, [jumpRequest]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view || !arrival || arrival.file !== activeFile) return;
+    if (arrival.token <= lastConsumedArrivalToken) return;
+    lastConsumedArrivalToken = arrival.token;
+    if (arrivalTimerRef.current !== null) {
+      window.clearTimeout(arrivalTimerRef.current);
+      arrivalTimerRef.current = null;
+    }
+    const maxLine = view.state.doc.lines;
+    const from = Math.max(1, Math.min(arrival.from, maxLine));
+    const to = Math.max(from, Math.min(arrival.to, from + 19, maxLine));
+    view.dispatch({
+      effects: setArrivalLinesEffect.of({ from, to, tone: arrival.tone }),
+    });
+    arrivalTimerRef.current = window.setTimeout(() => {
+      arrivalTimerRef.current = null;
+      if (viewRef.current === view) {
+        view.dispatch({ effects: clearArrivalLinesEffect.of(null) });
+      }
+    }, motionMs("mark"));
+  }, [arrival, activeFile, content]);
+
+  useEffect(() => {
+    return () => {
+      if (arrivalTimerRef.current !== null) {
+        window.clearTimeout(arrivalTimerRef.current);
+        arrivalTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: wrapMode.current.reconfigure(wrap ? EditorView.lineWrapping : []) });
@@ -861,7 +946,7 @@ export function CodeEditor() {
       )}
 
       {dragInfo && (
-        <div className="px-2 py-0.5 ui-tip text-[10px] font-bold flex items-center gap-1 shrink-0">
+        <div className="absolute top-1 left-2 right-2 z-20 pointer-events-none px-2 py-0.5 ui-tip text-[10px] font-bold flex items-center gap-1 shadow-sm">
           <SilkIcon name="bullet_go" size={12} />
           L{dragInfo.line} 아래에 삽입 — 놓으면 추천 코드 메뉴가 열립니다
         </div>

@@ -2,6 +2,12 @@ import {clearCurrentRecovery,initBench,leaveDraft,remapMovedAssetDraft,saveDraft
 import { create } from "zustand";
 import * as api from "../lib/api";
 import { confirmUnsaved } from "../lib/confirmDialog";
+import {
+  type ArrivalSignal,
+  type BlockEditSignal,
+  computeBlockEditRange,
+  type SidebarArrivalSignal,
+} from "../lib/blockMotion";
 import { applyUiTheme } from "../lib/themeEngine";
 import {
   getThemeFamilyId,
@@ -111,6 +117,9 @@ interface EditorState {
   cursorLine: number;
   cursorCol: number;
   jumpRequest: { line: number; token: number } | null;
+  lastBlockEdit: BlockEditSignal | null;
+  arrival: ArrivalSignal | null;
+  sidebarArrival: SidebarArrivalSignal | null;
   selectionRestore: { anchor: number; head: number; token: number } | null;
   selectedBlockIndex: number | null;
   sceneState: SceneState | null;
@@ -159,7 +168,12 @@ interface EditorState {
   init: () => Promise<void>;
   openProjectPath: (path: string) => Promise<boolean>;
   openSample: (force?: boolean) => Promise<boolean>;
-  openFile: (relPath: string, jumpLine?: number, force?: boolean) => Promise<boolean>;
+  openFile: (
+    relPath: string,
+    jumpLine?: number,
+    force?: boolean,
+    options?: { arrival?: boolean },
+  ) => Promise<boolean>;
   createNewProject: (options: NewProjectOptions, useSdkGenerateGui: boolean) => Promise<boolean>;
   refreshManagedProjects: () => Promise<void>;
   importProjectZip: (file: File) => Promise<boolean>;
@@ -175,7 +189,12 @@ interface EditorState {
   ) => Promise<boolean>;
   setContentFromEditor: (next: string, meta?: CodeEditMeta) => void;
   markCompositionEnd: () => void;
-  applyEdit: (patch: BlockEditPatch, focusLine?: number) => Promise<boolean>;
+  applyEdit: (
+    patch: BlockEditPatch,
+    focusLine?: number,
+    opts?: { arrivalTone?: "default" | "subtle" },
+  ) => Promise<boolean>;
+  emitJumpArrival: (file: string, line: number) => void;
   saveWorkspace: () => Promise<void>;
   exportDesign: () => Promise<void>;
   saveActiveFile: () => Promise<boolean>;
@@ -259,6 +278,9 @@ let initDone = false;
 let runnerUnlisten: (() => void) | null = null;
 let exportUnlisten: (() => void) | null = null;
 let lastGuiCssEditAt = 0;
+let nextBlockEditToken = 0;
+let nextArrivalToken = 0;
+let nextSidebarArrivalToken = 0;
 
 interface EditBurstState {
   at: number;
@@ -340,6 +362,9 @@ function projectResetFields(idx: ProjectIndex, statusMessage: string): Partial<E
     graph: null,
     selectedCharacterVar: null,
     selectionRestore: null,
+    lastBlockEdit: null,
+    arrival: null,
+    sidebarArrival: null,
     activeWorkspace: "editor",
     autoPlaying: false,
     exportArtifacts: [],
@@ -388,6 +413,9 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
   cursorLine: 1,
   cursorCol: 1,
   jumpRequest: null,
+  lastBlockEdit: null,
+  arrival: null,
+  sidebarArrival: null,
   selectionRestore: null,
   selectedBlockIndex: null,
   sceneState: null,
@@ -615,13 +643,23 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
     }
   },
 
-  openFile: async (relPath: string, jumpLine?: number, force = false) => {
+  openFile: async (
+    relPath: string,
+    jumpLine?: number,
+    force = false,
+    options?: { arrival?: boolean },
+  ) => {
     const idx = get().projectIndex;
     if (!idx) return false;
     // Same-file jump preserves undo/redo stack (PDF 4-1)
     if (!force && get().activeFile === relPath) {
       set({ activeWorkspace: "editor", autoPlaying: false });
-      if (jumpLine) get().setCursorPos(jumpLine, 1, false);
+      if (jumpLine) {
+        get().setCursorPos(jumpLine, 1, false);
+        if (options?.arrival) {
+          get().emitJumpArrival(relPath, jumpLine);
+        }
+      }
       return true;
     }
     let savedBeforeOpen = false;
@@ -662,6 +700,7 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
       resetEditBurst();
       const targetLine = jumpLine ?? 1;
       const matchIdx = file.blocks.findIndex((b) => targetLine >= b.start_line && targetLine <= b.end_line);
+      const emitJump = Boolean(options?.arrival && jumpLine);
       set((s) => {
         const nextContents = { ...s.allScriptContents, [relPath]: file.content };
         if (prevActive && prevActive !== relPath && s.activeFile === prevActive) {
@@ -685,6 +724,19 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
           selectedBlockIndex: matchIdx >= 0 ? matchIdx : null,
           selectionRestore: null,
           jumpRequest: { line: targetLine, token: (s.jumpRequest?.token ?? 0) + 1 },
+          ...(emitJump
+            ? {
+                arrival: {
+                  token: ++nextArrivalToken,
+                  source: "jump" as const,
+                  tone: "default" as const,
+                  file: file.rel_path,
+                  from: targetLine,
+                  to: targetLine,
+                  at: Date.now(),
+                },
+              }
+            : {}),
           activeWorkspace: "editor",
           autoPlaying: false,
           ...(file.encoding_warning ? { statusMessage: "읽기 전용 (비-UTF-8 인코딩 감지)" } : {}),
@@ -833,11 +885,19 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
     try {
       const created = await api.createScriptFile(idx.root_path, relPath, initialContent);
       if (get().projectIndex?.root_path !== idx.root_path) return false;
+      const nextIdx = await api.openProject(idx.root_path);
+      if (get().projectIndex?.root_path !== idx.root_path) return false;
       set((s) => ({
+        projectIndex: nextIdx,
         allScriptContents: { ...s.allScriptContents, [created.rel_path]: created.content },
+        sidebarArrival: {
+          token: ++nextSidebarArrivalToken,
+          kind: "file",
+          keys: [created.rel_path],
+          at: Date.now(),
+        },
         statusMessage: `새 파일 생성됨: ${created.rel_path}`,
       }));
-      await get().refreshProjectIndex();
       await get().openFile(created.rel_path, 1, true);
       await get().refreshGraph();
       return true;
@@ -854,12 +914,16 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
     if (!idx) return [];
     const res = await api.importAssetFilesFromBlobs(idx.root_path, kind, targetSubdir, browserFiles);
     if (idx.root_path !== get().projectIndex?.root_path) throw new Error("프로젝트가 변경되었습니다.");
-    set({
+    set((s) => ({
       projectIndex: res.index,
+      sidebarArrival:
+        res.added.length > 0
+          ? { token: ++nextSidebarArrivalToken, kind, keys: res.added, at: Date.now() }
+          : s.sidebarArrival,
       statusMessage: `${kind === "image" ? "이미지" : "오디오"} ${res.added.length}개 추가됨 (${
         api.isTauri() ? targetSubdir || "game/" : "브라우저 미리보기 세션"
       })`,
-    });
+    }));
     await get().refreshScene();
     return res.added;
   },
@@ -876,10 +940,14 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
         if (picked.length === 0 || get().projectIndex?.root_path !== idx.root_path) return 0;
         const res = await api.importAssetFiles(idx.root_path, picked, targetSubdir);
         if (get().projectIndex?.root_path !== idx.root_path) return 0;
-        set({
+        set((s) => ({
           projectIndex: res.index,
+          sidebarArrival:
+            res.added.length > 0
+              ? { token: ++nextSidebarArrivalToken, kind, keys: res.added, at: Date.now() }
+              : s.sidebarArrival,
           statusMessage: `${kind === "image" ? "이미지" : "오디오"} ${res.added.length}개 추가됨 (${targetSubdir || "game/"})`,
-        });
+        }));
         await get().refreshScene();
         return res.added.length;
       }
@@ -900,6 +968,12 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
       if (get().projectIndex?.root_path !== idx.root_path) return null;
       set({
         projectIndex: res.index,
+        sidebarArrival: {
+          token: ++nextSidebarArrivalToken,
+          kind: "folder",
+          keys: [res.folder],
+          at: Date.now(),
+        },
         statusMessage: `폴더 생성됨: ${res.folder}`,
       });
       return res.folder;
@@ -917,10 +991,14 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
     try {
       const res = await api.moveAssetFile(idx.root_path, fromRel, targetFolder);
       if (get().projectIndex?.root_path !== idx.root_path) return null;
-      set({
+      set((s) => ({
         projectIndex: res.index,
+        sidebarArrival:
+          res.from !== res.to
+            ? { token: ++nextSidebarArrivalToken, kind, keys: [res.to], at: Date.now() }
+            : s.sidebarArrival,
         statusMessage: res.from === res.to ? "같은 폴더입니다" : `이동됨: ${res.to}`,
-      });
+      }));
       if (res.from !== res.to) {
         await remapMovedAssetDraft(kind, res.from, res.to);
         if (get().projectIndex?.root_path !== idx.root_path) return res.to;
@@ -1147,7 +1225,11 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
     }, 120);
   },
 
-  applyEdit: async (patch: BlockEditPatch, focusLine?: number) => {
+  applyEdit: async (
+    patch: BlockEditPatch,
+    focusLine?: number,
+    opts?: { arrivalTone?: "default" | "subtle" },
+  ) => {
     const { projectIndex, activeFile, content, encodingWarning } = get();
     if (!projectIndex || !activeFile) return false;
     if (encodingWarning) {
@@ -1173,6 +1255,8 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
       };
       const nextLine = focusLine ?? curLine;
       const sel = updated.blocks.findIndex((b) => nextLine >= b.start_line && nextLine <= b.end_line);
+      const now = Date.now();
+      const editRange = computeBlockEditRange(content, updated.content, patch);
       set((s) => ({
         content: updated.content,
         blocks: updated.blocks,
@@ -1185,6 +1269,28 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
         selectedBlockIndex: sel >= 0 ? sel : null,
         selectionRestore: null,
         jumpRequest: { line: nextLine, token: (s.jumpRequest?.token ?? 0) + 1 },
+        lastBlockEdit: {
+          token: ++nextBlockEditToken,
+          file: activeFile,
+          at: now,
+          op: patch.op,
+          removed: editRange.removed,
+          added: editRange.added,
+          moved: editRange.moved,
+        },
+        ...(editRange.arrivalRange
+          ? {
+              arrival: {
+                token: ++nextArrivalToken,
+                source: "edit" as const,
+                tone: opts?.arrivalTone ?? "default",
+                file: activeFile,
+                from: editRange.arrivalRange[0],
+                to: editRange.arrivalRange[1],
+                at: now,
+              },
+            }
+          : {}),
         statusMessage: "스크립트에 반영됨 (저장하려면 Ctrl+S)",
       }));
       const report = (error: unknown) => get().pushLog("stderr", String(error));
@@ -1196,6 +1302,21 @@ export const useEditorStore = create<EditorState>((rawSet, get) => {
       set({ consoleOpen: true, statusMessage: `수정 실패: ${String(e)}` });
       return false;
     }
+  },
+
+  emitJumpArrival: (file: string, line: number) => {
+    const safeLine = Math.max(1, line);
+    set({
+      arrival: {
+        token: ++nextArrivalToken,
+        source: "jump",
+        tone: "default",
+        file,
+        from: safeLine,
+        to: safeLine,
+        at: Date.now(),
+      },
+    });
   },
 
   saveWorkspace: async () => {

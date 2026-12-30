@@ -375,3 +375,88 @@
     transform: scale(var(--motion-badge-scale));
   }
 }
+
+/* ============================================================================
+   Bundle 2: Block Drop Edge, CodeMirror Arrival Line & Tree Expand Motion
+   ============================================================================ */
+
+/* Drag insertion line drawn on actual landing side (top or bottom), no motion */
+[data-block-idx][data-drop-edge="top"]::before,
+[data-block-idx][data-drop-edge="bottom"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background-color: var(--ui-accent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+[data-block-idx][data-drop-edge="top"]::before {
+  top: -1px;
+}
+
+[data-block-idx][data-drop-edge="bottom"]::before {
+  bottom: -1px;
+}
+
+/* CodeMirror arrival line overlay (no background-color animation) */
+.cm-line.cm-arrival-line {
+  position: relative;
+}
+
+.cm-line.cm-arrival-line::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: currentColor;
+  opacity: 0;
+  animation: renpy-arrive-default var(--motion-mark) var(--ease-enter);
+}
+
+.cm-line.cm-arrival-line.cm-arrival-line-subtle::after {
+  animation: renpy-arrive-subtle var(--motion-mark) var(--ease-enter);
+}
+
+:root:root[data-motion="reduced"] .cm-line.cm-arrival-line::after,
+:root:root[data-motion="off"] .cm-line.cm-arrival-line::after {
+  animation: none;
+  opacity: 0.22;
+}
+
+:root:root[data-motion="reduced"] .cm-line.cm-arrival-line.cm-arrival-line-subtle::after,
+:root:root[data-motion="off"] .cm-line.cm-arrival-line.cm-arrival-line-subtle::after {
+  animation: none;
+  opacity: 0.14;
+}
+
+/* File / label tree user-triggered expand only */
+.ui-tree-chevron {
+  display: inline-block;
+  transform: rotate(0deg);
+}
+
+.ui-tree-chevron[data-expanded="1"] {
+  transform: rotate(90deg);
+}
+
+.ui-tree-chevron[data-user-toggle="1"] {
+  transition: transform var(--motion-fast) var(--ease-enter);
+}
+
+.ui-tree-children {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--motion-fast) var(--ease-enter),
+    transform var(--motion-fast) var(--ease-enter);
+}
+
+@starting-style {
+  .ui-tree-children {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--motion-shift)));
+  }
+}

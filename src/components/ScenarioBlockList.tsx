@@ -1,11 +1,177 @@
-import { useEffect, useRef, useState } from "react";
+import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
+import {
+  type ArrivalSignal,
+  type BlockEditSignal,
+  computeMoveFocusLine,
+  countLines,
+  mapLineAfterToBefore,
+} from "../lib/blockMotion";
+import { playArrival, playMotion } from "../lib/motion";
 import type { BlockKind, ScriptBlock } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
 import { MenuButton } from "./ui/MenuButton";
+
+interface PendingBlockArrival {
+  token: number;
+  line: number;
+  file: string;
+  at: number;
+  tone: "default" | "subtle";
+}
+
+interface BlockListMotionHostProps {
+  listRef: React.RefObject<HTMLDivElement | null>;
+  activeFile: string | null;
+  lastBlockEdit: BlockEditSignal | null;
+  arrival: ArrivalSignal | null;
+  isKeyRepeatRef: React.MutableRefObject<boolean>;
+  consumedArrivalTokenRef: React.MutableRefObject<number>;
+  onPendingArrival: (pending: PendingBlockArrival) => void;
+  onConsumedArrival: (token: number) => void;
+  className: string;
+  role: string;
+  ariaLabel: string;
+  onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  children: ReactNode;
+}
+
+interface BlockSnapshot {
+  tops: Map<number, number>;
+  scrollTop: number;
+  clientHeight: number;
+}
+
+function getMotionDataset(): string {
+  return typeof document !== "undefined" ? (document.documentElement.dataset.motion ?? "on") : "on";
+}
+
+class BlockListMotionHost extends Component<BlockListMotionHostProps> {
+  private lastEditToken = 0;
+  private lastEditAt = 0;
+
+  getSnapshotBeforeUpdate(prevProps: BlockListMotionHostProps): BlockSnapshot | null {
+    const nextEdit = this.props.lastBlockEdit;
+    const prevEdit = prevProps.lastBlockEdit;
+    if (!nextEdit || nextEdit.token === prevEdit?.token) return null;
+    if (!this.props.activeFile || nextEdit.file !== this.props.activeFile) return null;
+    const listEl = this.props.listRef.current;
+    if (!listEl) return null;
+    const tops = new Map<number, number>();
+    const scrollTop = listEl.scrollTop;
+    const clientHeight = listEl.clientHeight;
+    const rows = listEl.querySelectorAll<HTMLElement>("[data-block-idx][data-start-line]");
+    for (const row of rows) {
+      const top = row.offsetTop;
+      const bottom = top + row.offsetHeight;
+      if (bottom < scrollTop - 240 || top > scrollTop + clientHeight + 240) continue;
+      const startLine = Number(row.dataset.startLine);
+      if (Number.isFinite(startLine)) tops.set(startLine, top);
+    }
+    return { tops, scrollTop, clientHeight };
+  }
+
+  componentDidUpdate(_prevProps: BlockListMotionHostProps, _prevState: unknown, snapshot: BlockSnapshot | null) {
+    const edit = this.props.lastBlockEdit;
+    if (!edit || edit.token === this.lastEditToken || edit.file !== this.props.activeFile) return;
+    this.lastEditToken = edit.token;
+    const burst = edit.at - this.lastEditAt < 160;
+    this.lastEditAt = edit.at;
+
+    const listEl = this.props.listRef.current;
+    if (!listEl) return;
+
+    const motionLevel = getMotionDataset();
+    const allowFlip = !burst && !this.props.isKeyRepeatRef.current && motionLevel !== "reduced" && motionLevel !== "off";
+
+    let movedRowFlipped = false;
+
+    if (snapshot && allowFlip) {
+      const rows = listEl.querySelectorAll<HTMLElement>("[data-block-idx][data-start-line]");
+      const scrollTop = listEl.scrollTop;
+      const clientHeight = listEl.clientHeight;
+      let animated = 0;
+      for (const row of rows) {
+        if (animated >= 60) break;
+        const top = row.offsetTop;
+        const bottom = top + row.offsetHeight;
+        if (bottom < scrollTop || top > scrollTop + clientHeight) continue;
+        const newStart = Number(row.dataset.startLine);
+        if (!Number.isFinite(newStart)) continue;
+        const oldStart = mapLineAfterToBefore(newStart, edit);
+        if (oldStart === null) continue;
+        const oldTop = snapshot.tops.get(oldStart);
+        if (oldTop === undefined) continue;
+        const deltaY = oldTop - top;
+        if (Math.abs(deltaY) < 1) continue;
+        const isMovedRow = Boolean(edit.moved && newStart >= edit.moved.toStart && newStart <= edit.moved.toEnd);
+        if (isMovedRow && Math.abs(deltaY) > 120) {
+          continue;
+        }
+        playMotion(
+          row,
+          [{ transform: `translateY(${deltaY}px)` }, { transform: "translateY(0)" }],
+          "enter",
+        );
+        if (isMovedRow) movedRowFlipped = true;
+        animated += 1;
+      }
+    }
+
+    const arr = this.props.arrival;
+    if (
+      arr &&
+      arr.source === "edit" &&
+      arr.file === this.props.activeFile &&
+      arr.token > this.props.consumedArrivalTokenRef.current
+    ) {
+      if (edit.op === "move" && movedRowFlipped) {
+        this.props.onConsumedArrival(arr.token);
+        return;
+      }
+      const row = findBlockRowForLine(listEl, arr.from);
+      if (row) {
+        this.props.onConsumedArrival(arr.token);
+        playArrival(row, arr.tone);
+      } else {
+        this.props.onPendingArrival({
+          token: arr.token,
+          line: arr.from,
+          file: arr.file,
+          at: arr.at,
+          tone: arr.tone,
+        });
+      }
+    }
+  }
+
+  render() {
+    return (
+      <div
+        ref={this.props.listRef}
+        role={this.props.role}
+        aria-label={this.props.ariaLabel}
+        onKeyDown={this.props.onKeyDown}
+        className={this.props.className}
+      >
+        {this.props.children}
+      </div>
+    );
+  }
+}
+
+function findBlockRowForLine(listEl: HTMLElement, line: number): HTMLElement | null {
+  const rows = listEl.querySelectorAll<HTMLElement>("[data-block-idx][data-start-line][data-end-line]");
+  for (const row of rows) {
+    const s = Number(row.dataset.startLine);
+    const e = Number(row.dataset.endLine);
+    if (line >= s && line <= e) return row;
+  }
+  return null;
+}
 
 export function BlockInsertMenuButton() {
   const blocks = useEditorStore((s) => s.blocks);
@@ -204,7 +370,17 @@ function summarizeBlock(block: ScriptBlock): string {
 }
 
 export function ScenarioBlockList() {
-  const { activeFile, blocks, selectedBlockIndex, cursorLine, projectIndex, selectBlock, applyEdit } = useEditorStore();
+  const {
+    activeFile,
+    blocks,
+    selectedBlockIndex,
+    cursorLine,
+    projectIndex,
+    lastBlockEdit,
+    arrival,
+    selectBlock,
+    applyEdit,
+  } = useEditorStore();
   const ensurePaneVisible = useLayoutStore((s) => s.ensurePaneVisible);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
@@ -243,6 +419,51 @@ export function ScenarioBlockList() {
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropOverIdx, setDropOverIdx] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const isKeyRepeatRef = useRef(false);
+  const consumedArrivalTokenRef = useRef(0);
+  const pendingArrivalRef = useRef<PendingBlockArrival | null>(null);
+
+  useEffect(() => {
+    if (!arrival || arrival.source !== "jump" || arrival.file !== activeFile) return;
+    if (arrival.token <= consumedArrivalTokenRef.current) return;
+    if (Date.now() - arrival.at > 3000) {
+      consumedArrivalTokenRef.current = arrival.token;
+      return;
+    }
+    const listEl = listRef.current;
+    if (!listEl) return;
+    const row = findBlockRowForLine(listEl, arrival.from);
+    if (row) {
+      consumedArrivalTokenRef.current = arrival.token;
+      pendingArrivalRef.current = null;
+      playArrival(row, arrival.tone);
+    } else {
+      pendingArrivalRef.current = {
+        token: arrival.token,
+        line: arrival.from,
+        file: arrival.file,
+        at: arrival.at,
+        tone: arrival.tone,
+      };
+    }
+  }, [arrival, activeFile, blocks, folded]);
+
+  useEffect(() => {
+    const pending = pendingArrivalRef.current;
+    if (!pending) return;
+    if (pending.file !== activeFile || Date.now() - pending.at > 3000 || pending.token <= consumedArrivalTokenRef.current) {
+      pendingArrivalRef.current = null;
+      return;
+    }
+    const listEl = listRef.current;
+    if (!listEl) return;
+    const row = findBlockRowForLine(listEl, pending.line);
+    if (row) {
+      consumedArrivalTokenRef.current = pending.token;
+      pendingArrivalRef.current = null;
+      playArrival(row, pending.tone);
+    }
+  }, [folded, blocks, activeFile]);
 
   useEffect(() => {
     if (selectedBlockIndex === null) return;
@@ -280,9 +501,11 @@ export function ScenarioBlockList() {
     const block = blocks[idx];
     const prev = blocks[idx - 1];
     if (!block || !prev) return;
+    const totalLines = countLines(useEditorStore.getState().content);
+    const focus = computeMoveFocusLine(block.start_line, block.end_line, prev.start_line - 1, totalLines);
     void applyEdit(
       { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: prev.start_line - 1 },
-      prev.start_line,
+      focus,
     ).then((ok) => {
       if (ok) announce("블록을 위로 이동했습니다");
     });
@@ -297,9 +520,11 @@ export function ScenarioBlockList() {
       announce("접힌 라벨을 이동하려면 먼저 펼치세요");
       return;
     }
+    const totalLines = countLines(useEditorStore.getState().content);
+    const focus = computeMoveFocusLine(block.start_line, block.end_line, next.end_line, totalLines);
     void applyEdit(
       { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: next.end_line },
-      next.start_line,
+      focus,
     ).then((ok) => {
       if (ok) announce("블록을 아래로 이동했습니다");
     });
@@ -430,13 +655,16 @@ export function ScenarioBlockList() {
       return;
     }
     const afterLine = dragIdx < targetIdx ? tgt.end_line : tgt.start_line - 1;
+    const totalLines = countLines(useEditorStore.getState().content);
+    const focus = computeMoveFocusLine(src.start_line, src.end_line, afterLine, totalLines);
     void applyEdit(
       { op: "move", src_start: src.start_line, src_end: src.end_line, target_after_line: afterLine },
-      tgt.start_line,
+      focus,
     );
   };
 
   const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    isKeyRepeatRef.current = e.repeat;
     if (isImeComposing(e) || blocks.length === 0) return;
     const currentIdx = selectedBlockIndex ?? 0;
 
@@ -567,10 +795,26 @@ export function ScenarioBlockList() {
       className="flex flex-col w-full h-full min-h-0 min-w-0 bg-[var(--ui-surface)] p-0.5 gap-0.5 overflow-hidden"
     >
       {/* APG Listbox */}
-      <div
-        ref={listRef}
+      <BlockListMotionHost
+        listRef={listRef}
+        activeFile={activeFile}
+        lastBlockEdit={lastBlockEdit}
+        arrival={arrival}
+        isKeyRepeatRef={isKeyRepeatRef}
+        consumedArrivalTokenRef={consumedArrivalTokenRef}
+        onPendingArrival={(p) => {
+          pendingArrivalRef.current = p;
+        }}
+        onConsumedArrival={(token) => {
+          if (token > consumedArrivalTokenRef.current) {
+            consumedArrivalTokenRef.current = token;
+          }
+          if (pendingArrivalRef.current?.token === token) {
+            pendingArrivalRef.current = null;
+          }
+        }}
         role="listbox"
-        aria-label="시나리오 블록 목록"
+        ariaLabel="시나리오 블록 목록"
         onKeyDown={onListKeyDown}
         className="win98-inset flex-1 overflow-y-auto p-1 space-y-0.5"
       >
@@ -583,6 +827,12 @@ export function ScenarioBlockList() {
           const isComment = block.kind.type === "raw_code" && block.kind.summary.trim().startsWith("#");
           const { label, icon, tint } = badgeFor(block.kind);
           const summary = summarizeBlock(block);
+          const dropEdge =
+            dropOverIdx === idx && dragIdx !== null && dragIdx !== idx
+              ? dragIdx < idx
+                ? "bottom"
+                : "top"
+              : undefined;
           return (
             <div
               key={`${block.start_line}-${block.end_line}-${idx}`}
@@ -591,6 +841,9 @@ export function ScenarioBlockList() {
               tabIndex={isTabStop ? 0 : -1}
               data-kind={block.kind.type}
               data-block-idx={idx}
+              data-start-line={block.start_line}
+              data-end-line={block.end_line}
+              data-drop-edge={dropEdge}
               data-pane-focus={isTabStop ? "" : undefined}
               draggable
               onDragStart={() => setDragIdx(idx)}
@@ -604,7 +857,10 @@ export function ScenarioBlockList() {
                 e.preventDefault();
                 handleDropOnBlock(idx);
               }}
-              onClick={() => selectBlock(idx)}
+              onClick={() => {
+                isKeyRepeatRef.current = false;
+                selectBlock(idx);
+              }}
               onDoubleClick={() => focusInspectorFor(idx)}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -613,8 +869,8 @@ export function ScenarioBlockList() {
               }}
               style={{ marginLeft: `${Math.min(block.indent * 3, 20)}px`, opacity: dragIdx === idx ? 0.55 : 1 }}
               className={`group px-1.5 py-1 cursor-pointer flex items-center gap-1.5 text-[11px] border rounded-sm ui-focus-inset ${
-                dropOverIdx === idx
-                  ? "border-t-2 border-t-[var(--ui-accent)] bg-[var(--ui-hover-bg)]"
+                dropEdge
+                  ? "bg-[var(--ui-hover-bg)]"
                   : isSelected
                     ? "bg-[var(--ui-selection-bg)] text-[var(--ui-selection-text)] border-[var(--ui-selection-bg)]"
                     : isComment
@@ -728,7 +984,7 @@ export function ScenarioBlockList() {
             </div>
           );
         })}
-      </div>
+      </BlockListMotionHost>
     </div>
   );
 }

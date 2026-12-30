@@ -39,7 +39,13 @@ export function ConsolePane() {
                 label: `오류 위치로 이동 (${m[1]}:L${m[2]})`,
                 shortcut: "Enter",
                 icon: "bullet_go" as const,
-                onSelect: () => void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2])),
+                onSelect: () =>
+                  void openFile(
+                    m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"),
+                    Number(m[2]),
+                    false,
+                    { arrival: true },
+                  ),
               },
               { type: "separator" as const },
             ]
@@ -115,7 +121,12 @@ export function ConsolePane() {
       const m = entry?.line.match(FILE_LINE_RE);
       if (m) {
         e.preventDefault();
-        void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2]));
+        void openFile(
+          m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"),
+          Number(m[2]),
+          false,
+          { arrival: true },
+        );
       }
     }
   };
@@ -171,7 +182,14 @@ export function ConsolePane() {
                 <button
                   type="button"
                   tabIndex={-1}
-                  onClick={() => void openFile(m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"), Number(m[2]))}
+                  onClick={() =>
+                    void openFile(
+                      m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"),
+                      Number(m[2]),
+                      false,
+                      { arrival: true },
+                    )
+                  }
                   className="win98-plain-btn underline text-left"
                 >
                   {entry.line}
