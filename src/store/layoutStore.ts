@@ -1,35 +1,59 @@
 import { create } from "zustand";
 import {
   activatePaneInTabs,
+  addAssetPane,
   addPane,
+  ASSET_PANE_META,
+  type AssetDockPaneId,
   cloneDockTree,
   detachTab,
   type DockDropZone,
   type DockNode,
   type DockPaneId,
   equalizeSplit,
+  equalizeSplitWith,
   hasPane,
   listVisiblePanes,
   movePane,
   removePane,
   resizeSplit,
+  resizeSplitWith,
   setActiveTabInGroup,
+  VALID_ASSET_PANE_SET,
   validateDockTree,
+  validateDockTreeWith,
 } from "../lib/dockLayout";
 import {
+  buildDefaultAssetDockTree,
   buildDefaultDockTree,
   type CustomLayoutPreset,
+  getBuiltinAssetPreset,
   getBuiltinPreset,
 } from "../lib/dockPresets";
 import { applyUiScale, clampUiScale, UI_SCALE_DEFAULT } from "../lib/uiScale";
 
 export const LAYOUT_STORAGE_KEY = "renpy-studio-layout-v2";
+export const ASSET_LAYOUT_STORAGE_KEY = "renpy-studio-asset-layout-v1";
 export const CUSTOM_PRESETS_KEY = "renpy-studio-custom-presets-v1";
 
 interface PersistedLayout {
   dockTree: DockNode;
   activePresetId: string | null;
   uiScale: number;
+}
+
+interface PersistedAssetLayout {
+  dockTree: DockNode<AssetDockPaneId>;
+  activePresetId: string | null;
+}
+
+export function detectDefaultAssetTabletMode(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  try {
+    return window.matchMedia("(pointer: coarse)").matches;
+  } catch {
+    return false;
+  }
 }
 
 function loadPersistedLayout(): PersistedLayout {
@@ -55,9 +79,38 @@ function loadPersistedLayout(): PersistedLayout {
   }
 }
 
+function loadPersistedAssetLayout(): PersistedAssetLayout {
+  const defaultTablet = detectDefaultAssetTabletMode();
+  const defaultPresetId = defaultTablet ? "asset-tablet" : "asset-studio";
+  try {
+    const raw = localStorage.getItem(ASSET_LAYOUT_STORAGE_KEY);
+    if (!raw) {
+      return { dockTree: buildDefaultAssetDockTree(defaultTablet), activePresetId: defaultPresetId };
+    }
+    const parsed = JSON.parse(raw) as Partial<PersistedAssetLayout>;
+    const validTree =
+      validateDockTreeWith<AssetDockPaneId>(parsed.dockTree, VALID_ASSET_PANE_SET, ASSET_PANE_META) ??
+      buildDefaultAssetDockTree(defaultTablet);
+    return {
+      dockTree: validTree,
+      activePresetId: typeof parsed.activePresetId === "string" ? parsed.activePresetId : null,
+    };
+  } catch {
+    return { dockTree: buildDefaultAssetDockTree(defaultTablet), activePresetId: defaultPresetId };
+  }
+}
+
 function savePersistedLayout(state: PersistedLayout): void {
   try {
     localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function savePersistedAssetLayout(state: PersistedAssetLayout): void {
+  try {
+    localStorage.setItem(ASSET_LAYOUT_STORAGE_KEY, JSON.stringify(state));
   } catch {
     // ignore storage errors
   }
@@ -109,6 +162,9 @@ interface LayoutState {
   dockTree: DockNode;
   activePresetId: string | null;
   maximizedPane: DockPaneId | null;
+  assetDockTree: DockNode<AssetDockPaneId>;
+  assetActivePresetId: string | null;
+  assetMaximizedPane: AssetDockPaneId | null;
   customPresets: CustomLayoutPreset[];
   uiScale: number;
 
@@ -129,6 +185,20 @@ interface LayoutState {
   setMaximizedPane: (pane: DockPaneId | null) => void;
   setEditorLayoutMode: (mode: "split" | "blocks" | "code") => void;
 
+  applyAssetPreset: (presetId: string) => void;
+  applyDefaultAssetPresetIfUnset: (presetId: string) => void;
+  moveAssetDockPane: (source: AssetDockPaneId, target: AssetDockPaneId, zone: DockDropZone) => void;
+  detachAssetDockTab: (pane: AssetDockPaneId, direction?: "right" | "bottom") => void;
+  toggleAssetPane: (pane: AssetDockPaneId) => void;
+  ensureAssetPaneVisible: (pane: AssetDockPaneId) => void;
+  closeAssetPane: (pane: AssetDockPaneId) => void;
+  resizeAssetDockSplit: (splitId: string, dividerIdx: number, nextFirstPct: number) => void;
+  equalizeAssetDockSplit: (splitId: string) => void;
+  setActiveAssetDockTab: (groupId: string, pane: AssetDockPaneId) => void;
+  toggleMaximizeAssetPane: (pane: AssetDockPaneId) => void;
+  setAssetMaximizedPane: (pane: AssetDockPaneId | null) => void;
+  resetAssetLayout: (isMobile?: boolean) => void;
+
   setUiScale: (scale: number) => void;
   stepUiScale: (delta: number) => void;
   resetUiScale: () => void;
@@ -136,6 +206,7 @@ interface LayoutState {
 }
 
 const initial = loadPersistedLayout();
+const initialAsset = loadPersistedAssetLayout();
 
 export const useLayoutStore = create<LayoutState>((set, get) => {
   const persistCurrent = (nextTree: DockNode, nextPresetId: string | null, nextScale: number) => {
@@ -148,12 +219,29 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     set({ dockTree: nextTree, activePresetId: nextPresetId, maximizedPane: validMax });
   };
 
+  const persistAssetCurrent = (nextTree: DockNode<AssetDockPaneId>, nextPresetId: string | null) => {
+    savePersistedAssetLayout({ dockTree: nextTree, activePresetId: nextPresetId });
+  };
+
+  const commitAssetTree = (
+    nextTree: DockNode<AssetDockPaneId>,
+    nextPresetId: string | null = null,
+    nextMax: AssetDockPaneId | null = get().assetMaximizedPane,
+  ) => {
+    const validMax = nextMax && hasPane(nextTree, nextMax) ? nextMax : null;
+    persistAssetCurrent(nextTree, nextPresetId);
+    set({ assetDockTree: nextTree, assetActivePresetId: nextPresetId, assetMaximizedPane: validMax });
+  };
+
   return {
     wrapLines: true,
     toggleWrap: () => set(s => ({ wrapLines: !s.wrapLines })),
     dockTree: initial.dockTree,
     activePresetId: initial.activePresetId,
     maximizedPane: null,
+    assetDockTree: initialAsset.dockTree,
+    assetActivePresetId: initialAsset.activePresetId,
+    assetMaximizedPane: null,
     customPresets: loadCustomPresets(),
     uiScale: initial.uiScale,
 
@@ -301,6 +389,110 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
         }
       }
       commitTree(tree, null, null);
+    },
+
+    applyAssetPreset: (presetId) => {
+      const builtin = getBuiltinAssetPreset(presetId);
+      if (!builtin) return;
+      const tree = builtin.build();
+      persistAssetCurrent(tree, builtin.id);
+      set({ assetDockTree: tree, assetActivePresetId: builtin.id, assetMaximizedPane: null });
+    },
+
+    applyDefaultAssetPresetIfUnset: (presetId) => {
+      try {
+        if (localStorage.getItem(ASSET_LAYOUT_STORAGE_KEY) !== null) return;
+      } catch {
+        return;
+      }
+      get().applyAssetPreset(presetId);
+    },
+
+    moveAssetDockPane: (source, target, zone) => {
+      const next = movePane(get().assetDockTree, source, target, zone, ASSET_PANE_META);
+      if (next !== get().assetDockTree) {
+        commitAssetTree(next, null, null);
+      }
+    },
+
+    detachAssetDockTab: (pane, direction = "right") => {
+      const next = detachTab(get().assetDockTree, pane, direction, ASSET_PANE_META);
+      if (next !== get().assetDockTree) {
+        commitAssetTree(next, null, null);
+      }
+    },
+
+    toggleAssetPane: (pane) => {
+      const tree = get().assetDockTree;
+      if (hasPane(tree, pane)) {
+        const visible = listVisiblePanes(tree);
+        if (visible.length <= 1) return;
+        const removed = removePane(tree, pane, ASSET_PANE_META);
+        if (removed) {
+          commitAssetTree(removed, null, get().assetMaximizedPane === pane ? null : get().assetMaximizedPane);
+        }
+      } else {
+        commitAssetTree(addAssetPane(tree, pane), null, null);
+      }
+    },
+
+    ensureAssetPaneVisible: (pane) => {
+      const tree = get().assetDockTree;
+      const next = hasPane(tree, pane) ? activatePaneInTabs(tree, pane) : addAssetPane(tree, pane);
+      const nextMax = get().assetMaximizedPane === pane ? get().assetMaximizedPane : null;
+      if (next !== tree || nextMax !== get().assetMaximizedPane) {
+        commitAssetTree(next, next !== tree ? null : get().assetActivePresetId, nextMax);
+      }
+    },
+
+    closeAssetPane: (pane) => {
+      const tree = get().assetDockTree;
+      if (listVisiblePanes(tree).length <= 1) return;
+      const removed = removePane(tree, pane, ASSET_PANE_META);
+      if (removed) {
+        commitAssetTree(removed, null, get().assetMaximizedPane === pane ? null : get().assetMaximizedPane);
+      }
+    },
+
+    resizeAssetDockSplit: (splitId, dividerIdx, nextFirstPct) => {
+      const next = resizeSplitWith(get().assetDockTree, splitId, dividerIdx, nextFirstPct, ASSET_PANE_META);
+      if (next !== get().assetDockTree) {
+        commitAssetTree(next, null, get().assetMaximizedPane);
+      }
+    },
+
+    equalizeAssetDockSplit: (splitId) => {
+      const next = equalizeSplitWith(get().assetDockTree, splitId, ASSET_PANE_META);
+      if (next !== get().assetDockTree) {
+        commitAssetTree(next, null, get().assetMaximizedPane);
+      }
+    },
+
+    setActiveAssetDockTab: (groupId, pane) => {
+      const next = setActiveTabInGroup(get().assetDockTree, groupId, pane);
+      if (next !== get().assetDockTree) {
+        persistAssetCurrent(next, get().assetActivePresetId);
+        set({ assetDockTree: next });
+      }
+    },
+
+    toggleMaximizeAssetPane: (pane) => {
+      const cur = get().assetMaximizedPane;
+      if (cur === pane) {
+        set({ assetMaximizedPane: null });
+      } else if (hasPane(get().assetDockTree, pane)) {
+        set({ assetMaximizedPane: pane });
+      }
+    },
+
+    setAssetMaximizedPane: (pane) => set({ assetMaximizedPane: pane }),
+
+    resetAssetLayout: (isMobile) => {
+      const useTablet = Boolean(isMobile || detectDefaultAssetTabletMode());
+      const presetId = useTablet ? "asset-tablet" : "asset-studio";
+      const tree = buildDefaultAssetDockTree(useTablet);
+      persistAssetCurrent(tree, presetId);
+      set({ assetDockTree: tree, assetActivePresetId: presetId, assetMaximizedPane: null });
     },
 
     setUiScale: (scale) => {

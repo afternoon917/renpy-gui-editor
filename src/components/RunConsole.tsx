@@ -1,7 +1,7 @@
 import {useBench} from "../store/workbench";
 import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
-import { hasPane, PANE_META } from "../lib/dockLayout";
+import { ASSET_PANE_META, hasPane, PANE_META } from "../lib/dockLayout";
 import { getThemeMeta } from "../lib/themes";
 import { formatScalePct, UI_SCALE_PRESETS } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
@@ -212,6 +212,7 @@ export function StatusBar() {
   const resetUiScale = useLayoutStore((s) => s.resetUiScale);
 
   const activePane = useUiOverlayStore((s) => s.activePane);
+  const activeAssetPane = useUiOverlayStore((s) => s.activeAssetPane);
   const openPalette = useUiOverlayStore((s) => s.openPalette);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
 
@@ -226,6 +227,7 @@ export function StatusBar() {
   const themeMeta = getThemeMeta(uiTheme);
   const consoleVisible = hasPane(dockTree, "console");
   const paneMeta = PANE_META[activePane] ?? PANE_META.blocks;
+  const assetPaneMeta = ASSET_PANE_META[activeAssetPane] ?? ASSET_PANE_META.asset_stage;
   const isMobile = runtimeCaps.is_mobile;
 
   const openScaleMenu = (x: number, y: number, triggerEl?: HTMLElement | null) => {
@@ -349,9 +351,20 @@ export function StatusBar() {
         )}
 
         {activeWorkspace === "gui" ? (
-          <span className="ui-status-pill is-neutral !py-0 !min-h-[20px] text-[10px] truncate shrink-0">
-            {work.current?.data.kind === "gui" ? (work.editing ? "편집" : "탐색") + " · " + work.selection : "원본 보호"}
-          </span>
+          <>
+            <span className="ui-status-pill is-neutral !py-0 !min-h-[20px] text-[10px] truncate shrink-0">
+              {work.current?.data.kind === "gui" ? (work.editing ? "편집" : "탐색") + " · " + work.selection : "원본 보호"}
+            </span>
+            {!isMobile && (
+              <div
+                className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)] text-[10px] shrink-0"
+                title={`[${assetPaneMeta.title}] ${assetPaneMeta.hints}`}
+              >
+                <SilkIcon name={assetPaneMeta.icon} size={11} />
+                <span className="font-semibold text-[var(--ui-accent)]">{assetPaneMeta.shortTitle}</span>
+              </div>
+            )}
+          </>
         ) : activeWorkspace === "graph" ? (
           <div
             className="hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--ui-radius-sm)] bg-[var(--ui-card-bg)] border border-[var(--ui-border)] text-[10px] shrink-0"

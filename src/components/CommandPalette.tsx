@@ -147,7 +147,13 @@ export function CommandPalette() {
           layout.setEditorLayoutMode(m);
         },
         togglePane: layout.togglePane,
-        toggleMaximizeActive: () => layout.toggleMaximizePane(activePane),
+        toggleMaximizeActive: () => {
+          if (useEditorStore.getState().activeWorkspace === "gui") {
+            layout.toggleMaximizeAssetPane(useUiOverlayStore.getState().activeAssetPane);
+          } else {
+            layout.toggleMaximizePane(activePane);
+          }
+        },
         applyPreset: layout.applyPreset,
         resetLayout: layout.resetLayout,
         scaleUp: () => layout.stepUiScale(0.1),

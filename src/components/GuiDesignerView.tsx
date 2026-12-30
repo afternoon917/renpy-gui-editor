@@ -18,7 +18,9 @@ import {
   sanitizeSvgCode,
 } from "../lib/guiDesign";
 import { buildGuiDesignKitZip } from "../lib/guiSkinRenderer";
+import { hasPane } from "../lib/dockLayout";
 import { useEditorStore } from "../store/editorStore";
+import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import type {
   GuiBackgroundSpec,
@@ -28,6 +30,7 @@ import type {
   GuiSlotSourceMode,
   GuiThemeSpec,
 } from "../lib/types";
+import { useAssetDockSlots } from "./dock/AssetDockSlots";
 import { GuiCssEditor } from "./GuiCssEditor";
 import { GuiPresets, GuiDialog } from "./GuiDialogs";
 import { MenuButton } from "./ui/MenuButton";
@@ -151,7 +154,15 @@ function BackgroundControls({
   );
 }
 
-export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDivElement|null;inspectOpen:boolean;setInspectOpen:(v:boolean)=>void}) {
+export function GuiDesignerView({
+  tools,
+  stageHidden = false,
+}: {
+  tools: HTMLDivElement | null;
+  stageHidden?: boolean;
+}) {
+  const slots = useAssetDockSlots();
+  const codeOpen = useLayoutStore((s) => hasPane(s.assetDockTree, "asset_code"));
   const editing=useBench(s=>s.editing)
   const currentId=useBench(s=>s.current?.id)
   const writable=()=>useBench.getState().editing&&useBench.getState().current?.id===currentId
@@ -183,7 +194,6 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
   const [showToast,setShowToast] = useState(false);
   const [screen, setScreen] = useState<GuiPreviewScreen>("dialogue");
 
-  const [rightOpen, setRightOpen] = useState(false);
   const [rightTab, setRightTab] = useState<RightCodeTab>("css");
   const [focusSelector, setFocusSelector] = useState<{ selector: string; token: number } | null>(null);
   const [selectedSlot, setSelectedSlot] = useState<GuiSlotId>("textbox");
@@ -212,7 +222,7 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
   const stylesRpyPreview = useMemo(() => compileGuiStylesRpy(spec), [spec]);
 
   function openSection(tab: InspectorSection) {
-    if(!inspectOpen)setInspectOpen(true);
+    useLayoutStore.getState().ensureAssetPaneVisible("asset_inspector");
     setSection(tab);
     inspector.current?.scrollTo(0, 0);
     if (tab === "notify") setShowToast(true);
@@ -251,7 +261,7 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
         if (pane) pane.scrollTop = pane.scrollHeight;
       });
     }
-    if (rightOpen) setRightTab("css");
+    if (codeOpen) setRightTab("css");
     setFocusSelector((prev) => ({ selector, token: (prev?.token ?? 0) + 1 }));
   };
 
@@ -273,7 +283,7 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
       const text = typeof reader.result === "string" ? reader.result : "";
       if (file.name.toLowerCase().endsWith(".css")) {
         if(!writable())return;setActiveGuiCss(text);
-        setRightOpen(true);
+        useLayoutStore.getState().ensureAssetPaneVisible("asset_code");
         setRightTab("css");
         setStatus(`CSS 파일 불러옴: ${file.name}`);
         return;
@@ -394,26 +404,24 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
     const label=sectionTabs.find(t=>t.id===section)?.label??""
     useBench.setState({selection:label})
   },[section])
+  const handleGuiContextMenu = (e: React.MouseEvent<HTMLElement>) => {
+    if ((e.target as HTMLElement).closest(".cm-editor")) return;
+    e.preventDefault();
+    openContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      label: "GUI 시안",
+      items: [
+        { id: "gui-kit", label: "이미지 제작 가이드 내보내기 (ZIP)…", icon: "folder_palette", onSelect: () => void handleExportKit() },
+        { id: "gui-assets", label: "이미지 분할선 편집", icon: "images", onSelect: () => changeScreen("assets") },
+        { type: "separator" },
+        { id: "gui-copy-css", label: "CSS 복사", icon: "page_copy", onSelect: () => void navigator.clipboard?.writeText(activeGuiCss).catch(() => {}) },
+        { disabled:!editing,id: "gui-presets", label: "디자인 프리셋…", onSelect: () => setDialog("presets") },
+      ],
+    });
+  };
   return (
-    <div
-      className="gui-studio flex flex-col flex-1 min-h-0 min-w-0 bg-[var(--ui-bg)]"
-      onContextMenu={(e) => {
-        if ((e.target as HTMLElement).closest(".cm-editor")) return;
-        e.preventDefault();
-        openContextMenu({
-          x: e.clientX,
-          y: e.clientY,
-          label: "GUI 시안",
-          items: [
-            { id: "gui-kit", label: "이미지 제작 가이드 내보내기 (ZIP)…", icon: "folder_palette", onSelect: () => void handleExportKit() },
-            { id: "gui-assets", label: "이미지 분할선 편집", icon: "images", onSelect: () => changeScreen("assets") },
-            { type: "separator" },
-            { id: "gui-copy-css", label: "CSS 복사", icon: "page_copy", onSelect: () => void navigator.clipboard?.writeText(activeGuiCss).catch(() => {}) },
-            { disabled:!editing,id: "gui-presets", label: "디자인 프리셋…", onSelect: () => setDialog("presets") },
-          ],
-        });
-      }}
-    >
+    <>
       {dialog === "presets" && <GuiPresets current={spec} css={activeGuiCss} close={()=>setDialog(null)}
         useDesign={(next,css)=>{setActiveGuiDesign(next,css); setStatus("프리셋을 불러왔습니다. Ctrl+Z로 되돌릴 수 있습니다.")}}/>}
       {dialog === "apply" && <GuiDialog title="게임에 적용" busy={applying} close={()=>setDialog(null)}>
@@ -490,17 +498,11 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
         <div className="flex items-center gap-1.5 ml-auto">
           <button
             type="button"
-            className={`win98-btn-compact !min-h-[26px] !px-2 ${rightOpen ? "is-active" : ""}`}
-            aria-pressed={rightOpen}
+            className={`win98-btn-compact !min-h-[26px] !px-2 ${codeOpen ? "is-active" : ""}`}
+            aria-pressed={codeOpen}
             aria-label="CSS·Ren'Py 코드 보기"
-            onClick={() =>
-              setRightOpen((v) => {
-                const next = !v;
-                if (next && window.innerWidth < 960 && inspectOpen) setInspectOpen(false);
-                return next;
-              })
-            }
-            title={rightOpen ? "코드 닫기" : "CSS·Ren'Py 코드 보기"}
+            onClick={() => useLayoutStore.getState().toggleAssetPane("asset_code")}
+            title={codeOpen ? "GUI 코드 창 닫기" : "GUI 코드 창 열기"}
           >
             <SilkIcon name="page_code" size={14} />
           </button>
@@ -517,10 +519,13 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
         </div>
       </>,tools)}
 
-      {/* 3-Column Studio Body */}
-      <div className="relative flex-1 min-h-0 flex overflow-hidden">
-        {/* Right Visual Inspector */}
-        <aside style={{display: inspectOpen ? undefined : "none"}} className="w-[272px] shrink-0 flex flex-col bg-[var(--ui-canvas-bg)] min-h-0">
+      {/* Docked Visual Inspector */}
+      {slots.asset_inspector && createPortal(
+        <div
+          className="gui-studio flex flex-col flex-1 w-full h-full min-h-0 min-w-0 bg-[var(--ui-bg)]"
+          onContextMenu={handleGuiContextMenu}
+        >
+        <aside className="flex-1 w-full flex flex-col bg-[var(--ui-canvas-bg)] min-h-0">
           <div className="shrink-0 flex items-center gap-2 px-2.5 py-2 bg-[var(--ui-chrome-bg)] border-b border-[var(--ui-border)]">
             <select aria-label="편집할 요소" className="flex-1 min-w-0 h-[26px] px-1.5 text-[11px] font-semibold" value={section} onChange={e=>openSection(e.target.value as InspectorSection)}>
               {sectionTabs.map(t=><option key={t.id} value={t.id}>{t.label}</option>)}
@@ -934,8 +939,16 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
             </fieldset>
           </div>
         </aside>
+        </div>,
+        slots.asset_inspector,
+      )}
 
-        {/* Center 16:9 Interactive Preview Stage */}
+      {/* Docked 16:9 Interactive Preview Stage */}
+      {slots.asset_stage && createPortal(
+        <div
+          className={`gui-studio flex flex-col flex-1 w-full h-full min-h-0 min-w-0 bg-[var(--ui-bg)] ${stageHidden ? "hidden" : ""}`}
+          onContextMenu={handleGuiContextMenu}
+        >
         <main className="flex-1 min-w-0 min-h-0 flex flex-col">
           <GuiStagePreview dragEnabled={editing}
             spec={spec}
@@ -950,10 +963,17 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
             onSelectPart={handleSelectPart}
           />
         </main>
+        </div>,
+        slots.asset_stage,
+      )}
 
-        {/* Right Bidirectional CSS / Ren'Py Code Panel */}
-        {rightOpen && (
-          <section className="gui-code-panel w-[360px] xl:w-[400px] shrink-0 flex flex-col border-l border-[var(--ui-border)] bg-[var(--ui-surface)] min-h-0">
+      {/* Docked Bidirectional CSS / Ren'Py Code Panel */}
+      {slots.asset_code && createPortal(
+        <div
+          className="gui-studio flex flex-col flex-1 w-full h-full min-h-0 min-w-0 bg-[var(--ui-bg)]"
+          onContextMenu={handleGuiContextMenu}
+        >
+          <section className="gui-code-panel flex-1 w-full flex flex-col bg-[var(--ui-surface)] min-h-0">
             <div className="shrink-0 flex items-center gap-1 px-2 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
               {(
                 [
@@ -996,8 +1016,9 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
               )}
             </div>
           </section>
-        )}
-      </div>
-    </div>
+        </div>,
+        slots.asset_code,
+      )}
+    </>
   );
 }

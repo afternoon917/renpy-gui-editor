@@ -43,8 +43,9 @@
 
 /* Left Panel */
 .aw-list {
-  width: min(var(--aw-left), 30vw);
-  flex-shrink: 0;
+  width: 100%;
+  height: 100%;
+  flex: 1;
   background: var(--ui-card-bg);
 }
 .aw-tabs-wrap {
@@ -459,57 +460,9 @@
   border-radius: var(--ui-radius);
 }
 
-/* Splitters & Right Inspector */
-.aw-divider {
-  width: 5px;
-  flex: none;
-  cursor: col-resize;
-  touch-action: none;
-  background: var(--ui-chrome-bg);
-  border-inline-start: 1px solid var(--ui-border);
-  z-index: 5;
-}
-.aw-work > .aw-divider {
-  position: absolute;
-  right: var(--aw-right);
-  top: 0;
-  bottom: 0;
-}
-.aw-divider:hover,
-.aw-divider:focus {
-  background: var(--ui-accent);
-}
-.aw .asset-modal .asset-grid {
-  grid-template-columns: minmax(0, 1fr) var(--aw-right);
-}
-.aw[data-props="false"] .asset-modal aside {
-  display: none;
-}
-.aw[data-props="false"] .asset-modal .asset-grid {
-  grid-template-columns: 1fr;
-}
-.aw .gui-studio aside {
-  order: 3;
-  width: var(--aw-right);
-  border-left: 1px solid var(--ui-border);
-}
+/* Dialog & GUI Studio overrides inside unified dock */
 .aw .gui-dialog:has(input[name="name"]) {
   width: min(94vw, 420px);
-}
-.aw .gui-studio .gui-code-panel {
-  width: min(370px, 40%);
-}
-@media (max-width: 900px) {
-  .aw-list {
-    position: absolute;
-    inset: 0 auto 0 0;
-    width: 268px;
-    z-index: 45;
-    box-shadow: 4px 0 14px #0003;
-  }
-  .aw-divider {
-    display: none;
-  }
 }
 @media (pointer: coarse) {
   .aw-item-row,

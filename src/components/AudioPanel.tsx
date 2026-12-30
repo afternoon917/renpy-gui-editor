@@ -18,6 +18,7 @@ import {
 } from "../lib/assetEdit";
 import { EditorBody, Slider, useEdits, type PanelProps, type Output } from "./AssetEditor";
 import type { BlockKind } from "../lib/types";
+import { useAssetDockSlots } from "./dock/AssetDockSlots";
 
 function audioKind(path: string, role: AudioRole, r: LoopRegion, duration: number): BlockKind {
   return {
@@ -35,6 +36,7 @@ const ms = (v: number) => Number(v.toFixed(3));
 export function AudioPanel(props: PanelProps & { audio: AudioBuffer }) {
   const { audio: b } = props,
     d = b.duration;
+  const stageSlot = useAssetDockSlots().asset_stage;
   const { value: e, change, history, gesture } = useEdits(audioDefaults(d));
   const { from, to, repeat, loop } = playback(e, d);
   const [zoom, setZoom] = useState(1),
@@ -59,7 +61,9 @@ export function AudioPanel(props: PanelProps & { audio: AudioBuffer }) {
   const needsCopy = requiresRender(e);
   const tracks = useMemo(() => channels(b), [b]);
   useEffect(() => {
-    const ctx = canvas.current!.getContext("2d")!;
+    if (!canvas.current) return;
+    const ctx = canvas.current.getContext("2d");
+    if (!ctx) return;
     ctx.clearRect(0, 0, 1200, 300);
     ctx.fillStyle = "#80e6d6";
     const step = Math.max(1, Math.floor((visible * b.sampleRate) / 220000));
@@ -70,7 +74,7 @@ export function AudioPanel(props: PanelProps & { audio: AudioBuffer }) {
       for (const t of tracks) for (let i = begin; i < end; i += step) peak = Math.max(peak, Math.abs(t[i]));
       ctx.fillRect(x, 150 - peak * 148, 1, Math.max(1, peak * 296));
     }
-  }, [b, tracks, visible, offset]);
+  }, [b, tracks, visible, offset, stageSlot]);
   function stop() {
     generation.current++;
     cancelAnimationFrame(raf.current);
@@ -217,12 +221,12 @@ export function AudioPanel(props: PanelProps & { audio: AudioBuffer }) {
   return (
     <EditorBody
       {...props}
+      gesture={gesture}
       valid={valid}
       output={output}
       original={needsCopy ? undefined : () => ({ kind: (p) => audioKind(p, e.role, e, d) })}
       extra={<small>사본 · WAV 48 kHz</small>}
-    >
-      <div className="asset-grid" {...gesture}>
+      stage={
         <div className="asset-stage">
           <div className="tools">
             {history}
@@ -365,6 +369,8 @@ export function AudioPanel(props: PanelProps & { audio: AudioBuffer }) {
             {needsCopy ? "효과를 적용한 WAV 사본으로 삽입합니다." : path + (loop ? " loop" : " noloop")}
           </code>
         </div>
+      }
+      inspector={
         <aside>
           <strong>용도 및 반복</strong>
           <div className="looks roles">
@@ -457,7 +463,7 @@ export function AudioPanel(props: PanelProps & { audio: AudioBuffer }) {
             <small>0은 끄기 · 잔향은 선택 구간 끝에서 잘립니다.</small>
           </details>
         </aside>
-      </div>
-    </EditorBody>
+      }
+    />
   );
 }

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { SilkIconName } from "../components/SilkIcon";
-import type { DockPaneId } from "../lib/dockLayout";
+import type { AssetDockPaneId, DockPaneId } from "../lib/dockLayout";
 
 export type PaletteMode = null | "commands" | "files" | "line";
 export type FocusTarget =
@@ -42,6 +42,8 @@ interface UiOverlayState {
   focusRequest: { target: FocusTarget; token: number } | null;
   activePane: DockPaneId;
   draggingDockPane: DockPaneId | null;
+  activeAssetPane: AssetDockPaneId;
+  draggingAssetDockPane: AssetDockPaneId | null;
   announcement: string;
   inspectorDirty: boolean;
 
@@ -59,6 +61,8 @@ interface UiOverlayState {
   clearFocusRequest: () => void;
   setActivePane: (pane: DockPaneId) => void;
   setDraggingDockPane: (pane: DockPaneId | null) => void;
+  setActiveAssetPane: (pane: AssetDockPaneId) => void;
+  setDraggingAssetDockPane: (pane: AssetDockPaneId | null) => void;
   setInspectorDirty: (dirty: boolean) => void;
   announce: (msg: string) => void;
 }
@@ -69,6 +73,8 @@ export const useUiOverlayStore = create<UiOverlayState>((set, get) => ({
   focusRequest: null,
   activePane: "blocks",
   draggingDockPane: null,
+  activeAssetPane: "asset_stage",
+  draggingAssetDockPane: null,
   announcement: "",
   inspectorDirty: false,
 
@@ -114,6 +120,14 @@ export const useUiOverlayStore = create<UiOverlayState>((set, get) => ({
 
   setDraggingDockPane: (pane) => {
     if (get().draggingDockPane !== pane) set({ draggingDockPane: pane });
+  },
+
+  setActiveAssetPane: (pane) => {
+    if (get().activeAssetPane !== pane) set({ activeAssetPane: pane });
+  },
+
+  setDraggingAssetDockPane: (pane) => {
+    if (get().draggingAssetDockPane !== pane) set({ draggingAssetDockPane: pane });
   },
 
   setInspectorDirty: (dirty) => {

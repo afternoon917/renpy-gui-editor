@@ -433,6 +433,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       set({ settings, runtimeCaps });
       if (runtimeCaps.is_mobile) {
         useLayoutStore.getState().applyDefaultPresetIfUnset("tablet-16x10");
+        useLayoutStore.getState().applyDefaultAssetPresetIfUnset("asset-tablet");
       }
       runnerUnlisten?.();
       exportUnlisten?.();

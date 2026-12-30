@@ -2,8 +2,15 @@ import { useRef } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import * as api from "../lib/api";
 import { confirmAction } from "../lib/confirmDialog";
-import { ALL_DOCK_PANES, hasPane, PANE_META } from "../lib/dockLayout";
-import { BUILTIN_PRESETS } from "../lib/dockPresets";
+import {
+  ALL_ASSET_DOCK_PANES,
+  ALL_DOCK_PANES,
+  ASSET_PANE_META,
+  hasPane,
+  listVisiblePanes,
+  PANE_META,
+} from "../lib/dockLayout";
+import { ASSET_BUILTIN_PRESETS, BUILTIN_PRESETS } from "../lib/dockPresets";
 import { useEditorStore, type WorkspaceTab } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -55,12 +62,22 @@ export function Toolbar() {
     togglePane,
     toggleMaximizePane,
     resetLayout,
+    assetDockTree,
+    assetActivePresetId,
+    assetMaximizedPane,
+    applyAssetPreset,
+    toggleAssetPane,
+    toggleMaximizeAssetPane,
+    resetAssetLayout,
   } = useLayoutStore();
   const activePane = useUiOverlayStore((s) => s.activePane);
+  const activeAssetPane = useUiOverlayStore((s) => s.activeAssetPane);
+  const announce = useUiOverlayStore((s) => s.announce);
   const openPalette = useUiOverlayStore((s) => s.openPalette);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
 
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const visibleAssetPanes = listVisiblePanes(assetDockTree);
 
   const sidebarOpen = hasPane(dockTree, "sidebar");
   const previewOpen = hasPane(dockTree, "preview");
@@ -236,77 +253,143 @@ export function Toolbar() {
       id: "view",
       label: "보기",
       ariaLabel: "보기 및 레이아웃 메뉴",
-      items: [
-        ...BUILTIN_PRESETS.map((p) => ({
-          id: `preset-${p.id}`,
-          label: p.name,
-          checked: activePresetId === p.id,
-          onSelect: () => {
-            setWorkspace("editor");
-            applyPreset(p.id);
-          },
-        })),
-        ...(activePresetId === null
+      items:
+        activeWorkspace === "gui"
           ? [
-              {
-                id: "preset-custom-current",
-                label: "사용자 지정",
-                checked: true,
-                onSelect: () => openSettings("layout"),
-              },
-            ]
-          : []),
-        ...(customPresets.length > 0
-          ? [
-              { type: "separator" as const },
-              ...customPresets.map((cp) => ({
-                id: `cp-${cp.id}`,
-                label: `${cp.name} (${Math.round(cp.uiScale * 100)}%)`,
-                checked: activePresetId === cp.id,
+              ...ASSET_BUILTIN_PRESETS.map((p) => ({
+                id: `asset-preset-${p.id}`,
+                label: p.name,
+                checked: assetActivePresetId === p.id,
                 onSelect: () => {
-                  setWorkspace("editor");
-                  applyPreset(cp.id);
+                  applyAssetPreset(p.id);
+                  announce(`에셋 레이아웃 프리셋 적용됨: ${p.name}`);
                 },
               })),
+              ...(assetActivePresetId === null
+                ? [
+                    {
+                      id: "asset-preset-custom-current",
+                      label: "사용자 지정 배치",
+                      checked: true,
+                      disabled: true,
+                      onSelect: () => openSettings("layout"),
+                    },
+                  ]
+                : []),
+              { type: "separator" as const },
+              ...ALL_ASSET_DOCK_PANES.map((paneId) => {
+                const isOpen = hasPane(assetDockTree, paneId);
+                return {
+                  id: `asset-pane-toggle-${paneId}`,
+                  label: `창 표시: ${ASSET_PANE_META[paneId].title}`,
+                  shortcut:
+                    paneId === "asset_list"
+                      ? "Ctrl+B"
+                      : paneId === "asset_inspector"
+                        ? "Ctrl+Alt+B"
+                        : undefined,
+                  checked: isOpen,
+                  disabled: isOpen && visibleAssetPanes.length <= 1,
+                  onSelect: () => toggleAssetPane(paneId),
+                };
+              }),
+              { type: "separator" as const },
+              {
+                id: "asset-maximize-active",
+                label: assetMaximizedPane
+                  ? "최대화 창 복원"
+                  : `현재 창 최대화 (${ASSET_PANE_META[activeAssetPane].shortTitle})`,
+                shortcut: "Ctrl+Shift+M",
+                icon: "application_side_expand" as const,
+                onSelect: () => toggleMaximizeAssetPane(activeAssetPane),
+              },
+              {
+                id: "asset-layout-settings",
+                label: "배치 · UI 배율 설정…",
+                icon: "layout" as const,
+                onSelect: () => openSettings("layout"),
+              },
+              {
+                id: "asset-reset-layout",
+                label: "기본 에셋 배치 복원",
+                icon: "arrow_refresh" as const,
+                onSelect: () => {
+                  resetAssetLayout(runtimeCaps.is_mobile);
+                  announce("기본 에셋 레이아웃으로 복원되었습니다");
+                },
+              },
             ]
-          : []),
-        { type: "separator" },
-        ...ALL_DOCK_PANES.filter((id) => !(runtimeCaps.is_mobile && id === "console")).map((paneId) => ({
-          id: `pane-toggle-${paneId}`,
-          label: `창 표시: ${PANE_META[paneId].title}`,
-          checked: hasPane(dockTree, paneId),
-          onSelect: () => togglePane(paneId),
-        })),
-        { type: "separator" },
-        {
-          id: "maximize-active",
-          label: maximizedPane ? "최대화 창 복원" : `현재 창 최대화 (${PANE_META[activePane].shortTitle})`,
-          shortcut: "Ctrl+Shift+M",
-          icon: "application_side_expand",
-          onSelect: () => toggleMaximizePane(activePane),
-        },
-        {
-          id: "save-preset-dlg",
-          label: "배치·UI 배율 설정…",
-          icon: "layout",
-          onSelect: () => openSettings("layout"),
-        },
-        {
-          id: "reset-layout",
-          label: "기본 레이아웃 복원",
-          icon: "arrow_refresh",
-          onSelect: () => {
-            void confirmAction({
-              title: "기본 레이아웃 복원",
-              message: "기본 화면 배치로 초기화할까요?",
-              confirmLabel: "초기화",
-              cancelLabel: "취소",
-            }).then((ok) => {
-              if (ok) resetLayout();
-            });
-          },
-        },
-      ],
+          : [
+              ...BUILTIN_PRESETS.map((p) => ({
+                id: `preset-${p.id}`,
+                label: p.name,
+                checked: activePresetId === p.id,
+                onSelect: () => {
+                  setWorkspace("editor");
+                  applyPreset(p.id);
+                },
+              })),
+              ...(activePresetId === null
+                ? [
+                    {
+                      id: "preset-custom-current",
+                      label: "사용자 지정",
+                      checked: true,
+                      onSelect: () => openSettings("layout"),
+                    },
+                  ]
+                : []),
+              ...(customPresets.length > 0
+                ? [
+                    { type: "separator" as const },
+                    ...customPresets.map((cp) => ({
+                      id: `cp-${cp.id}`,
+                      label: `${cp.name} (${Math.round(cp.uiScale * 100)}%)`,
+                      checked: activePresetId === cp.id,
+                      onSelect: () => {
+                        setWorkspace("editor");
+                        applyPreset(cp.id);
+                      },
+                    })),
+                  ]
+                : []),
+              { type: "separator" as const },
+              ...ALL_DOCK_PANES.filter((id) => !(runtimeCaps.is_mobile && id === "console")).map((paneId) => ({
+                id: `pane-toggle-${paneId}`,
+                label: `창 표시: ${PANE_META[paneId].title}`,
+                checked: hasPane(dockTree, paneId),
+                onSelect: () => togglePane(paneId),
+              })),
+              { type: "separator" as const },
+              {
+                id: "maximize-active",
+                label: maximizedPane ? "최대화 창 복원" : `현재 창 최대화 (${PANE_META[activePane].shortTitle})`,
+                shortcut: "Ctrl+Shift+M",
+                icon: "application_side_expand" as const,
+                onSelect: () => toggleMaximizePane(activePane),
+              },
+              {
+                id: "save-preset-dlg",
+                label: "배치·UI 배율 설정…",
+                icon: "layout" as const,
+                onSelect: () => openSettings("layout"),
+              },
+              {
+                id: "reset-layout",
+                label: "기본 레이아웃 복원",
+                icon: "arrow_refresh" as const,
+                onSelect: () => {
+                  void confirmAction({
+                    title: "기본 레이아웃 복원",
+                    message: "기본 화면 배치로 초기화할까요?",
+                    confirmLabel: "초기화",
+                    cancelLabel: "취소",
+                  }).then((ok) => {
+                    if (ok) resetLayout();
+                  });
+                },
+              },
+            ],
     },
     {
       id: "settings",
@@ -407,9 +490,17 @@ export function Toolbar() {
           items: [
             { id: "tb-cmd", label: "명령 검색 열기", shortcut: "Ctrl+K", icon: "find", onSelect: () => openPalette("commands") },
             { type: "separator" },
-            { id: "tb-sidebar", label: "탐색기 창 표시", shortcut: "Ctrl+B", checked: sidebarOpen, onSelect: () => togglePane("sidebar") },
-            { id: "tb-preview", label: "장면 미리보기 표시", shortcut: "Ctrl+Alt+P", checked: previewOpen, onSelect: () => togglePane("preview") },
-            { id: "tb-inspector", label: "속성 표시", shortcut: "Ctrl+Alt+B", checked: inspectorOpen, onSelect: () => togglePane("inspector") },
+            ...(activeWorkspace === "gui"
+              ? [
+                  { id: "tb-asset-list", label: "에셋 목록 표시", shortcut: "Ctrl+B", checked: hasPane(assetDockTree, "asset_list"), onSelect: () => toggleAssetPane("asset_list") },
+                  { id: "tb-asset-inspector", label: "에셋 속성 표시", shortcut: "Ctrl+Alt+B", checked: hasPane(assetDockTree, "asset_inspector"), onSelect: () => toggleAssetPane("asset_inspector") },
+                  { id: "tb-asset-code", label: "GUI 코드 표시", checked: hasPane(assetDockTree, "asset_code"), onSelect: () => toggleAssetPane("asset_code") },
+                ]
+              : [
+                  { id: "tb-sidebar", label: "탐색기 창 표시", shortcut: "Ctrl+B", checked: sidebarOpen, onSelect: () => togglePane("sidebar") },
+                  { id: "tb-preview", label: "장면 미리보기 표시", shortcut: "Ctrl+Alt+P", checked: previewOpen, onSelect: () => togglePane("preview") },
+                  { id: "tb-inspector", label: "속성 표시", shortcut: "Ctrl+Alt+B", checked: inspectorOpen, onSelect: () => togglePane("inspector") },
+                ]),
             { type: "separator" },
             { id: "tb-layout", label: "작업 공간 배치 설정…", icon: "layout", onSelect: () => openSettings("layout") },
             { id: "tb-theme", label: "라이트 / 다크 전환", icon: "contrast", onSelect: toggleLightDark },

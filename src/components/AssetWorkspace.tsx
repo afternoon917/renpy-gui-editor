@@ -1,7 +1,14 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useEditorStore } from "../store/editorStore";
+import { useLayoutStore } from "../store/layoutStore";
 import { alertNotice } from "../lib/confirmDialog";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
+import {
+  ALL_ASSET_DOCK_PANES,
+  ASSET_PANE_META,
+  type AssetDockPaneId,
+} from "../lib/dockLayout";
 import {
   useBench,
   openMedia,
@@ -15,10 +22,12 @@ import { GuiDesignerView } from "./GuiDesignerView";
 import { GuiDialog } from "./GuiDialogs";
 import { AssetEditor } from "./AssetEditor";
 import { AssetBrowserGrid, RENPY_ASSET_MOVE_MIME } from "./AssetBrowserGrid";
+import { AssetDockSlotHost, AssetDockSlotsProvider, useAssetDockSlots } from "./dock/AssetDockSlots";
+import { GenericDockRenderer } from "./dock/DockRenderer";
+import { type DockController, RENPY_ASSET_DOCK_PANE_MIME } from "./dock/PaneFrame";
 import { MenuButton } from "./ui/MenuButton";
 import { isTauri, assetUrl } from "../lib/api";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
-import { getCssZoomFactor } from "../lib/uiScale";
 import {
   buildAssetFolderTree,
   filterAssetsInFolder,
@@ -55,45 +64,15 @@ function useLayoutPreference<T>(key: string, initial: T) {
   ] as const;
 }
 
-function Divider({
-  side,
-  value,
-  onChange,
-}: {
-  side: "left" | "right";
-  value: number;
-  onChange: (w: number) => void;
-}) {
-  const start = useRef(0);
-  const clamp = (v: number) => onChange(Math.min(440, Math.max(side === "left" ? 212 : 268, v)));
-  const sign = side === "left" ? 1 : -1;
+export function AssetWorkspace() {
   return (
-    <div
-      role="separator"
-      aria-label={side === "left" ? "목록 너비" : "속성 너비"}
-      aria-orientation="vertical"
-      tabIndex={0}
-      className="aw-divider"
-      onPointerDown={(e) => {
-        const z = getCssZoomFactor();
-        start.current = value - (e.clientX / z) * sign;
-        e.currentTarget.setPointerCapture(e.pointerId);
-      }}
-      onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-          const z = getCssZoomFactor();
-          clamp(start.current + (e.clientX / z) * sign);
-        }
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "ArrowLeft" || e.key === "ArrowRight")
-          clamp(value + sign * (e.key === "ArrowLeft" ? -10 : 10));
-      }}
-    />
+    <AssetDockSlotsProvider>
+      <AssetWorkspaceInner />
+    </AssetDockSlotsProvider>
   );
 }
 
-export function AssetWorkspace() {
+function AssetWorkspaceInner() {
   const {
     projectIndex: p,
     importProjectAssets,
@@ -103,18 +82,63 @@ export function AssetWorkspace() {
     setStatus,
   } = useEditorStore();
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
+  const activeAssetPane = useUiOverlayStore((s) => s.activeAssetPane);
+  const setActiveAssetPane = useUiOverlayStore((s) => s.setActiveAssetPane);
+  const draggingAssetDockPane = useUiOverlayStore((s) => s.draggingAssetDockPane);
+  const setDraggingAssetDockPane = useUiOverlayStore((s) => s.setDraggingAssetDockPane);
+
+  const assetDockTree = useLayoutStore((s) => s.assetDockTree);
+  const assetMaximizedPane = useLayoutStore((s) => s.assetMaximizedPane);
+  const moveAssetDockPane = useLayoutStore((s) => s.moveAssetDockPane);
+  const detachAssetDockTab = useLayoutStore((s) => s.detachAssetDockTab);
+  const closeAssetPane = useLayoutStore((s) => s.closeAssetPane);
+  const resizeAssetDockSplit = useLayoutStore((s) => s.resizeAssetDockSplit);
+  const equalizeAssetDockSplit = useLayoutStore((s) => s.equalizeAssetDockSplit);
+  const setActiveAssetDockTab = useLayoutStore((s) => s.setActiveAssetDockTab);
+  const toggleMaximizeAssetPane = useLayoutStore((s) => s.toggleMaximizeAssetPane);
+
+  const slots = useAssetDockSlots();
   const w = useBench();
 
-  const [left, toggle] = useLayoutPreference(
-    "tree",
-    !runtimeCaps.is_mobile && !matchMedia("(pointer: coarse)").matches,
-  );
-  const [right, inspect] = useLayoutPreference("props", true);
-  const [lw, setLeft] = useLayoutPreference("left", 252);
-  const [rw, setRight] = useLayoutPreference("right", 304);
   const [activeTab, setActiveTab] = useLayoutPreference<AssetTabKind>("tab", "gui");
   const [imgViewMode, setImgViewMode] = useLayoutPreference<"list" | "grid">("imgView", "list");
   const [includeSubs, setIncludeSubs] = useLayoutPreference<boolean>("includeSubs", true);
+
+  const assetController = useMemo<DockController<AssetDockPaneId>>(
+    () => ({
+      tree: assetDockTree,
+      maximizedPane: assetMaximizedPane,
+      activePane: activeAssetPane,
+      draggingPane: draggingAssetDockPane,
+      allPanes: ALL_ASSET_DOCK_PANES,
+      meta: ASSET_PANE_META,
+      mimeType: RENPY_ASSET_DOCK_PANE_MIME,
+      movePane: moveAssetDockPane,
+      detachTab: detachAssetDockTab,
+      closePane: closeAssetPane,
+      resizeSplit: resizeAssetDockSplit,
+      equalizeSplit: equalizeAssetDockSplit,
+      setActiveTab: setActiveAssetDockTab,
+      toggleMaximize: toggleMaximizeAssetPane,
+      setActivePane: setActiveAssetPane,
+      setDraggingPane: setDraggingAssetDockPane,
+    }),
+    [
+      assetDockTree,
+      assetMaximizedPane,
+      activeAssetPane,
+      draggingAssetDockPane,
+      moveAssetDockPane,
+      detachAssetDockTab,
+      closeAssetPane,
+      resizeAssetDockSplit,
+      equalizeAssetDockSplit,
+      setActiveAssetDockTab,
+      toggleMaximizeAssetPane,
+      setActiveAssetPane,
+      setDraggingAssetDockPane,
+    ],
+  );
 
   const [selectedFolders, setSelectedFolders] = useState<Record<"image" | "audio", string | null>>({
     image: "images",
@@ -325,7 +349,6 @@ export function AssetWorkspace() {
   const handleOpenMedia = (kind: "image" | "audio", relPath: string) => {
     setBrowserOpen(false);
     void openMedia(kind, relPath);
-    if (innerWidth < 901) toggle(false);
   };
 
   const handleAssetContextMenu = (
@@ -460,11 +483,7 @@ export function AssetWorkspace() {
         : activeFolder;
 
   return (
-    <div
-      className="aw"
-      style={{ "--aw-left": lw + "px", "--aw-right": rw + "px" } as CSSProperties}
-      data-props={right && !browserOpen}
-    >
+    <div className="aw">
       {w.rename && (
         <GuiDialog
           title={w.rename === "new" ? "새 시안" : w.rename === "rename" ? "이름 변경" : "다른 이름으로 저장"}
@@ -671,18 +690,6 @@ export function AssetWorkspace() {
       {!w.rename && message}
 
       <div className="aw-bar">
-        <button
-          type="button"
-          aria-expanded={left}
-          aria-pressed={left}
-          aria-label="에셋 목록 열기/닫기"
-          title={left ? "에셋 목록 닫기" : "에셋 목록 열기"}
-          className="win98-btn-compact !min-h-[26px] !px-2"
-          onClick={() => toggle(!left)}
-        >
-          <SilkIcon name="folder" size={14} />
-        </button>
-        <span className="ui-divider-v" aria-hidden="true" />
         <MenuButton
           label={gui ? current.name : "시안 열기"}
           ariaLabel="시안 관리"
@@ -739,28 +746,46 @@ export function AssetWorkspace() {
           </button>
         )}
         <div ref={host} className="flex ml-auto items-center gap-1.5" style={{ display: browserOpen ? "none" : undefined }} />
-        {!browserOpen && (
-          <>
-            <span className="ui-divider-v" aria-hidden="true" />
-            <button
-              type="button"
-              className="win98-btn-compact !min-h-[26px] !px-2"
-              aria-expanded={right}
-              aria-pressed={right}
-              aria-label="속성 패널 열기/닫기"
-              title={right ? "속성 접기" : "속성 열기"}
-              onClick={() => inspect(!right)}
-            >
-              <SilkIcon name={right ? "application_side_contract" : "application_side_expand"} size={14} />
-            </button>
-          </>
-        )}
       </div>
 
-      <div className="flex flex-1 min-h-0 relative">
-        {left && (
-          <>
-            <div className="aw-list">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <GenericDockRenderer<AssetDockPaneId>
+          controller={assetController}
+          ariaLabel="에셋 작업 공간"
+          renderBody={(paneId) => <AssetDockSlotHost paneId={paneId} />}
+          renderHeaderExtra={(paneId) => {
+            if (paneId === "asset_list") {
+              return (
+                <span className="font-mono text-[9.5px] opacity-80 shrink-0 tabular-nums">
+                  {activeTab === "gui" ? designs.length : activeItems.length}개
+                </span>
+              );
+            }
+            if (paneId === "asset_stage") {
+              const label = browserOpen && activeTab !== "gui" ? "전체 보기" : gui ? current.name : data.path;
+              return <span className="font-mono text-[9.5px] opacity-80 truncate">{label}</span>;
+            }
+            if (paneId === "asset_inspector") {
+              const label = gui
+                ? w.editing
+                  ? "편집 중"
+                  : "읽기 전용"
+                : data.kind === "image"
+                  ? "이미지 보정"
+                  : "오디오 보정";
+              return <span className="text-[9.5px] opacity-80 shrink-0">{label}</span>;
+            }
+            if (paneId === "asset_code" && gui) {
+              return <span className="font-mono text-[9.5px] opacity-80 shrink-0">CSS · Ren&apos;Py</span>;
+            }
+            return null;
+          }}
+        />
+      </div>
+
+      {slots.asset_list &&
+        createPortal(
+          <div className="aw-list">
               {/* Segmented category tabs */}
               <div className="aw-tabs-wrap">
                 <div role="tablist" aria-label="에셋 분류" className="ui-segmented w-full">
@@ -878,7 +903,6 @@ export function AssetWorkspace() {
                         onClick={() => {
                           setBrowserOpen(false);
                           void chooseDraft(d);
-                          if (innerWidth < 901) toggle(false);
                         }}
                       >
                         <span
@@ -964,7 +988,6 @@ export function AssetWorkspace() {
                             onClick={() => {
                               setBrowserOpen(false);
                               void chooseDraft(d);
-                              if (innerWidth < 901) toggle(false);
                             }}
                           >
                             <span>⚠</span>
@@ -1082,51 +1105,71 @@ export function AssetWorkspace() {
                   </div>
                 </div>
               )}
-            </div>
-            <Divider side="left" value={lw} onChange={setLeft} />
-          </>
+            </div>,
+          slots.asset_list,
         )}
 
-        <div className="aw-work">
-          {browserOpen && activeTab !== "gui" && (
-            <AssetBrowserGrid
-              kind={mediaKind}
-              tree={activeTree}
-              selectedFolder={activeFolder}
-              includeSubfolders={includeSubs}
-              query={q}
-              items={activeItems}
-              draftPaths={draftPaths}
-              activeRelPath={data.kind === mediaKind ? data.path : null}
-              onSelectFolder={(folder) => setSelectedFolders((prev) => ({ ...prev, [mediaKind]: folder }))}
-              onToggleSubfolders={setIncludeSubs}
-              onOpenAsset={handleOpenMedia}
-              onRequestMove={openMoveDialog}
-              onDropMove={handleDropMove}
-              onRequestNewFolder={(parent) => openNewFolderDialog(mediaKind, parent)}
-              onRequestImport={(folder) => triggerImport(mediaKind, folder)}
-              onCloseBrowser={() => setBrowserOpen(false)}
-            />
-          )}
-          {gui ? (
-            !(browserOpen && activeTab !== "gui") && (
-              <GuiDesignerView key={current.id} tools={tools} inspectOpen={right} setInspectOpen={inspect} />
-            )
-          ) : mediaSource ? (
-            <div className={browserOpen && activeTab !== "gui" ? "hidden" : "contents"}>
-              <AssetEditor
-                key={current.id + mediaSource.rel_path + mediaSource.abs_path.slice(-48)}
-                asset={mediaSource}
-              />
-            </div>
-          ) : (
-            !(browserOpen && activeTab !== "gui") && (
-              <div className="m-auto">원본을 찾지 못했습니다. 위에서 원본을 다시 연결하세요.</div>
-            )
-          )}
-          {right && !(browserOpen && activeTab !== "gui") && <Divider side="right" value={rw} onChange={setRight} />}
-        </div>
-      </div>
+      {browserOpen && activeTab !== "gui" && slots.asset_stage &&
+        createPortal(
+          <AssetBrowserGrid
+            kind={mediaKind}
+            tree={activeTree}
+            selectedFolder={activeFolder}
+            includeSubfolders={includeSubs}
+            query={q}
+            items={activeItems}
+            draftPaths={draftPaths}
+            activeRelPath={data.kind === mediaKind ? data.path : null}
+            onSelectFolder={(folder) => setSelectedFolders((prev) => ({ ...prev, [mediaKind]: folder }))}
+            onToggleSubfolders={setIncludeSubs}
+            onOpenAsset={handleOpenMedia}
+            onRequestMove={openMoveDialog}
+            onDropMove={handleDropMove}
+            onRequestNewFolder={(parent) => openNewFolderDialog(mediaKind, parent)}
+            onRequestImport={(folder) => triggerImport(mediaKind, folder)}
+            onCloseBrowser={() => setBrowserOpen(false)}
+          />,
+          slots.asset_stage,
+        )}
+
+      {gui ? (
+        <GuiDesignerView
+          key={current.id}
+          tools={tools}
+          stageHidden={browserOpen && activeTab !== "gui"}
+        />
+      ) : mediaSource ? (
+        <AssetEditor
+          key={current.id + mediaSource.rel_path + mediaSource.abs_path.slice(-48)}
+          asset={mediaSource}
+          stageHidden={browserOpen && activeTab !== "gui"}
+        />
+      ) : (
+        <>
+          {slots.asset_stage && !(browserOpen && activeTab !== "gui") &&
+            createPortal(
+              <div className="m-auto p-4 text-center ui-muted">
+                원본을 찾지 못했습니다. 위에서 원본을 다시 연결하세요.
+              </div>,
+              slots.asset_stage,
+            )}
+          {slots.asset_inspector &&
+            createPortal(
+              <div className="m-auto p-4 text-center ui-muted text-[11px]">
+                연결된 에셋이 없습니다.
+              </div>,
+              slots.asset_inspector,
+            )}
+        </>
+      )}
+
+      {!gui && slots.asset_code &&
+        createPortal(
+          <div className="m-auto p-4 text-center ui-muted text-[11px]">
+            GUI 시안을 선택하면 CSS · Ren&apos;Py 코드가 표시됩니다.
+          </div>,
+          slots.asset_code,
+        )}
     </div>
   );
 }

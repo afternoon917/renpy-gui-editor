@@ -96,6 +96,9 @@
 .asset-modal aside {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   gap: 12px;
@@ -109,7 +112,6 @@
 }
 .asset-modal aside {
   background: var(--ui-canvas-bg);
-  border-left: 1px solid var(--ui-border);
 }
 .asset-modal aside > * {
   flex-shrink: 0;
@@ -216,17 +218,6 @@
   }
 }
 @media (max-width: 780px) {
-  .asset-modal .asset-grid {
-    display: block;
-    overflow: auto;
-  }
-  .asset-modal .asset-stage {
-    height: 64dvh;
-    min-height: 390px;
-  }
-  .asset-modal aside {
-    border: none;
-  }
   .asset-modal footer small {
     display: none;
   }

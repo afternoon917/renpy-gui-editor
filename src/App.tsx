@@ -320,6 +320,12 @@ export function App() {
 
       // Escape restores maximized pane or stops auto-preview when no overlay handles it
       if (e.key === "Escape" && !os.contextMenu) {
+        if (es.activeWorkspace === "gui" && ls.assetMaximizedPane) {
+          e.preventDefault();
+          ls.setAssetMaximizedPane(null);
+          os.announce("창 최대화 해제");
+          return;
+        }
         if (ls.maximizedPane) {
           e.preventDefault();
           ls.setMaximizedPane(null);
@@ -354,7 +360,11 @@ export function App() {
         }
         if (e.shiftKey && key === "m") {
           e.preventDefault();
-          ls.toggleMaximizePane(os.activePane);
+          if (es.activeWorkspace === "gui") {
+            ls.toggleMaximizeAssetPane(os.activeAssetPane);
+          } else {
+            ls.toggleMaximizePane(os.activePane);
+          }
           return;
         }
         if (e.shiftKey && key === "n") {
@@ -415,7 +425,12 @@ export function App() {
         }
         if (key === "b" && !e.shiftKey) {
           e.preventDefault();
-          ls.togglePane("sidebar");
+          if (es.activeWorkspace === "gui") {
+            ls.toggleAssetPane("asset_list");
+            os.announce("에셋 목록 창 전환");
+          } else {
+            ls.togglePane("sidebar");
+          }
           return;
         }
         if (key === "j" && !e.shiftKey) {
@@ -467,7 +482,12 @@ export function App() {
       if (mod && e.altKey) {
         if (key === "b") {
           e.preventDefault();
-          ls.togglePane("inspector");
+          if (es.activeWorkspace === "gui") {
+            ls.toggleAssetPane("asset_inspector");
+            os.announce("에셋 속성 창 전환");
+          } else {
+            ls.togglePane("inspector");
+          }
           return;
         }
         if (key === "p") {

@@ -9,12 +9,18 @@ export type DockPaneId =
   | "inspector"
   | "console";
 
+export type AssetDockPaneId =
+  | "asset_list"
+  | "asset_stage"
+  | "asset_inspector"
+  | "asset_code";
+
 export type DockDropZone = "left" | "right" | "top" | "bottom" | "tab" | "swap";
 
-export type DockNode =
-  | { type: "leaf"; id: string; pane: DockPaneId }
-  | { type: "tabs"; id: string; panes: DockPaneId[]; activePane: DockPaneId }
-  | { type: "split"; id: string; direction: "row" | "column"; sizes: number[]; children: DockNode[] };
+export type DockNode<P extends string = DockPaneId> =
+  | { type: "leaf"; id: string; pane: P }
+  | { type: "tabs"; id: string; panes: P[]; activePane: P }
+  | { type: "split"; id: string; direction: "row" | "column"; sizes: number[]; children: DockNode<P>[] };
 
 export const ALL_DOCK_PANES: DockPaneId[] = [
   "sidebar",
@@ -26,8 +32,17 @@ export const ALL_DOCK_PANES: DockPaneId[] = [
   "console",
 ];
 
-export interface DockPaneMeta {
-  id: DockPaneId;
+export const ALL_ASSET_DOCK_PANES: AssetDockPaneId[] = [
+  "asset_list",
+  "asset_stage",
+  "asset_inspector",
+  "asset_code",
+];
+
+export const VALID_ASSET_PANE_SET: ReadonlySet<string> = new Set<string>(ALL_ASSET_DOCK_PANES);
+
+export interface DockPaneMeta<P extends string = DockPaneId> {
+  id: P;
   title: string;
   shortTitle: string;
   icon: SilkIconName;
@@ -35,7 +50,7 @@ export interface DockPaneMeta {
   hints: string;
 }
 
-export const PANE_META: Record<DockPaneId, DockPaneMeta> = {
+export const PANE_META: Record<DockPaneId, DockPaneMeta<DockPaneId>> = {
   sidebar: {
     id: "sidebar",
     title: "탐색기",
@@ -94,6 +109,43 @@ export const PANE_META: Record<DockPaneId, DockPaneMeta> = {
   },
 };
 
+export const ASSET_PANE_META: Record<AssetDockPaneId, DockPaneMeta<AssetDockPaneId>> = {
+  asset_list: {
+    id: "asset_list",
+    title: "에셋 목록",
+    shortTitle: "목록",
+    icon: "folder",
+    hints: "Ctrl+B 열기/닫기 · 항목 클릭하여 편집 · 폴더로 드래그 이동",
+    minPct: 14,
+  },
+  asset_stage: {
+    id: "asset_stage",
+    title: "에셋 작업대",
+    shortTitle: "작업대",
+    icon: "images",
+    hints: "GUI 미리보기 · 이미지/오디오 작업대 · 제목 더블클릭 최대화",
+    minPct: 24,
+  },
+  asset_inspector: {
+    id: "asset_inspector",
+    title: "에셋 속성",
+    shortTitle: "속성",
+    icon: "wrench",
+    hints: "Ctrl+Alt+B 열기/닫기 · 선택 항목 속성·효과 편집",
+    minPct: 18,
+  },
+  asset_code: {
+    id: "asset_code",
+    title: "GUI 코드",
+    shortTitle: "코드",
+    icon: "page_code",
+    hints: "CSS · 생성 gui.rpy · 추가 styles.rpy 실시간 보기/편집",
+    minPct: 18,
+  },
+};
+
+const VALID_PANE_SET: ReadonlySet<string> = new Set<string>(ALL_DOCK_PANES);
+
 let seq = 1;
 export function makeDockId(prefix = "dn"): string {
   seq += 1;
@@ -101,10 +153,10 @@ export function makeDockId(prefix = "dn"): string {
 }
 
 export function isValidPaneId(raw: unknown): raw is DockPaneId {
-  return typeof raw === "string" && (ALL_DOCK_PANES as string[]).includes(raw);
+  return typeof raw === "string" && VALID_PANE_SET.has(raw);
 }
 
-export function cloneDockTree(node: DockNode): DockNode {
+export function cloneDockTree<P extends string = DockPaneId>(node: DockNode<P>): DockNode<P> {
   if (node.type === "leaf") return { ...node };
   if (node.type === "tabs") return { ...node, panes: [...node.panes] };
   return {
@@ -114,20 +166,27 @@ export function cloneDockTree(node: DockNode): DockNode {
   };
 }
 
-export function listVisiblePanes(root: DockNode): DockPaneId[] {
+export function listVisiblePanes<P extends string = DockPaneId>(root: DockNode<P>): P[] {
   if (root.type === "leaf") return [root.pane];
   if (root.type === "tabs") return [...root.panes];
   return root.children.flatMap(listVisiblePanes);
 }
 
-export function hasPane(root: DockNode, pane: DockPaneId): boolean {
+export function hasPane<P extends string = DockPaneId>(root: DockNode<P>, pane: P): boolean {
   return listVisiblePanes(root).includes(pane);
 }
 
-export function minPctForNode(node: DockNode): number {
-  if (node.type === "leaf") return PANE_META[node.pane].minPct;
+export function minPctForNodeWith<P extends string>(
+  node: DockNode<P>,
+  meta: Record<P, DockPaneMeta<P>>,
+): number {
+  if (node.type === "leaf") return meta[node.pane]?.minPct ?? 12;
   if (node.type === "tabs") return 12;
   return 12;
+}
+
+export function minPctForNode(node: DockNode<DockPaneId>): number {
+  return minPctForNodeWith(node, PANE_META);
 }
 
 export function normalizeSizes(sizes: number[], minPcts?: number[]): number[] {
@@ -168,7 +227,10 @@ export function normalizeSizes(sizes: number[], minPcts?: number[]): number[] {
   return rounded;
 }
 
-function findTabsGroupOfPane(root: DockNode, pane: DockPaneId): { id: string; panes: DockPaneId[] } | null {
+function findTabsGroupOfPane<P extends string>(
+  root: DockNode<P>,
+  pane: P,
+): { id: string; panes: P[] } | null {
   if (root.type === "tabs") {
     return root.panes.includes(pane) ? { id: root.id, panes: root.panes } : null;
   }
@@ -181,7 +243,11 @@ function findTabsGroupOfPane(root: DockNode, pane: DockPaneId): { id: string; pa
   return null;
 }
 
-export function removePane(root: DockNode, pane: DockPaneId): DockNode | null {
+export function removePane<P extends string = DockPaneId>(
+  root: DockNode<P>,
+  pane: P,
+  meta?: Record<P, DockPaneMeta<P>>,
+): DockNode<P> | null {
   if (root.type === "leaf") {
     return root.pane === pane ? null : root;
   }
@@ -195,12 +261,12 @@ export function removePane(root: DockNode, pane: DockPaneId): DockNode | null {
     const activePane = root.activePane === pane ? nextPanes[0] : root.activePane;
     return { ...root, panes: nextPanes, activePane };
   }
-  const nextChildren: DockNode[] = [];
+  const nextChildren: DockNode<P>[] = [];
   const nextSizes: number[] = [];
   let changed = false;
 
   root.children.forEach((child, idx) => {
-    const updated = removePane(child, pane);
+    const updated = removePane(child, pane, meta);
     if (updated !== child) changed = true;
     if (updated) {
       nextChildren.push(updated);
@@ -211,14 +277,21 @@ export function removePane(root: DockNode, pane: DockPaneId): DockNode | null {
   if (!changed) return root;
   if (nextChildren.length === 0) return null;
   if (nextChildren.length === 1) return nextChildren[0];
+  const minPcts = nextChildren.map((c) =>
+    meta ? minPctForNodeWith(c, meta) : minPctForNode(c as unknown as DockNode<DockPaneId>),
+  );
   return {
     ...root,
     children: nextChildren,
-    sizes: normalizeSizes(nextSizes, nextChildren.map(minPctForNode)),
+    sizes: normalizeSizes(nextSizes, minPcts),
   };
 }
 
-export function swapPanes(root: DockNode, a: DockPaneId, b: DockPaneId): DockNode {
+export function swapPanes<P extends string = DockPaneId>(
+  root: DockNode<P>,
+  a: P,
+  b: P,
+): DockNode<P> {
   if (a === b) return root;
   if (root.type === "leaf") {
     if (root.pane === a) return { ...root, pane: b };
@@ -236,18 +309,22 @@ export function swapPanes(root: DockNode, a: DockPaneId, b: DockPaneId): DockNod
   return { ...root, children: root.children.map((c) => swapPanes(c, a, b)) };
 }
 
-function insertRelativeToTarget(
-  node: DockNode,
-  source: DockPaneId,
-  target: DockPaneId,
+function insertRelativeToTarget<P extends string>(
+  node: DockNode<P>,
+  source: P,
+  target: P,
   zone: Exclude<DockDropZone, "swap">,
-): DockNode {
+  meta?: Record<P, DockPaneMeta<P>>,
+): DockNode<P> {
+  const getMin = (n: DockNode<P>) =>
+    meta ? minPctForNodeWith(n, meta) : minPctForNode(n as unknown as DockNode<DockPaneId>);
+
   if (node.type === "leaf") {
     if (node.pane !== target) return node;
     if (zone === "tab") {
       return { type: "tabs", id: makeDockId("tabs"), panes: [node.pane, source], activePane: source };
     }
-    const sourceLeaf: DockNode = { type: "leaf", id: makeDockId("leaf"), pane: source };
+    const sourceLeaf: DockNode<P> = { type: "leaf", id: makeDockId("leaf"), pane: source };
     const direction = zone === "left" || zone === "right" ? "row" : "column";
     const before = zone === "left" || zone === "top";
     const children = before ? [sourceLeaf, node] : [node, sourceLeaf];
@@ -265,7 +342,7 @@ function insertRelativeToTarget(
       type: "split",
       id: makeDockId("split"),
       direction,
-      sizes: normalizeSizes(sizes, children.map(minPctForNode)),
+      sizes: normalizeSizes(sizes, children.map(getMin)),
       children,
     };
   }
@@ -275,7 +352,7 @@ function insertRelativeToTarget(
       if (node.panes.includes(source)) return { ...node, activePane: source };
       return { ...node, panes: [...node.panes, source], activePane: source };
     }
-    const sourceLeaf: DockNode = { type: "leaf", id: makeDockId("leaf"), pane: source };
+    const sourceLeaf: DockNode<P> = { type: "leaf", id: makeDockId("leaf"), pane: source };
     const direction = zone === "left" || zone === "right" ? "row" : "column";
     const before = zone === "left" || zone === "top";
     const children = before ? [sourceLeaf, node] : [node, sourceLeaf];
@@ -283,17 +360,23 @@ function insertRelativeToTarget(
       type: "split",
       id: makeDockId("split"),
       direction,
-      sizes: normalizeSizes([50, 50], children.map(minPctForNode)),
+      sizes: normalizeSizes([50, 50], children.map(getMin)),
       children,
     };
   }
   return {
     ...node,
-    children: node.children.map((c) => insertRelativeToTarget(c, source, target, zone)),
+    children: node.children.map((c) => insertRelativeToTarget(c, source, target, zone, meta)),
   };
 }
 
-export function movePane(root: DockNode, source: DockPaneId, target: DockPaneId, zone: DockDropZone): DockNode {
+export function movePane<P extends string = DockPaneId>(
+  root: DockNode<P>,
+  source: P,
+  target: P,
+  zone: DockDropZone,
+  meta?: Record<P, DockPaneMeta<P>>,
+): DockNode<P> {
   if (source === target) return root;
   if (zone === "swap") {
     return swapPanes(root, source, target);
@@ -304,14 +387,14 @@ export function movePane(root: DockNode, source: DockPaneId, target: DockPaneId,
     return setActiveTabInGroup(root, sourceGroup.id, source);
   }
 
-  const withoutSource = removePane(root, source);
+  const withoutSource = removePane(root, source, meta);
   if (!withoutSource) {
     return { type: "leaf", id: makeDockId("leaf"), pane: source };
   }
   if (!hasPane(withoutSource, target)) {
     return root;
   }
-  return insertRelativeToTarget(withoutSource, source, target, zone);
+  return insertRelativeToTarget(withoutSource, source, target, zone, meta);
 }
 
 export function addPane(root: DockNode, pane: DockPaneId): DockNode {
@@ -379,15 +462,107 @@ export function addPane(root: DockNode, pane: DockPaneId): DockNode {
   };
 }
 
-export function detachTab(root: DockNode, pane: DockPaneId, direction: "right" | "bottom" = "right"): DockNode {
+export function addAssetPane(
+  root: DockNode<AssetDockPaneId>,
+  pane: AssetDockPaneId,
+): DockNode<AssetDockPaneId> {
+  if (hasPane(root, pane)) return activatePaneInTabs(root, pane);
+  const visible = listVisiblePanes(root);
+  const meta = ASSET_PANE_META;
+
+  if (pane === "asset_list") {
+    const leaf: DockNode<AssetDockPaneId> = { type: "leaf", id: makeDockId("leaf"), pane };
+    if (root.type === "split" && root.direction === "row") {
+      const scaled = root.sizes.map((s) => s * 0.8);
+      const children = [leaf, ...root.children];
+      return {
+        ...root,
+        children,
+        sizes: normalizeSizes([20, ...scaled], children.map((c) => minPctForNodeWith(c, meta))),
+      };
+    }
+    return {
+      type: "split",
+      id: makeDockId("split"),
+      direction: "row",
+      sizes: normalizeSizes([22, 78], [minPctForNodeWith(leaf, meta), minPctForNodeWith(root, meta)]),
+      children: [leaf, root],
+    };
+  }
+  if (pane === "asset_inspector") {
+    if (visible.includes("asset_stage")) {
+      return insertRelativeToTarget(root, "asset_inspector", "asset_stage", "right", meta);
+    }
+    const leaf: DockNode<AssetDockPaneId> = { type: "leaf", id: makeDockId("leaf"), pane };
+    return {
+      type: "split",
+      id: makeDockId("split"),
+      direction: "row",
+      sizes: normalizeSizes([70, 30], [minPctForNodeWith(root, meta), minPctForNodeWith(leaf, meta)]),
+      children: [root, leaf],
+    };
+  }
+  if (pane === "asset_code") {
+    if (visible.includes("asset_inspector")) {
+      return insertRelativeToTarget(root, "asset_code", "asset_inspector", "right", meta);
+    }
+    if (visible.includes("asset_stage")) {
+      return insertRelativeToTarget(root, "asset_code", "asset_stage", "right", meta);
+    }
+    const leaf: DockNode<AssetDockPaneId> = { type: "leaf", id: makeDockId("leaf"), pane };
+    return {
+      type: "split",
+      id: makeDockId("split"),
+      direction: "row",
+      sizes: normalizeSizes([68, 32], [minPctForNodeWith(root, meta), minPctForNodeWith(leaf, meta)]),
+      children: [root, leaf],
+    };
+  }
+  if (pane === "asset_stage") {
+    if (visible.includes("asset_inspector")) {
+      return insertRelativeToTarget(root, "asset_stage", "asset_inspector", "left", meta);
+    }
+    if (visible.includes("asset_list")) {
+      return insertRelativeToTarget(root, "asset_stage", "asset_list", "right", meta);
+    }
+    const leaf: DockNode<AssetDockPaneId> = { type: "leaf", id: makeDockId("leaf"), pane };
+    return {
+      type: "split",
+      id: makeDockId("split"),
+      direction: "row",
+      sizes: normalizeSizes([65, 35], [minPctForNodeWith(leaf, meta), minPctForNodeWith(root, meta)]),
+      children: [leaf, root],
+    };
+  }
+
+  const leaf: DockNode<AssetDockPaneId> = { type: "leaf", id: makeDockId("leaf"), pane };
+  return {
+    type: "split",
+    id: makeDockId("split"),
+    direction: "row",
+    sizes: [50, 50],
+    children: [root, leaf],
+  };
+}
+
+export function detachTab<P extends string = DockPaneId>(
+  root: DockNode<P>,
+  pane: P,
+  direction: "right" | "bottom" = "right",
+  meta?: Record<P, DockPaneMeta<P>>,
+): DockNode<P> {
   const grp = findTabsGroupOfPane(root, pane);
   if (!grp || grp.panes.length < 2) return root;
   const sibling = grp.panes.find((p) => p !== pane);
   if (!sibling) return root;
-  return movePane(root, pane, sibling, direction);
+  return movePane(root, pane, sibling, direction, meta);
 }
 
-export function setActiveTabInGroup(root: DockNode, groupId: string, pane: DockPaneId): DockNode {
+export function setActiveTabInGroup<P extends string = DockPaneId>(
+  root: DockNode<P>,
+  groupId: string,
+  pane: P,
+): DockNode<P> {
   if (root.type === "tabs") {
     if (root.id === groupId && root.panes.includes(pane)) {
       return { ...root, activePane: pane };
@@ -400,7 +575,10 @@ export function setActiveTabInGroup(root: DockNode, groupId: string, pane: DockP
   return root;
 }
 
-export function activatePaneInTabs(root: DockNode, pane: DockPaneId): DockNode {
+export function activatePaneInTabs<P extends string = DockPaneId>(
+  root: DockNode<P>,
+  pane: P,
+): DockNode<P> {
   if (root.type === "tabs") {
     if (root.panes.includes(pane) && root.activePane !== pane) {
       return { ...root, activePane: pane };
@@ -413,17 +591,18 @@ export function activatePaneInTabs(root: DockNode, pane: DockPaneId): DockNode {
   return root;
 }
 
-export function resizeSplit(
-  root: DockNode,
+export function resizeSplitWith<P extends string>(
+  root: DockNode<P>,
   splitId: string,
   dividerIndex: number,
   nextFirstPct: number,
-): DockNode {
+  meta: Record<P, DockPaneMeta<P>>,
+): DockNode<P> {
   if (root.type !== "split") return root;
   if (root.id === splitId) {
     if (dividerIndex < 0 || dividerIndex >= root.children.length - 1) return root;
-    const minA = minPctForNode(root.children[dividerIndex]);
-    const minB = minPctForNode(root.children[dividerIndex + 1]);
+    const minA = minPctForNodeWith(root.children[dividerIndex], meta);
+    const minB = minPctForNodeWith(root.children[dividerIndex + 1], meta);
     const pairSum = (root.sizes[dividerIndex] ?? 50) + (root.sizes[dividerIndex + 1] ?? 50);
     const clampedA = Math.max(minA, Math.min(pairSum - minB, nextFirstPct));
     const clampedB = pairSum - clampedA;
@@ -434,45 +613,67 @@ export function resizeSplit(
   }
   return {
     ...root,
-    children: root.children.map((c) => resizeSplit(c, splitId, dividerIndex, nextFirstPct)),
+    children: root.children.map((c) => resizeSplitWith(c, splitId, dividerIndex, nextFirstPct, meta)),
   };
 }
 
-export function equalizeSplit(root: DockNode, splitId: string): DockNode {
+export function resizeSplit(
+  root: DockNode<DockPaneId>,
+  splitId: string,
+  dividerIndex: number,
+  nextFirstPct: number,
+): DockNode<DockPaneId> {
+  return resizeSplitWith(root, splitId, dividerIndex, nextFirstPct, PANE_META);
+}
+
+export function equalizeSplitWith<P extends string>(
+  root: DockNode<P>,
+  splitId: string,
+  meta: Record<P, DockPaneMeta<P>>,
+): DockNode<P> {
   if (root.type !== "split") return root;
   if (root.id === splitId) {
     const equal = root.children.map(() => 100 / root.children.length);
-    return { ...root, sizes: normalizeSizes(equal, root.children.map(minPctForNode)) };
+    return { ...root, sizes: normalizeSizes(equal, root.children.map((c) => minPctForNodeWith(c, meta))) };
   }
-  return { ...root, children: root.children.map((c) => equalizeSplit(c, splitId)) };
+  return { ...root, children: root.children.map((c) => equalizeSplitWith(c, splitId, meta)) };
 }
 
-export function validateDockTree(raw: unknown): DockNode | null {
-  const seen = new Set<DockPaneId>();
+export function equalizeSplit(root: DockNode<DockPaneId>, splitId: string): DockNode<DockPaneId> {
+  return equalizeSplitWith(root, splitId, PANE_META);
+}
 
-  const walk = (node: unknown): DockNode | null => {
+export function validateDockTreeWith<P extends string>(
+  raw: unknown,
+  validPanes: ReadonlySet<string>,
+  meta: Record<P, DockPaneMeta<P>>,
+): DockNode<P> | null {
+  const seen = new Set<P>();
+  const isAllowed = (v: unknown): v is P => typeof v === "string" && validPanes.has(v);
+
+  const walk = (node: unknown): DockNode<P> | null => {
     if (!node || typeof node !== "object") return null;
     const n = node as Record<string, unknown>;
     const id = typeof n.id === "string" && n.id.length > 0 ? n.id : makeDockId("dn");
 
     if (n.type === "leaf") {
-      if (!isValidPaneId(n.pane) || seen.has(n.pane)) return null;
+      if (!isAllowed(n.pane) || seen.has(n.pane)) return null;
       seen.add(n.pane);
       return { type: "leaf", id, pane: n.pane };
     }
 
     if (n.type === "tabs") {
       if (!Array.isArray(n.panes)) return null;
-      const panes: DockPaneId[] = [];
+      const panes: P[] = [];
       for (const p of n.panes) {
-        if (isValidPaneId(p) && !seen.has(p)) {
+        if (isAllowed(p) && !seen.has(p)) {
           seen.add(p);
           panes.push(p);
         }
       }
       if (panes.length === 0) return null;
       if (panes.length === 1) return { type: "leaf", id, pane: panes[0] };
-      const activePane = isValidPaneId(n.activePane) && panes.includes(n.activePane) ? n.activePane : panes[0];
+      const activePane = isAllowed(n.activePane) && panes.includes(n.activePane) ? n.activePane : panes[0];
       return { type: "tabs", id, panes, activePane };
     }
 
@@ -480,7 +681,7 @@ export function validateDockTree(raw: unknown): DockNode | null {
       const direction = n.direction === "row" || n.direction === "column" ? n.direction : null;
       if (!direction || !Array.isArray(n.children)) return null;
       const rawSizes = Array.isArray(n.sizes) ? n.sizes : [];
-      const children: DockNode[] = [];
+      const children: DockNode<P>[] = [];
       const sizes: number[] = [];
       n.children.forEach((child, idx) => {
         const valid = walk(child);
@@ -496,7 +697,7 @@ export function validateDockTree(raw: unknown): DockNode | null {
         type: "split",
         id,
         direction,
-        sizes: normalizeSizes(sizes, children.map(minPctForNode)),
+        sizes: normalizeSizes(sizes, children.map((c) => minPctForNodeWith(c, meta))),
         children,
       };
     }
@@ -505,4 +706,8 @@ export function validateDockTree(raw: unknown): DockNode | null {
   };
 
   return walk(raw);
+}
+
+export function validateDockTree(raw: unknown): DockNode<DockPaneId> | null {
+  return validateDockTreeWith<DockPaneId>(raw, VALID_PANE_SET, PANE_META);
 }

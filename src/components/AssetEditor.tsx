@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { type HTMLAttributes, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useBench, setMediaHistory, updateDraft } from "../store/workbench";
 import type { ImageEdit } from "../lib/imageEdit";
 import type { AudioEditSpec } from "../lib/assetEdit";
 import { assetUrl, isTauri } from "../lib/api";
 import { useEditorStore } from "../store/editorStore";
 import type { BlockKind } from "../lib/types";
+import { useAssetDockSlots } from "./dock/AssetDockSlots";
 import { ImagePanel } from "./ImagePanel";
 import { AudioPanel } from "./AudioPanel";
 import "./assetEditor.css";
@@ -17,8 +19,16 @@ export interface Output {
 }
 export interface PanelProps {
   asset: EditableAsset;
+  stageHidden?: boolean;
 }
-export function AssetEditor({ asset }: { asset: EditableAsset }) {
+export function AssetEditor({
+  asset,
+  stageHidden = false,
+}: {
+  asset: EditableAsset;
+  stageHidden?: boolean;
+}) {
+  const slots = useAssetDockSlots();
   const [image, setImage] = useState<HTMLImageElement>();
   const [audio, setAudio] = useState<AudioBuffer>();
   const [error, setError] = useState("");
@@ -64,34 +74,50 @@ export function AssetEditor({ asset }: { asset: EditableAsset }) {
     });
     return () => abort.abort();
   }, [asset.abs_path]);
-  const props = { asset };
+
+  if (!mismatch && image) {
+    return <ImagePanel asset={asset} image={image} stageHidden={stageHidden} />;
+  }
+  if (!mismatch && audio) {
+    return <AudioPanel asset={asset} audio={audio} stageHidden={stageHidden} />;
+  }
+
   return (
-    <div className="asset-modal">
-      {mismatch ? (
-        <div className="m-auto">
-          원본 파일이 변경되었습니다. 구간과 크기를 다시 확인하세요.
-          <button
-            onClick={() => {
-              const data = useBench.getState().current?.data;
-              if (data && data.kind !== "gui") updateDraft({ ...data, fingerprint });
-              warn(false);
-            }}
-          >
-            이 파일에 보정 설정 연결
-          </button>
-        </div>
-      ) : (
-        <>
-          {image ? (
-            <ImagePanel {...props} image={image} />
-          ) : audio ? (
-            <AudioPanel {...props} audio={audio} />
-          ) : (
-            <p role="status">{error || "에셋을 읽는 중…"}</p>
-          )}
-        </>
-      )}
-    </div>
+    <>
+      {slots.asset_stage &&
+        createPortal(
+          <div className={`asset-modal flex-1 h-full min-h-0 flex flex-col ${stageHidden ? "hidden" : ""}`}>
+            {mismatch ? (
+              <div className="m-auto p-4 text-center space-y-2">
+                <div>원본 파일이 변경되었습니다. 구간과 크기를 다시 확인하세요.</div>
+                <button
+                  onClick={() => {
+                    const data = useBench.getState().current?.data;
+                    if (data && data.kind !== "gui") updateDraft({ ...data, fingerprint });
+                    warn(false);
+                  }}
+                >
+                  이 파일에 보정 설정 연결
+                </button>
+              </div>
+            ) : (
+              <p role="status" className="m-auto p-4">
+                {error || "에셋을 읽는 중…"}
+              </p>
+            )}
+          </div>,
+          slots.asset_stage,
+        )}
+      {slots.asset_inspector &&
+        createPortal(
+          <div className="asset-modal flex-1 h-full min-h-0 flex flex-col">
+            <aside className="m-auto text-center">
+              <small>{error || (mismatch ? "원본 연결 확인 필요" : "에셋을 준비하는 중…")}</small>
+            </aside>
+          </div>,
+          slots.asset_inspector,
+        )}
+    </>
   );
 }
 
@@ -163,18 +189,25 @@ export function useEdits<T extends ImageEdit | AudioEditSpec>(initial: T) {
 
 export function EditorBody({
   asset,
-  children,
+  stage,
+  inspector,
+  gesture,
+  stageHidden = false,
   valid,
   output,
   original,
   extra,
 }: PanelProps & {
-  children: ReactNode;
+  stage: ReactNode;
+  inspector: ReactNode;
+  gesture?: HTMLAttributes<HTMLElement>;
+  stageHidden?: boolean;
   valid: boolean;
   output: () => Promise<Output>;
   original?: () => Output;
   extra?: ReactNode;
 }) {
+  const slots = useAssetDockSlots();
   const [busy, setBusy] = useState(false),
     [err, setErr] = useState("");
   const [copy, setCopy] = useState<{ path: string; out: Output; url: string } | null>(null);
@@ -242,37 +275,54 @@ export function EditorBody({
     }
   }
   return (
-    <fieldset className="asset-body" disabled={busy} aria-busy={busy}>
-      {children}
-      {err && <div role="alert">{err}</div>}
-      <footer>
-        {extra}
-        <small>{busy ? "처리 중…" : isTauri() ? "원본 유지" : "사본은 브라우저 세션에만 유지"}</small>
-        {copy && savedCopy === copy.path && (
-          <>
-            <span className="truncate max-w-[220px]" title={copy.path}>
-              {copy.path}
-            </span>
-            {asset.kind === "image" ? (
-              <img src={copy.url} className="h-12" alt="사본" />
-            ) : (
-              <audio controls src={copy.url} style={{ width: 210, height: 34 }} />
-            )}
-            <button disabled={!active} onClick={() => void save("insert")}>
-              사본 삽입
-            </button>
-          </>
+    <>
+      {slots.asset_stage &&
+        createPortal(
+          <div className={`asset-modal flex-1 h-full min-h-0 flex flex-col ${stageHidden ? "hidden" : ""}`}>
+            <fieldset className="asset-body" disabled={busy} aria-busy={busy} {...gesture}>
+              {stage}
+              {err && <div role="alert">{err}</div>}
+              <footer>
+                {extra}
+                <small>{busy ? "처리 중…" : isTauri() ? "원본 유지" : "사본은 브라우저 세션에만 유지"}</small>
+                {copy && savedCopy === copy.path && (
+                  <>
+                    <span className="truncate max-w-[220px]" title={copy.path}>
+                      {copy.path}
+                    </span>
+                    {asset.kind === "image" ? (
+                      <img src={copy.url} className="h-12" alt="사본" />
+                    ) : (
+                      <audio controls src={copy.url} style={{ width: 210, height: 34 }} />
+                    )}
+                    <button disabled={!active} onClick={() => void save("insert")}>
+                      사본 삽입
+                    </button>
+                  </>
+                )}
+                {original && (
+                  <button disabled={!valid || !active} onClick={() => void save("original")}>
+                    원본 경로 삽입
+                  </button>
+                )}
+                <button className="primary" disabled={!valid} onClick={() => void save("save")}>
+                  사본 만들기
+                </button>
+              </footer>
+            </fieldset>
+          </div>,
+          slots.asset_stage,
         )}
-        {original && (
-          <button disabled={!valid || !active} onClick={() => void save("original")}>
-            원본 경로 삽입
-          </button>
+      {slots.asset_inspector &&
+        createPortal(
+          <div className="asset-modal flex-1 h-full min-h-0 flex flex-col">
+            <fieldset className="asset-body" disabled={busy} aria-busy={busy} {...gesture}>
+              {inspector}
+            </fieldset>
+          </div>,
+          slots.asset_inspector,
         )}
-        <button className="primary" disabled={!valid} onClick={() => void save("save")}>
-          사본 만들기
-        </button>
-      </footer>
-    </fieldset>
+    </>
   );
 }
 

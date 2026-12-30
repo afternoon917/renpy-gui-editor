@@ -2,7 +2,9 @@ import { type ReactNode, useRef, useState } from "react";
 import {
   ALL_DOCK_PANES,
   type DockDropZone,
+  type DockNode,
   type DockPaneId,
+  type DockPaneMeta,
   listVisiblePanes,
   PANE_META,
 } from "../../lib/dockLayout";
@@ -13,6 +15,26 @@ import { SilkIcon } from "../SilkIcon";
 import { MenuButton } from "../ui/MenuButton";
 
 export const RENPY_DOCK_PANE_MIME = "application/x-renpy-dock-pane";
+export const RENPY_ASSET_DOCK_PANE_MIME = "application/x-renpy-asset-dock-pane";
+
+export interface DockController<P extends string> {
+  tree: DockNode<P>;
+  maximizedPane: P | null;
+  activePane: P;
+  draggingPane: P | null;
+  allPanes: readonly P[];
+  meta: Record<P, DockPaneMeta<P>>;
+  mimeType: string;
+  movePane: (source: P, target: P, zone: DockDropZone) => void;
+  detachTab: (pane: P, direction?: "right" | "bottom") => void;
+  closePane: (pane: P) => void;
+  resizeSplit: (splitId: string, dividerIdx: number, nextFirstPct: number) => void;
+  equalizeSplit: (splitId: string) => void;
+  setActiveTab: (groupId: string, pane: P) => void;
+  toggleMaximize: (pane: P) => void;
+  setActivePane: (pane: P) => void;
+  setDraggingPane: (pane: P | null) => void;
+}
 
 const ZONE_LABELS: Record<DockDropZone, string> = {
   left: "왼쪽으로 분할 이동",
@@ -43,32 +65,24 @@ function isFocusableInteractive(el: EventTarget | null): boolean {
   );
 }
 
-interface PaneFrameProps {
-  paneId: DockPaneId;
+interface GenericPaneFrameProps<P extends string> {
+  paneId: P;
+  controller: DockController<P>;
   headerExtra?: ReactNode;
   headerActions?: ReactNode;
   hideHeader?: boolean;
   children: ReactNode;
 }
 
-export function PaneFrame({
+export function GenericPaneFrame<P extends string>({
   paneId,
+  controller,
   headerExtra,
   headerActions,
   hideHeader = false,
   children,
-}: PaneFrameProps) {
-  const meta = PANE_META[paneId];
-  const dockTree = useLayoutStore((s) => s.dockTree);
-  const maximizedPane = useLayoutStore((s) => s.maximizedPane);
-  const moveDockPane = useLayoutStore((s) => s.moveDockPane);
-  const closePane = useLayoutStore((s) => s.closePane);
-  const toggleMaximizePane = useLayoutStore((s) => s.toggleMaximizePane);
-
-  const activePane = useUiOverlayStore((s) => s.activePane);
-  const setActivePane = useUiOverlayStore((s) => s.setActivePane);
-  const draggingDockPane = useUiOverlayStore((s) => s.draggingDockPane);
-  const setDraggingDockPane = useUiOverlayStore((s) => s.setDraggingDockPane);
+}: GenericPaneFrameProps<P>) {
+  const meta = controller.meta[paneId];
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const announce = useUiOverlayStore((s) => s.announce);
   const openSettings = useEditorStore((s) => s.openSettings);
@@ -85,14 +99,14 @@ export function PaneFrame({
     longPressOriginRef.current = null;
   };
 
-  const isActive = activePane === paneId;
-  const isMaximized = maximizedPane === paneId;
-  const visiblePanes = listVisiblePanes(dockTree);
+  const isActive = controller.activePane === paneId;
+  const isMaximized = controller.maximizedPane === paneId;
+  const visiblePanes = listVisiblePanes(controller.tree);
   const canClose = visiblePanes.length > 1;
-  const showDropTarget = draggingDockPane !== null && draggingDockPane !== paneId;
+  const showDropTarget = controller.draggingPane !== null && controller.draggingPane !== paneId;
 
   const activateAndFocusIfNeeded = (e: React.PointerEvent<HTMLElement>) => {
-    setActivePane(paneId);
+    controller.setActivePane(paneId);
     if (!isFocusableInteractive(e.target)) {
       const container = e.currentTarget;
       window.setTimeout(() => {
@@ -109,15 +123,15 @@ export function PaneFrame({
 
   const onHeaderDragStart = (e: React.DragEvent<HTMLDivElement>) => {
     clearLongPress();
-    e.dataTransfer.setData(RENPY_DOCK_PANE_MIME, paneId);
+    e.dataTransfer.setData(controller.mimeType, paneId);
     e.dataTransfer.effectAllowed = "move";
-    setDraggingDockPane(paneId);
-    setActivePane(paneId);
+    controller.setDraggingPane(paneId);
+    controller.setActivePane(paneId);
   };
 
   const onHeaderDragEnd = () => {
     clearLongPress();
-    setDraggingDockPane(null);
+    controller.setDraggingPane(null);
     setDropZone(null);
   };
 
@@ -131,7 +145,7 @@ export function PaneFrame({
     longPressTimerRef.current = window.setTimeout(() => {
       longPressTimerRef.current = null;
       longPressOriginRef.current = null;
-      setActivePane(paneId);
+      controller.setActivePane(paneId);
       openContextMenu({
         x,
         y,
@@ -150,8 +164,8 @@ export function PaneFrame({
   };
 
   const onBodyDragOver = (e: React.DragEvent<HTMLElement>) => {
-    if (!draggingDockPane || draggingDockPane === paneId) return;
-    if (!e.dataTransfer.types.includes(RENPY_DOCK_PANE_MIME)) return;
+    if (!controller.draggingPane || controller.draggingPane === paneId) return;
+    if (!e.dataTransfer.types.includes(controller.mimeType)) return;
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = "move";
@@ -159,57 +173,58 @@ export function PaneFrame({
   };
 
   const onBodyDrop = (e: React.DragEvent<HTMLElement>) => {
-    if (!e.dataTransfer.types.includes(RENPY_DOCK_PANE_MIME)) return;
+    if (!e.dataTransfer.types.includes(controller.mimeType)) return;
     e.preventDefault();
     e.stopPropagation();
-    const src = (e.dataTransfer.getData(RENPY_DOCK_PANE_MIME) as DockPaneId) || draggingDockPane;
+    const raw = e.dataTransfer.getData(controller.mimeType) as P;
+    const src = (raw && controller.allPanes.includes(raw) ? raw : controller.draggingPane) ?? null;
     const zone = dropZone ?? computeDropZone(e);
-    setDraggingDockPane(null);
+    controller.setDraggingPane(null);
     setDropZone(null);
     if (!src || src === paneId) return;
-    moveDockPane(src, paneId, zone);
-    setActivePane(src);
-    announce(`${PANE_META[src].title} → ${meta.title} (${ZONE_LABELS[zone]})`);
+    controller.movePane(src, paneId, zone);
+    controller.setActivePane(src);
+    announce(`${controller.meta[src].title} → ${meta.title} (${ZONE_LABELS[zone]})`);
   };
 
-  const otherVisiblePanes = ALL_DOCK_PANES.filter((p) => p !== paneId && visiblePanes.includes(p));
+  const otherVisiblePanes = controller.allPanes.filter((p) => p !== paneId && visiblePanes.includes(p));
   const moveMenuItems = [
     {
       id: "max-pane",
       label: isMaximized ? "창 원래 크기로 복원" : "창 최대화",
       shortcut: "Ctrl+Shift+M",
       icon: (isMaximized ? "application_side_contract" : "application_side_expand") as "application_side_contract" | "application_side_expand",
-      onSelect: () => toggleMaximizePane(paneId),
+      onSelect: () => controller.toggleMaximize(paneId),
     },
     ...(otherVisiblePanes.length > 0
       ? [
           { type: "separator" as const },
           ...otherVisiblePanes.slice(0, 2).map((tgt) => ({
             id: `swap-${tgt}`,
-            label: `${PANE_META[tgt].shortTitle}와 위치 맞바꾸기`,
+            label: `${controller.meta[tgt].shortTitle}와 위치 맞바꾸기`,
             icon: "arrow_refresh" as const,
             onSelect: () => {
-              moveDockPane(paneId, tgt, "swap");
-              announce(`${meta.title} ↔ ${PANE_META[tgt].title} 맞바꿈`);
+              controller.movePane(paneId, tgt, "swap");
+              announce(`${meta.title} ↔ ${controller.meta[tgt].title} 맞바꿈`);
             },
           })),
           {
             id: "move-left",
-            label: `${PANE_META[otherVisiblePanes[0]].shortTitle} 왼쪽으로 이동`,
+            label: `${controller.meta[otherVisiblePanes[0]].shortTitle} 왼쪽으로 이동`,
             icon: "arrow_left" as const,
-            onSelect: () => moveDockPane(paneId, otherVisiblePanes[0], "left"),
+            onSelect: () => controller.movePane(paneId, otherVisiblePanes[0], "left"),
           },
           {
             id: "move-right",
-            label: `${PANE_META[otherVisiblePanes[0]].shortTitle} 오른쪽으로 이동`,
+            label: `${controller.meta[otherVisiblePanes[0]].shortTitle} 오른쪽으로 이동`,
             icon: "arrow_right" as const,
-            onSelect: () => moveDockPane(paneId, otherVisiblePanes[0], "right"),
+            onSelect: () => controller.movePane(paneId, otherVisiblePanes[0], "right"),
           },
           {
             id: "move-tab",
-            label: `${PANE_META[otherVisiblePanes[0]].shortTitle}와 탭으로 합치기`,
+            label: `${controller.meta[otherVisiblePanes[0]].shortTitle}와 탭으로 합치기`,
             icon: "application_split" as const,
-            onSelect: () => moveDockPane(paneId, otherVisiblePanes[0], "tab"),
+            onSelect: () => controller.movePane(paneId, otherVisiblePanes[0], "tab"),
           },
         ]
       : []),
@@ -225,7 +240,7 @@ export function PaneFrame({
       label: "이 창 닫기",
       icon: "cross" as const,
       disabled: !canClose,
-      onSelect: () => closePane(paneId),
+      onSelect: () => controller.closePane(paneId),
     },
   ];
 
@@ -235,7 +250,7 @@ export function PaneFrame({
       data-pane-region={paneId}
       aria-label={meta.title}
       onPointerDownCapture={activateAndFocusIfNeeded}
-      onFocusCapture={() => setActivePane(paneId)}
+      onFocusCapture={() => controller.setActivePane(paneId)}
       onDragOver={onBodyDragOver}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropZone(null);
@@ -249,7 +264,7 @@ export function PaneFrame({
         <div
           draggable={!isMaximized}
           onDoubleClick={(e) => {
-            if (!(e.target as HTMLElement).closest("button")) toggleMaximizePane(paneId);
+            if (!(e.target as HTMLElement).closest("button")) controller.toggleMaximize(paneId);
           }}
           onDragStart={onHeaderDragStart}
           onDragEnd={onHeaderDragEnd}
@@ -260,7 +275,7 @@ export function PaneFrame({
           onContextMenu={(e) => {
             e.preventDefault();
             e.stopPropagation();
-            setActivePane(paneId);
+            controller.setActivePane(paneId);
             openContextMenu({
               x: e.clientX,
               y: e.clientY,
@@ -283,7 +298,7 @@ export function PaneFrame({
             {headerActions}
             <button
               type="button"
-              onClick={() => toggleMaximizePane(paneId)}
+              onClick={() => controller.toggleMaximize(paneId)}
               aria-label={isMaximized ? `${meta.title} 복원` : `${meta.title} 최대화`}
               title={isMaximized ? "복원 (Ctrl+Shift+M / Esc)" : "최대화 (Ctrl+Shift+M)"}
               className="win98-plain-btn ui-pane-hdr-btn"
@@ -302,7 +317,7 @@ export function PaneFrame({
             {canClose && (
               <button
                 type="button"
-                onClick={() => closePane(paneId)}
+                onClick={() => controller.closePane(paneId)}
                 aria-label={`${meta.title} 닫기`}
                 title="이 창 닫기 (레이아웃 메뉴에서 다시 열기)"
                 className="win98-plain-btn ui-pane-hdr-btn"
@@ -326,4 +341,52 @@ export function PaneFrame({
       )}
     </section>
   );
+}
+
+export function useScenarioDockController(): DockController<DockPaneId> {
+  const tree = useLayoutStore((s) => s.dockTree);
+  const maximizedPane = useLayoutStore((s) => s.maximizedPane);
+  const movePane = useLayoutStore((s) => s.moveDockPane);
+  const detachTab = useLayoutStore((s) => s.detachDockTab);
+  const closePane = useLayoutStore((s) => s.closePane);
+  const resizeSplit = useLayoutStore((s) => s.resizeDockSplit);
+  const equalizeSplit = useLayoutStore((s) => s.equalizeDockSplit);
+  const setActiveTab = useLayoutStore((s) => s.setActiveDockTab);
+  const toggleMaximize = useLayoutStore((s) => s.toggleMaximizePane);
+  const activePane = useUiOverlayStore((s) => s.activePane);
+  const setActivePane = useUiOverlayStore((s) => s.setActivePane);
+  const draggingPane = useUiOverlayStore((s) => s.draggingDockPane);
+  const setDraggingPane = useUiOverlayStore((s) => s.setDraggingDockPane);
+
+  return {
+    tree,
+    maximizedPane,
+    activePane,
+    draggingPane,
+    allPanes: ALL_DOCK_PANES,
+    meta: PANE_META,
+    mimeType: RENPY_DOCK_PANE_MIME,
+    movePane,
+    detachTab,
+    closePane,
+    resizeSplit,
+    equalizeSplit,
+    setActiveTab,
+    toggleMaximize,
+    setActivePane,
+    setDraggingPane,
+  };
+}
+
+interface PaneFrameProps {
+  paneId: DockPaneId;
+  headerExtra?: ReactNode;
+  headerActions?: ReactNode;
+  hideHeader?: boolean;
+  children: ReactNode;
+}
+
+export function PaneFrame(props: PaneFrameProps) {
+  const controller = useScenarioDockController();
+  return <GenericPaneFrame<DockPaneId> {...props} controller={controller} />;
 }

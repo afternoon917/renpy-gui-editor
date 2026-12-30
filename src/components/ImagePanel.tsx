@@ -11,6 +11,7 @@ import {
 } from "../lib/imageEdit";
 import { EditorBody, Slider, useEdits, type PanelProps, type Output } from "./AssetEditor";
 import { escapeRenpyString } from "../lib/renpyParser";
+import { useAssetDockSlots } from "./dock/AssetDockSlots";
 
 function render(img: HTMLImageElement, edit: ImageEdit, preview: boolean, signal?: AbortSignal) {
   const { canvas, scale } = rasterize(img, edit, preview);
@@ -42,6 +43,7 @@ function render(img: HTMLImageElement, edit: ImageEdit, preview: boolean, signal
 
 export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
   const { image } = props;
+  const stageSlot = useAssetDockSlots().asset_stage;
   const w = image.naturalWidth,
     h = image.naturalHeight;
   const { value: e, change, history, gesture } = useEdits(imageDefaults(w, h));
@@ -52,7 +54,7 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const valid = imageValid(e);
   useEffect(() => {
-    if (!valid && !original) return;
+    if (!stageSlot || (!valid && !original)) return;
     const abort = new AbortController();
     const timer = setTimeout(async () => {
       try {
@@ -71,7 +73,7 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
       clearTimeout(timer);
       abort.abort();
     };
-  }, [image, e, original, w, h, valid]);
+  }, [image, e, original, w, h, valid, stageSlot]);
   function resize(patch: Partial<ImageEdit>) {
     const next = { ...e, ...patch };
     const ratio = (w * (100 - next.left - next.right)) / (h * (100 - next.top - next.bottom));
@@ -105,6 +107,7 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
   return (
     <EditorBody
       {...props}
+      gesture={gesture}
       valid={valid && !error}
       output={output}
       extra={
@@ -128,8 +131,7 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
           </select>
         </>
       }
-    >
-      <div className="asset-grid" {...gesture}>
+      stage={
         <div className="asset-stage">
           <div className="tools">
             {history}
@@ -176,6 +178,8 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
                     "%)")}
           </small>
         </div>
+      }
+      inspector={
         <aside>
           <strong>크기 및 방향</strong>
           <div className="tools">
@@ -300,7 +304,7 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
             );
           })}
         </aside>
-      </div>
-    </EditorBody>
+      }
+    />
   );
 }

@@ -2,8 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, useFocusTrap } from "../lib/a11y";
 import { checkEngine } from "../lib/api";
 import { confirmAction } from "../lib/confirmDialog";
-import type { DockNode } from "../lib/dockLayout";
-import { BUILTIN_PRESETS } from "../lib/dockPresets";
+import {
+  ALL_ASSET_DOCK_PANES,
+  ASSET_PANE_META,
+  type DockNode,
+  hasPane,
+  listVisiblePanes,
+} from "../lib/dockLayout";
+import { ASSET_BUILTIN_PRESETS, BUILTIN_PRESETS } from "../lib/dockPresets";
 import {
   getThemeFamilyId,
   resolveSystemPrefersDark,
@@ -18,7 +24,7 @@ import { SilkIcon } from "./SilkIcon";
 import { ThemeThumbnail } from "./ThemeThumbnail";
 import { SectionCard } from "./ui/SectionCard";
 
-function LayoutDiagram({ node }: { node: DockNode }) {
+function LayoutDiagram<P extends string>({ node }: { node: DockNode<P> }) {
   if (node.type !== "split") {
     return <span className="block w-full h-full rounded-[2px] bg-[var(--ui-accent)] opacity-70" />;
   }
@@ -64,6 +70,11 @@ export function SettingsModal() {
     setUiScale,
     resetUiScale,
     resetLayout,
+    assetDockTree,
+    assetActivePresetId,
+    applyAssetPreset,
+    toggleAssetPane,
+    resetAssetLayout,
   } = useLayoutStore();
 
   const announce = useUiOverlayStore((s) => s.announce);
@@ -72,6 +83,7 @@ export function SettingsModal() {
   const [draft, setDraft] = useState(settings);
   useEffect(() => setCheck(""), [draft, settingsOpen]);
   const [presetName, setPresetName] = useState("");
+  const [layoutTarget, setLayoutTarget] = useState<"editor" | "asset">("editor");
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
     theme: null,
@@ -81,10 +93,14 @@ export function SettingsModal() {
   const radioRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   useEffect(() => {
-    if (settingsOpen) setDraft(settings);
+    if (settingsOpen) {
+      setDraft(settings);
+      setLayoutTarget(useEditorStore.getState().activeWorkspace === "gui" ? "asset" : "editor");
+    }
   }, [settingsOpen, settings]);
 
   const effectiveTab: SettingsTab = runtimeCaps.is_mobile && settingsTab === "engine" ? "theme" : settingsTab;
+  const visibleAssetPanes = listVisiblePanes(assetDockTree);
   const initialFocusTargetRef = useRef<HTMLElement | null>(null);
   initialFocusTargetRef.current = tabRefs.current[effectiveTab];
 
@@ -349,151 +365,277 @@ export function SettingsModal() {
                 </div>
               </SectionCard>
 
-              {/* Built-in Layout Presets (5 deduplicated, diagram + name only) */}
-              <SectionCard
-                title="레이아웃 프리셋"
-                icon="layout"
-                right={
-                  activePresetId === null ? (
-                    <span className="ui-status-pill is-info !py-0 !min-h-[18px] text-[10px]">사용자 지정</span>
-                  ) : null
-                }
-                bodyClassName="space-y-2"
-              >
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {BUILTIN_PRESETS.map((p) => {
-                    const active = activePresetId === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        title={`${p.name} — ${p.description}`}
-                        onClick={() => {
-                          applyPreset(p.id);
-                          announce(`레이아웃 프리셋 적용됨: ${p.name}`);
-                        }}
-                        className={`win98-plain-btn text-left p-2 rounded-[var(--ui-radius-sm)] flex flex-col gap-1.5 ui-focus-inset ${
-                          active
-                            ? "bg-[var(--ui-hover-bg)] border-2 border-[var(--ui-accent)]"
-                            : "bg-[var(--ui-surface-alt)] border border-[var(--ui-border)] hover:border-[var(--ui-accent)]"
-                        }`}
-                      >
-                        <div className="w-full h-11 p-1 rounded-[2px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border)]">
-                          <LayoutDiagram node={p.build()} />
-                        </div>
-                        <div className="font-semibold text-[11px] text-[var(--ui-text)] flex items-center gap-1 truncate">
-                          {active && <SilkIcon name="accept" size={11} />}
-                          <span className="truncate">{p.name}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </SectionCard>
-
-              {/* Custom Presets */}
-              <SectionCard title="내 프리셋" icon="disk" bodyClassName="space-y-2">
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    value={presetName}
-                    onChange={(e) => setPresetName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (!isImeComposing(e) && e.key === "Enter") {
-                        e.preventDefault();
-                        handleSavePreset();
-                      }
-                    }}
-                    placeholder="현재 배치 저장 이름…"
-                    className="flex-1 min-w-0 h-[24px] px-2"
-                  />
+              {/* Workspace layout target toggle */}
+              <div className="flex items-center justify-between gap-2">
+                <div role="tablist" aria-label="편집할 배치 대상" className="ui-segmented w-full">
                   <button
                     type="button"
-                    disabled={!presetName.trim()}
-                    onClick={handleSavePreset}
-                    className="win98-btn-compact win98-btn-primary shrink-0"
+                    role="tab"
+                    aria-selected={layoutTarget === "editor"}
+                    className="flex-1 !min-h-[24px] text-[11px]"
+                    onClick={() => setLayoutTarget("editor")}
                   >
-                    <SilkIcon name="disk" size={12} /> 저장
+                    시나리오 배치
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={layoutTarget === "asset"}
+                    className="flex-1 !min-h-[24px] text-[11px]"
+                    onClick={() => setLayoutTarget("asset")}
+                  >
+                    에셋 배치
                   </button>
                 </div>
-                {customPresets.length > 0 && (
-                  <div className="space-y-1 max-h-[120px] overflow-y-auto">
-                    {customPresets.map((cp) => {
-                      const active = activePresetId === cp.id;
-                      return (
-                        <div
-                          key={cp.id}
-                          className={`flex items-center justify-between gap-2 px-2 py-1 border rounded-sm ${
-                            active ? "bg-[var(--ui-hover-bg)] border-[var(--ui-accent)]" : "bg-[var(--ui-surface-alt)] border-[var(--ui-border)]"
-                          }`}
-                        >
-                          <div className="min-w-0 flex items-center gap-1.5">
-                            {active && <SilkIcon name="accept" size={11} />}
-                            <span className="font-semibold truncate">{cp.name}</span>
-                            <span className="text-[9.5px] font-mono ui-muted shrink-0">
-                              {Math.round(cp.uiScale * 100)}%
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              className="win98-btn-compact !min-h-[20px] !px-2 text-[10px]"
-                              onClick={() => {
-                                applyPreset(cp.id);
-                                announce(`내 프리셋 불러옴: ${cp.name}`);
-                              }}
-                            >
-                              적용
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`${cp.name} 삭제`}
-                              title="삭제"
-                              className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
-                              onClick={() => {
-                                void confirmAction({
-                                  title: "배치 삭제",
-                                  message: `‘${cp.name}’ 배치를 삭제할까요?`,
-                                  confirmLabel: "삭제",
-                                  cancelLabel: "취소",
-                                  danger: true,
-                                }).then((ok) => {
-                                  if (ok) deleteCustomPreset(cp.id);
-                                });
-                              }}
-                            >
-                              <SilkIcon name="delete" size={11} />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </SectionCard>
-
-              <div className="flex items-center justify-between pt-1">
-                <button
-                  type="button"
-                  className="win98-btn-compact"
-                  title="기본 스튜디오 배치로 초기화"
-                  onClick={() => {
-                    void confirmAction({
-                      title: "기본 레이아웃 복원",
-                      message: "기본 화면 배치로 초기화할까요?",
-                      confirmLabel: "초기화",
-                      cancelLabel: "취소",
-                    }).then((ok) => {
-                      if (ok) resetLayout();
-                    });
-                  }}
-                >
-                  <SilkIcon name="arrow_refresh" size={12} /> 기본 레이아웃 복원
-                </button>
-                <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => setSettingsOpen(false)}>
-                  닫기
-                </button>
               </div>
+
+              {layoutTarget === "editor" ? (
+                <>
+                  {/* Built-in Layout Presets (5 deduplicated, diagram + name only) */}
+                  <SectionCard
+                    title="레이아웃 프리셋"
+                    icon="layout"
+                    right={
+                      activePresetId === null ? (
+                        <span className="ui-status-pill is-info !py-0 !min-h-[18px] text-[10px]">사용자 지정</span>
+                      ) : null
+                    }
+                    bodyClassName="space-y-2"
+                  >
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {BUILTIN_PRESETS.map((p) => {
+                        const active = activePresetId === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            title={`${p.name} — ${p.description}`}
+                            onClick={() => {
+                              applyPreset(p.id);
+                              announce(`레이아웃 프리셋 적용됨: ${p.name}`);
+                            }}
+                            className={`win98-plain-btn text-left p-2 rounded-[var(--ui-radius-sm)] flex flex-col gap-1.5 ui-focus-inset ${
+                              active
+                                ? "bg-[var(--ui-hover-bg)] border-2 border-[var(--ui-accent)]"
+                                : "bg-[var(--ui-surface-alt)] border border-[var(--ui-border)] hover:border-[var(--ui-accent)]"
+                            }`}
+                          >
+                            <div className="w-full h-11 p-1 rounded-[2px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border)]">
+                              <LayoutDiagram node={p.build()} />
+                            </div>
+                            <div className="font-semibold text-[11px] text-[var(--ui-text)] flex items-center gap-1 truncate">
+                              {active && <SilkIcon name="accept" size={11} />}
+                              <span className="truncate">{p.name}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </SectionCard>
+
+                  {/* Custom Presets */}
+                  <SectionCard title="내 프리셋" icon="disk" bodyClassName="space-y-2">
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={presetName}
+                        onChange={(e) => setPresetName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (!isImeComposing(e) && e.key === "Enter") {
+                            e.preventDefault();
+                            handleSavePreset();
+                          }
+                        }}
+                        placeholder="현재 배치 저장 이름…"
+                        className="flex-1 min-w-0 h-[24px] px-2"
+                      />
+                      <button
+                        type="button"
+                        disabled={!presetName.trim()}
+                        onClick={handleSavePreset}
+                        className="win98-btn-compact win98-btn-primary shrink-0"
+                      >
+                        <SilkIcon name="disk" size={12} /> 저장
+                      </button>
+                    </div>
+                    {customPresets.length > 0 && (
+                      <div className="space-y-1 max-h-[120px] overflow-y-auto">
+                        {customPresets.map((cp) => {
+                          const active = activePresetId === cp.id;
+                          return (
+                            <div
+                              key={cp.id}
+                              className={`flex items-center justify-between gap-2 px-2 py-1 border rounded-sm ${
+                                active ? "bg-[var(--ui-hover-bg)] border-[var(--ui-accent)]" : "bg-[var(--ui-surface-alt)] border-[var(--ui-border)]"
+                              }`}
+                            >
+                              <div className="min-w-0 flex items-center gap-1.5">
+                                {active && <SilkIcon name="accept" size={11} />}
+                                <span className="font-semibold truncate">{cp.name}</span>
+                                <span className="text-[9.5px] font-mono ui-muted shrink-0">
+                                  {Math.round(cp.uiScale * 100)}%
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  className="win98-btn-compact !min-h-[20px] !px-2 text-[10px]"
+                                  onClick={() => {
+                                    applyPreset(cp.id);
+                                    announce(`내 프리셋 불러옴: ${cp.name}`);
+                                  }}
+                                >
+                                  적용
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`${cp.name} 삭제`}
+                                  title="삭제"
+                                  className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
+                                  onClick={() => {
+                                    void confirmAction({
+                                      title: "배치 삭제",
+                                      message: `‘${cp.name}’ 배치를 삭제할까요?`,
+                                      confirmLabel: "삭제",
+                                      cancelLabel: "취소",
+                                      danger: true,
+                                    }).then((ok) => {
+                                      if (ok) deleteCustomPreset(cp.id);
+                                    });
+                                  }}
+                                >
+                                  <SilkIcon name="delete" size={11} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </SectionCard>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      className="win98-btn-compact"
+                      title="기본 스튜디오 배치로 초기화"
+                      onClick={() => {
+                        void confirmAction({
+                          title: "기본 레이아웃 복원",
+                          message: "기본 화면 배치로 초기화할까요?",
+                          confirmLabel: "초기화",
+                          cancelLabel: "취소",
+                        }).then((ok) => {
+                          if (ok) resetLayout();
+                        });
+                      }}
+                    >
+                      <SilkIcon name="arrow_refresh" size={12} /> 기본 레이아웃 복원
+                    </button>
+                    <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => setSettingsOpen(false)}>
+                      닫기
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <SectionCard
+                    title="에셋 레이아웃 프리셋"
+                    icon="layout"
+                    right={
+                      assetActivePresetId === null ? (
+                        <span className="ui-status-pill is-info !py-0 !min-h-[18px] text-[10px]">사용자 지정</span>
+                      ) : null
+                    }
+                    bodyClassName="space-y-2"
+                  >
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {ASSET_BUILTIN_PRESETS.map((p) => {
+                        const active = assetActivePresetId === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            title={`${p.name} — ${p.description}`}
+                            onClick={() => {
+                              applyAssetPreset(p.id);
+                              announce(`에셋 레이아웃 프리셋 적용됨: ${p.name}`);
+                            }}
+                            className={`win98-plain-btn text-left p-2 rounded-[var(--ui-radius-sm)] flex flex-col gap-1.5 ui-focus-inset ${
+                              active
+                                ? "bg-[var(--ui-hover-bg)] border-2 border-[var(--ui-accent)]"
+                                : "bg-[var(--ui-surface-alt)] border border-[var(--ui-border)] hover:border-[var(--ui-accent)]"
+                            }`}
+                          >
+                            <div className="w-full h-11 p-1 rounded-[2px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border)]">
+                              <LayoutDiagram node={p.build()} />
+                            </div>
+                            <div className="font-semibold text-[11px] text-[var(--ui-text)] flex items-center gap-1 truncate">
+                              {active && <SilkIcon name="accept" size={11} />}
+                              <span className="truncate">{p.name}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </SectionCard>
+
+                  <SectionCard title="표시 중인 에셋 창" icon="application_split" bodyClassName="space-y-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      {ALL_ASSET_DOCK_PANES.map((paneId) => {
+                        const meta = ASSET_PANE_META[paneId];
+                        const isOpen = hasPane(assetDockTree, paneId);
+                        const cannotClose = isOpen && visibleAssetPanes.length <= 1;
+                        return (
+                          <button
+                            key={paneId}
+                            type="button"
+                            aria-pressed={isOpen}
+                            disabled={cannotClose}
+                            title={meta.hints}
+                            onClick={() => {
+                              toggleAssetPane(paneId);
+                              announce(`${meta.title} ${isOpen ? "닫힘" : "열림"}`);
+                            }}
+                            className={`win98-btn-compact !min-h-[26px] !px-2.5 text-[11px] ${
+                              isOpen ? "is-active" : ""
+                            }`}
+                          >
+                            <SilkIcon name={meta.icon} size={12} />
+                            <span>{meta.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </SectionCard>
+
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      className="win98-btn-compact"
+                      title={runtimeCaps.is_mobile ? "태블릿 2단 기본 배치로 복원" : "기본 3단 배치로 복원"}
+                      onClick={() => {
+                        void confirmAction({
+                          title: "기본 에셋 배치 복원",
+                          message: "에셋 작업 공간 배치를 기본값으로 초기화할까요?",
+                          confirmLabel: "초기화",
+                          cancelLabel: "취소",
+                        }).then((ok) => {
+                          if (ok) {
+                            resetAssetLayout(runtimeCaps.is_mobile);
+                            announce("기본 에셋 배치로 복원됨");
+                          }
+                        });
+                      }}
+                    >
+                      <SilkIcon name="arrow_refresh" size={12} /> 기본 에셋 배치 복원
+                    </button>
+                    <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => setSettingsOpen(false)}>
+                      닫기
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 

@@ -190,3 +190,91 @@ export function getBuiltinPreset(id: string): BuiltinLayoutPreset | undefined {
 export function buildDefaultDockTree(): DockNode {
   return BUILTIN_PRESETS[0].build();
 }
+
+export interface AssetLayoutPreset {
+  id: string;
+  name: string;
+  description: string;
+  build: () => DockNode<import("./dockLayout").AssetDockPaneId>;
+}
+
+export const ASSET_BUILTIN_PRESETS: AssetLayoutPreset[] = [
+  {
+    id: "asset-studio",
+    name: "기본 3단",
+    description: "에셋 목록 · 작업대 · 속성을 3단으로 배치 (데스크톱 기본)",
+    build: () => ({
+      type: "split",
+      id: "asset-studio-root",
+      direction: "row",
+      sizes: [20, 54, 26],
+      children: [
+        { type: "leaf", id: "asset-studio-list", pane: "asset_list" },
+        { type: "leaf", id: "asset-studio-stage", pane: "asset_stage" },
+        { type: "leaf", id: "asset-studio-inspector", pane: "asset_inspector" },
+      ],
+    }),
+  },
+  {
+    id: "asset-tablet",
+    name: "태블릿 2단",
+    description: "작업대 + 속성 중심 2단 배치, 목록은 필요할 때 열기 (태블릿 기본)",
+    build: () => ({
+      type: "split",
+      id: "asset-tablet-root",
+      direction: "row",
+      sizes: [66, 34],
+      children: [
+        { type: "leaf", id: "asset-tablet-stage", pane: "asset_stage" },
+        { type: "leaf", id: "asset-tablet-inspector", pane: "asset_inspector" },
+      ],
+    }),
+  },
+  {
+    id: "asset-code",
+    name: "GUI + 코드",
+    description: "작업대 · 속성 · GUI 코드를 나란히 배치",
+    build: () => ({
+      type: "split",
+      id: "asset-code-root",
+      direction: "row",
+      sizes: [46, 26, 28],
+      children: [
+        { type: "leaf", id: "asset-code-stage", pane: "asset_stage" },
+        { type: "leaf", id: "asset-code-inspector", pane: "asset_inspector" },
+        { type: "leaf", id: "asset-code-code", pane: "asset_code" },
+      ],
+    }),
+  },
+  {
+    id: "asset-focus",
+    name: "작업대 집중",
+    description: "넓은 작업대 + 우측 속성/목록/코드 탭 묶음",
+    build: () => ({
+      type: "split",
+      id: "asset-focus-root",
+      direction: "row",
+      sizes: [72, 28],
+      children: [
+        { type: "leaf", id: "asset-focus-stage", pane: "asset_stage" },
+        {
+          type: "tabs",
+          id: "asset-focus-tabs",
+          panes: ["asset_inspector", "asset_list", "asset_code"],
+          activePane: "asset_inspector",
+        },
+      ],
+    }),
+  },
+];
+
+export function getBuiltinAssetPreset(id: string): AssetLayoutPreset | undefined {
+  return ASSET_BUILTIN_PRESETS.find((p) => p.id === id);
+}
+
+export function buildDefaultAssetDockTree(
+  isTablet = false,
+): DockNode<import("./dockLayout").AssetDockPaneId> {
+  const preset = getBuiltinAssetPreset(isTablet ? "asset-tablet" : "asset-studio")!;
+  return preset.build();
+}
