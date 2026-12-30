@@ -309,7 +309,7 @@ button.win98-btn-compact {
   justify-content: center;
   gap: 4px;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-color), border-color var(--motion-fast) var(--ease-color);
 }
 
 button.win98-btn-compact:hover:not(:disabled) {
@@ -323,6 +323,10 @@ button.win98-btn-compact.is-active {
   background: var(--ui-btn-active-bg);
   border-color: var(--ui-accent);
   font-weight: 700;
+}
+
+button.win98-btn-compact:active:not(:disabled) {
+  transition-duration: 0ms;
 }
 
 button.win98-btn-compact:disabled {
@@ -341,6 +345,13 @@ button.win98-btn-primary:hover:not(:disabled) {
   background: var(--ui-accent-hover);
   border-color: var(--ui-accent-hover);
   color: var(--ui-accent-text);
+}
+
+button.win98-btn-primary:active:not(:disabled) {
+  background: color-mix(in srgb, var(--ui-accent-hover) 82%, #000);
+  border-color: color-mix(in srgb, var(--ui-accent-hover) 82%, #000);
+  color: var(--ui-accent-text);
+  transition-duration: 0ms;
 }
 
 /* Plain unstyled interactive button (low specificity so Tailwind bg/text/padding utilities win) */
@@ -483,12 +494,16 @@ fieldset.ui-section-card {
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-color), color var(--motion-fast) var(--ease-color), border-color var(--motion-fast) var(--ease-color);
 }
 
 .ui-segmented > button:hover:not(:disabled) {
   color: var(--ui-text);
   background-color: var(--ui-hover-bg);
+}
+
+.ui-segmented > button:active:not(:disabled) {
+  transition-duration: 0ms;
 }
 
 .ui-segmented > button[aria-pressed="true"],
@@ -705,7 +720,7 @@ fieldset.ui-section-card {
   display: block;
   background-color: var(--ui-border-strong);
   opacity: 0.45;
-  transition: background-color 120ms ease, opacity 120ms ease;
+  transition: background-color var(--motion-fast) var(--ease-color), opacity var(--motion-fast) var(--ease-color);
 }
 
 .ui-splitter-vertical {

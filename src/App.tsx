@@ -17,6 +17,7 @@ import { ContextMenu } from "./components/ui/ContextMenu";
 import { cyclePaneRegion, installFocusModalityTracker, isImeComposing, isTextInputElement } from "./lib/a11y";
 import * as api from "./lib/api";
 import { confirmAction, confirmUnsaved } from "./lib/confirmDialog";
+import { applyMotionLevel } from "./lib/motion";
 import { applyUiScale, formatScalePct, UI_SCALE_KEY_STEP, UI_SCALE_WHEEL_STEP } from "./lib/uiScale";
 import { useEditorStore } from "./store/editorStore";
 import { useLayoutStore } from "./store/layoutStore";
@@ -51,9 +52,14 @@ export function App() {
     const mq = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
     const onScheme = (ev: MediaQueryListEvent) => useEditorStore.getState().syncSystemTheme(ev.matches);
     mq?.addEventListener?.("change", onScheme);
+    const mqMotion =
+      typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    const onMotionPref = () => applyMotionLevel();
+    mqMotion?.addEventListener?.("change", onMotionPref);
     const uninstallFocus = installFocusModalityTracker();
     return () => {
       mq?.removeEventListener?.("change", onScheme);
+      mqMotion?.removeEventListener?.("change", onMotionPref);
       uninstallFocus();
     };
   }, [init]);

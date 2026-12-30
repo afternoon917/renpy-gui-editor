@@ -1,0 +1,170 @@
+/* ============================================================================
+   Ren'Py Studio — Shared Motion Tokens, Reduced/Off Overrides & Arrival Cues
+   ============================================================================ */
+
+:root {
+  --motion-quick: 80ms;
+  --motion-fast: 120ms;
+  --motion-enter: 140ms;
+  --motion-exit: 90ms;
+  --motion-move: 180ms;
+  --motion-mark: 600ms;
+  --motion-shift: 4px;
+  --motion-shift-md: 6px;
+  --motion-shift-lg: 8px;
+  --motion-shift-xl: 12px;
+  --motion-scale-in: 0.985;
+  --motion-badge-scale: 0.96;
+  --ease-enter: cubic-bezier(.2, 0, 0, 1);
+  --ease-exit: cubic-bezier(.4, 0, 1, 1);
+  --ease-move: cubic-bezier(.3, 0, .1, 1);
+  --ease-color: ease;
+}
+
+/* PSX: crisp stepped motion, instant camera */
+:root[data-ui-theme="psone"] {
+  --motion-quick: 80ms;
+  --motion-fast: 80ms;
+  --motion-enter: 80ms;
+  --motion-exit: 0ms;
+  --motion-move: 120ms;
+  --motion-mark: 600ms;
+  --motion-shift: 4px;
+  --ease-enter: steps(3, end);
+  --ease-move: steps(4, end);
+}
+
+/* Reduced motion: eliminate movement and scale, keep opacity/color and 700ms static arrival */
+:root:root[data-motion="reduced"] {
+  --motion-quick: 80ms;
+  --motion-fast: 100ms;
+  --motion-enter: 100ms;
+  --motion-exit: 90ms;
+  --motion-move: 0ms;
+  --motion-mark: 700ms;
+  --motion-shift: 0px;
+  --motion-shift-md: 0px;
+  --motion-shift-lg: 0px;
+  --motion-shift-xl: 0px;
+  --motion-scale-in: 1;
+  --motion-badge-scale: 1;
+}
+
+/* Off ('98 theme or user off): zero transitions except 700ms static arrival (never disable caret blink via *) */
+:root:root[data-motion="off"] {
+  --motion-quick: 0ms;
+  --motion-fast: 0ms;
+  --motion-enter: 0ms;
+  --motion-exit: 0ms;
+  --motion-move: 0ms;
+  --motion-mark: 700ms;
+  --motion-shift: 0px;
+  --motion-shift-md: 0px;
+  --motion-shift-lg: 0px;
+  --motion-shift-xl: 0px;
+  --motion-scale-in: 1;
+  --motion-badge-scale: 1;
+}
+
+/* Freeze transitioned controls for 2 frames while switching themes so colors change atomically */
+:root[data-theme-switching] button.win98-btn-compact,
+:root[data-theme-switching] .ui-segmented > button,
+:root[data-theme-switching] .ui-splitter::before,
+:root[data-theme-switching] .aw-folder-row,
+:root[data-theme-switching] .learn-progress-fill,
+:root[data-theme-switching] .ui-menu,
+:root[data-theme-switching] .ui-palette,
+:root[data-theme-switching] .draft-dialog,
+:root[data-theme-switching] .draft-dialog::backdrop,
+:root[data-theme-switching] .gui-dialog,
+:root[data-theme-switching] .gui-dialog::backdrop,
+:root[data-theme-switching] .studio-modal-backdrop,
+:root[data-theme-switching] .studio-modal-backdrop > .window,
+:root[data-theme-switching] .ui-dock-drop-overlay,
+:root[data-theme-switching] .ui-dock-drop-overlay::before,
+:root[data-theme-switching] .react-flow__edge-path,
+:root[data-theme-switching] .react-flow__node::before,
+:root[data-theme-switching] [data-graph-detail],
+:root[data-theme-switching] .ui-tree-chevron,
+:root[data-theme-switching] .ui-tree-children,
+:root[data-theme-switching] .ui-status-notice,
+:root[data-theme-switching] .ui-status-badge,
+:root[data-theme-switching] .transition-colors,
+:root[data-theme-switching] .hover\:transition-transform {
+  transition-duration: 0ms !important;
+}
+
+/* LearningHub checklist progress bar (transform instead of width) */
+.learn-progress-fill {
+  transition: transform var(--motion-move) var(--ease-move);
+}
+
+/* Common arrival highlight (overlay ::after, never animates background-color) */
+:where([data-arrive="default"], [data-arrive="subtle"], [data-arrive="outline"]) {
+  position: relative;
+}
+
+[data-arrive="default"]::after,
+[data-arrive="subtle"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  z-index: 2;
+}
+
+[data-arrive="default"]::after {
+  animation: renpy-arrive-default var(--motion-mark) var(--ease-enter);
+}
+
+[data-arrive="subtle"]::after {
+  animation: renpy-arrive-subtle var(--motion-mark) var(--ease-enter);
+}
+
+[data-arrive="outline"]::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  border-radius: inherit;
+  border: 2px solid var(--ui-accent);
+  opacity: 0;
+  z-index: 3;
+  animation: renpy-arrive-outline var(--motion-mark) var(--ease-enter);
+}
+
+@keyframes renpy-arrive-default {
+  from { opacity: 0.24; }
+  to { opacity: 0; }
+}
+
+@keyframes renpy-arrive-subtle {
+  from { opacity: 0.14; }
+  to { opacity: 0; }
+}
+
+@keyframes renpy-arrive-outline {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+:root:root[data-motion="reduced"] [data-arrive="default"]::after,
+:root:root[data-motion="off"] [data-arrive="default"]::after {
+  animation: none;
+  opacity: 0.22;
+}
+
+:root:root[data-motion="reduced"] [data-arrive="subtle"]::after,
+:root:root[data-motion="off"] [data-arrive="subtle"]::after {
+  animation: none;
+  opacity: 0.14;
+}
+
+:root:root[data-motion="reduced"] [data-arrive="outline"]::after,
+:root:root[data-motion="off"] [data-arrive="outline"]::after {
+  animation: none;
+  opacity: 1;
+}

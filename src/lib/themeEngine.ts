@@ -6,9 +6,12 @@ import primerBorderCss from "@primer/primitives/dist/css/functional/size/border.
 import primerRadiusCss from "@primer/primitives/dist/css/functional/size/radius.css?inline";
 import primerLightCss from "@primer/primitives/dist/css/functional/themes/light.css?inline";
 import primerDarkCss from "@primer/primitives/dist/css/functional/themes/dark.css?inline";
+import { applyMotionLevel } from "./motion";
 import { THEME_STORAGE_KEY, getThemeMeta, type UiThemeId } from "./themes";
 
 const STYLE_TAG_ID = "renpy-vendor-theme-css";
+let switchRafA: number | null = null;
+let switchRafB: number | null = null;
 
 function getVendorCss(id: UiThemeId): string {
   switch (id) {
@@ -32,6 +35,13 @@ function getVendorCss(id: UiThemeId): string {
 export function applyUiTheme(id: UiThemeId): void {
   const meta = getThemeMeta(id);
   const root = document.documentElement;
+  if (typeof window !== "undefined") {
+    if (switchRafA !== null) window.cancelAnimationFrame(switchRafA);
+    if (switchRafB !== null) window.cancelAnimationFrame(switchRafB);
+    switchRafA = null;
+    switchRafB = null;
+  }
+  root.dataset.themeSwitching = "1";
   root.dataset.uiTheme = meta.id;
   root.dataset.theme = meta.isDark ? "dark" : "light";
   root.style.colorScheme = meta.isDark ? "dark" : "light";
@@ -67,5 +77,18 @@ export function applyUiTheme(id: UiThemeId): void {
     // ignore storage errors
   }
 
+  applyMotionLevel(meta.id);
   document.title = `Ren'Py Studio — ${meta.shortName}`;
+
+  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+    switchRafA = window.requestAnimationFrame(() => {
+      switchRafA = null;
+      switchRafB = window.requestAnimationFrame(() => {
+        switchRafB = null;
+        delete root.dataset.themeSwitching;
+      });
+    });
+  } else {
+    delete root.dataset.themeSwitching;
+  }
 }

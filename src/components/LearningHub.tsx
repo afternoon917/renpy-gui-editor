@@ -582,8 +582,8 @@ export function LearningHub() {
                 {/* Progress bar */}
                 <div className="h-[14px] bg-[var(--ui-inset-bg)] border border-[var(--ui-border)] rounded-[var(--ui-radius-sm)] p-[2px] overflow-hidden">
                   <div
-                    className="h-full rounded-[2px] transition-all duration-200 bg-[var(--ui-accent)]"
-                    style={{ width: `${progressPct}%` }}
+                    className="learn-progress-fill h-full w-full rounded-[2px] bg-[var(--ui-accent)]"
+                    style={{ transform: `translateX(${progressPct - 100}%)` }}
                   />
                 </div>
 

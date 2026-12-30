@@ -392,7 +392,7 @@ export function ScenePreview() {
                   });
                 }}
                 title={`클릭: ${ch.spec} (L${ch.source_line}) · Shift+클릭/Z: 확대`}
-                className={`group absolute bottom-0 h-[86%] flex items-end cursor-pointer transition-all duration-150 ${posClass(ch.position)} ${
+                className={`group absolute bottom-0 h-[86%] flex items-end cursor-pointer ${posClass(ch.position)} ${
                   sceneState?.speaker_var && !ch.speaking ? "brightness-75 scale-[0.98]" : "brightness-105 z-10"
                 }`}
               >
