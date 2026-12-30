@@ -15,6 +15,9 @@ import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
 import { MenuButton } from "./ui/MenuButton";
 
+let lastConsumedBlockArrivalToken = 0;
+let lastHandledBlockEditToken = 0;
+
 interface PendingBlockArrival {
   token: number;
   line: number;
@@ -28,14 +31,16 @@ interface BlockListMotionHostProps {
   activeFile: string | null;
   lastBlockEdit: BlockEditSignal | null;
   arrival: ArrivalSignal | null;
+  selectedBlockIndex: number | null;
+  folded: Set<string>;
   isKeyRepeatRef: React.MutableRefObject<boolean>;
-  consumedArrivalTokenRef: React.MutableRefObject<number>;
-  onPendingArrival: (pending: PendingBlockArrival) => void;
-  onConsumedArrival: (token: number) => void;
+  onPendingArrival: (pending: PendingBlockArrival | null) => void;
   className: string;
   role: string;
   ariaLabel: string;
   onKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void;
+  onKeyUp: () => void;
+  onBlur: () => void;
   children: ReactNode;
 }
 
@@ -43,6 +48,7 @@ interface BlockSnapshot {
   tops: Map<number, number>;
   scrollTop: number;
   clientHeight: number;
+  hadFocus: boolean;
 }
 
 function getMotionDataset(): string {
@@ -50,39 +56,77 @@ function getMotionDataset(): string {
 }
 
 class BlockListMotionHost extends Component<BlockListMotionHostProps> {
-  private lastEditToken = 0;
   private lastEditAt = 0;
+
+  private scrollSelectedIntoView(listEl: HTMLElement): HTMLElement | null {
+    if (this.props.selectedBlockIndex === null) return null;
+    const selectedEl = listEl.querySelector<HTMLElement>(`[data-block-idx="${this.props.selectedBlockIndex}"]`);
+    if (selectedEl) {
+      selectedEl.scrollIntoView({ block: "nearest" });
+    }
+    return selectedEl;
+  }
+
+  componentDidMount() {
+    const listEl = this.props.listRef.current;
+    if (listEl) this.scrollSelectedIntoView(listEl);
+  }
 
   getSnapshotBeforeUpdate(prevProps: BlockListMotionHostProps): BlockSnapshot | null {
     const nextEdit = this.props.lastBlockEdit;
     const prevEdit = prevProps.lastBlockEdit;
     if (!nextEdit || nextEdit.token === prevEdit?.token) return null;
+    if (nextEdit.token <= lastHandledBlockEditToken || Date.now() - nextEdit.at > 3000) return null;
     if (!this.props.activeFile || nextEdit.file !== this.props.activeFile) return null;
     const listEl = this.props.listRef.current;
     if (!listEl) return null;
     const tops = new Map<number, number>();
     const scrollTop = listEl.scrollTop;
     const clientHeight = listEl.clientHeight;
+    const listOffsetTop = listEl.offsetTop;
+    const hadFocus = Boolean(document.activeElement && listEl.contains(document.activeElement));
     const rows = listEl.querySelectorAll<HTMLElement>("[data-block-idx][data-start-line]");
     for (const row of rows) {
-      const top = row.offsetTop;
-      const bottom = top + row.offsetHeight;
-      if (bottom < scrollTop - 240 || top > scrollTop + clientHeight + 240) continue;
+      const relTop = row.offsetTop - listOffsetTop;
+      const relBottom = relTop + row.offsetHeight;
+      if (relBottom < scrollTop - 240 || relTop > scrollTop + clientHeight + 240) continue;
       const startLine = Number(row.dataset.startLine);
-      if (Number.isFinite(startLine)) tops.set(startLine, top);
+      if (Number.isFinite(startLine)) tops.set(startLine, relTop);
     }
-    return { tops, scrollTop, clientHeight };
+    return { tops, scrollTop, clientHeight, hadFocus };
   }
 
-  componentDidUpdate(_prevProps: BlockListMotionHostProps, _prevState: unknown, snapshot: BlockSnapshot | null) {
-    const edit = this.props.lastBlockEdit;
-    if (!edit || edit.token === this.lastEditToken || edit.file !== this.props.activeFile) return;
-    this.lastEditToken = edit.token;
-    const burst = edit.at - this.lastEditAt < 160;
-    this.lastEditAt = edit.at;
-
+  componentDidUpdate(prevProps: BlockListMotionHostProps, _prevState: unknown, snapshot: BlockSnapshot | null) {
     const listEl = this.props.listRef.current;
     if (!listEl) return;
+
+    // 1. Scroll selected row and restore focus BEFORE measuring or starting any FLIP transforms.
+    if (
+      snapshot !== null ||
+      prevProps.selectedBlockIndex !== this.props.selectedBlockIndex ||
+      prevProps.folded !== this.props.folded
+    ) {
+      const selectedEl = this.scrollSelectedIntoView(listEl);
+      if (selectedEl && snapshot?.hadFocus && (!document.activeElement || !listEl.contains(document.activeElement))) {
+        selectedEl.focus({ preventScroll: true });
+      }
+    }
+
+    const edit = this.props.lastBlockEdit;
+    if (!edit || edit.token <= lastHandledBlockEditToken || edit.file !== this.props.activeFile) return;
+    lastHandledBlockEditToken = edit.token;
+
+    const arr = this.props.arrival;
+    if (Date.now() - edit.at > 3000) {
+      if (arr && arr.source === "edit" && arr.token > lastConsumedBlockArrivalToken) {
+        lastConsumedBlockArrivalToken = arr.token;
+        this.props.onPendingArrival(null);
+      }
+      return;
+    }
+
+    const burst = edit.at - this.lastEditAt < 160;
+    this.lastEditAt = edit.at;
 
     const motionLevel = getMotionDataset();
     const allowFlip = !burst && !this.props.isKeyRepeatRef.current && motionLevel !== "reduced" && motionLevel !== "off";
@@ -90,51 +134,64 @@ class BlockListMotionHost extends Component<BlockListMotionHostProps> {
     let movedRowFlipped = false;
 
     if (snapshot && allowFlip) {
-      const rows = listEl.querySelectorAll<HTMLElement>("[data-block-idx][data-start-line]");
-      const scrollTop = listEl.scrollTop;
+      const newScrollTop = listEl.scrollTop;
       const clientHeight = listEl.clientHeight;
-      let animated = 0;
+      const listOffsetTop = listEl.offsetTop;
+      const rows = listEl.querySelectorAll<HTMLElement>("[data-block-idx][data-start-line]");
+      const moves: Array<{ row: HTMLElement; deltaY: number; isMovedRow: boolean }> = [];
       for (const row of rows) {
-        if (animated >= 60) break;
-        const top = row.offsetTop;
-        const bottom = top + row.offsetHeight;
-        if (bottom < scrollTop || top > scrollTop + clientHeight) continue;
+        const relTop = row.offsetTop - listOffsetTop;
+        const relBottom = relTop + row.offsetHeight;
+        if (relBottom < newScrollTop || relTop > newScrollTop + clientHeight) continue;
         const newStart = Number(row.dataset.startLine);
         if (!Number.isFinite(newStart)) continue;
         const oldStart = mapLineAfterToBefore(newStart, edit);
         if (oldStart === null) continue;
         const oldTop = snapshot.tops.get(oldStart);
         if (oldTop === undefined) continue;
-        const deltaY = oldTop - top;
+        const deltaY = (oldTop - snapshot.scrollTop) - (relTop - newScrollTop);
         if (Math.abs(deltaY) < 1) continue;
         const isMovedRow = Boolean(edit.moved && newStart >= edit.moved.toStart && newStart <= edit.moved.toEnd);
-        if (isMovedRow && Math.abs(deltaY) > 120) {
-          continue;
+        moves.push({ row, deltaY, isMovedRow });
+      }
+
+      const hasLargeShift = moves.some((m) => !m.isMovedRow && Math.abs(m.deltaY) > 120);
+      if (!hasLargeShift) {
+        let animated = 0;
+        for (const m of moves) {
+          if (animated >= 60) break;
+          if (m.isMovedRow && Math.abs(m.deltaY) > 120) continue;
+          playMotion(
+            m.row,
+            [{ transform: `translateY(${m.deltaY}px)` }, { transform: "translateY(0)" }],
+            "enter",
+          );
+          if (m.isMovedRow) movedRowFlipped = true;
+          animated += 1;
         }
-        playMotion(
-          row,
-          [{ transform: `translateY(${deltaY}px)` }, { transform: "translateY(0)" }],
-          "enter",
-        );
-        if (isMovedRow) movedRowFlipped = true;
-        animated += 1;
       }
     }
 
-    const arr = this.props.arrival;
     if (
       arr &&
       arr.source === "edit" &&
       arr.file === this.props.activeFile &&
-      arr.token > this.props.consumedArrivalTokenRef.current
+      arr.token > lastConsumedBlockArrivalToken
     ) {
+      if (Date.now() - arr.at > 3000) {
+        lastConsumedBlockArrivalToken = arr.token;
+        this.props.onPendingArrival(null);
+        return;
+      }
       if (edit.op === "move" && movedRowFlipped) {
-        this.props.onConsumedArrival(arr.token);
+        lastConsumedBlockArrivalToken = arr.token;
+        this.props.onPendingArrival(null);
         return;
       }
       const row = findBlockRowForLine(listEl, arr.from);
       if (row) {
-        this.props.onConsumedArrival(arr.token);
+        lastConsumedBlockArrivalToken = arr.token;
+        this.props.onPendingArrival(null);
         playArrival(row, arr.tone);
       } else {
         this.props.onPendingArrival({
@@ -155,6 +212,8 @@ class BlockListMotionHost extends Component<BlockListMotionHostProps> {
         role={this.props.role}
         aria-label={this.props.ariaLabel}
         onKeyDown={this.props.onKeyDown}
+        onKeyUp={this.props.onKeyUp}
+        onBlur={this.props.onBlur}
         className={this.props.className}
       >
         {this.props.children}
@@ -420,21 +479,20 @@ export function ScenarioBlockList() {
   const [dropOverIdx, setDropOverIdx] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const isKeyRepeatRef = useRef(false);
-  const consumedArrivalTokenRef = useRef(0);
   const pendingArrivalRef = useRef<PendingBlockArrival | null>(null);
 
   useEffect(() => {
     if (!arrival || arrival.source !== "jump" || arrival.file !== activeFile) return;
-    if (arrival.token <= consumedArrivalTokenRef.current) return;
+    if (arrival.token <= lastConsumedBlockArrivalToken) return;
     if (Date.now() - arrival.at > 3000) {
-      consumedArrivalTokenRef.current = arrival.token;
+      lastConsumedBlockArrivalToken = arrival.token;
       return;
     }
     const listEl = listRef.current;
     if (!listEl) return;
     const row = findBlockRowForLine(listEl, arrival.from);
     if (row) {
-      consumedArrivalTokenRef.current = arrival.token;
+      lastConsumedBlockArrivalToken = arrival.token;
       pendingArrivalRef.current = null;
       playArrival(row, arrival.tone);
     } else {
@@ -451,7 +509,7 @@ export function ScenarioBlockList() {
   useEffect(() => {
     const pending = pendingArrivalRef.current;
     if (!pending) return;
-    if (pending.file !== activeFile || Date.now() - pending.at > 3000 || pending.token <= consumedArrivalTokenRef.current) {
+    if (pending.file !== activeFile || Date.now() - pending.at > 3000 || pending.token <= lastConsumedBlockArrivalToken) {
       pendingArrivalRef.current = null;
       return;
     }
@@ -459,19 +517,11 @@ export function ScenarioBlockList() {
     if (!listEl) return;
     const row = findBlockRowForLine(listEl, pending.line);
     if (row) {
-      consumedArrivalTokenRef.current = pending.token;
+      lastConsumedBlockArrivalToken = pending.token;
       pendingArrivalRef.current = null;
       playArrival(row, pending.tone);
     }
   }, [folded, blocks, activeFile]);
-
-  useEffect(() => {
-    if (selectedBlockIndex === null) return;
-    const el = listRef.current?.querySelector(`[data-block-idx="${selectedBlockIndex}"]`);
-    if (el instanceof HTMLElement) {
-      el.scrollIntoView({ block: "nearest" });
-    }
-  }, [selectedBlockIndex, folded]);
 
   useEffect(() => {
     if (focusRequest?.target !== "blocks") return;
@@ -800,22 +850,21 @@ export function ScenarioBlockList() {
         activeFile={activeFile}
         lastBlockEdit={lastBlockEdit}
         arrival={arrival}
+        selectedBlockIndex={selectedBlockIndex}
+        folded={folded}
         isKeyRepeatRef={isKeyRepeatRef}
-        consumedArrivalTokenRef={consumedArrivalTokenRef}
         onPendingArrival={(p) => {
           pendingArrivalRef.current = p;
-        }}
-        onConsumedArrival={(token) => {
-          if (token > consumedArrivalTokenRef.current) {
-            consumedArrivalTokenRef.current = token;
-          }
-          if (pendingArrivalRef.current?.token === token) {
-            pendingArrivalRef.current = null;
-          }
         }}
         role="listbox"
         ariaLabel="시나리오 블록 목록"
         onKeyDown={onListKeyDown}
+        onKeyUp={() => {
+          isKeyRepeatRef.current = false;
+        }}
+        onBlur={() => {
+          isKeyRepeatRef.current = false;
+        }}
         className="win98-inset flex-1 overflow-y-auto p-1 space-y-0.5"
       >
         {visible.map((idx) => {
