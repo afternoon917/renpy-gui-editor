@@ -551,13 +551,334 @@ export function formatBlock(kind: BlockKind, indent: number): string {
   }
 }
 
+function leadingWs(line: string): string {
+  const m = line.match(/^[ \t]*/);
+  return m ? m[0] : "";
+}
+
+function extractTrailingComment(line: string): string {
+  let quote: string | null = null;
+  let escaped = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "#") {
+      let wsStart = i;
+      while (wsStart > 0 && (line[wsStart - 1] === " " || line[wsStart - 1] === "\t")) {
+        wsStart -= 1;
+      }
+      return line.slice(wsStart);
+    }
+  }
+  return "";
+}
+
+function findMatchingParen(s: string, openIdx: number): number {
+  if (s[openIdx] !== "(") return -1;
+  let depth = 0;
+  let quote: string | null = null;
+  let escaped = false;
+  for (let i = openIdx; i < s.length; i++) {
+    const ch = s[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      depth -= 1;
+      if (depth === 0 && ch === ")") return i;
+    }
+  }
+  return -1;
+}
+
+function splitTopLevelArgs(s: string): string[] {
+  const args: string[] = [];
+  let start = 0;
+  let depth = 0;
+  let quote: string | null = null;
+  let escaped = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
+    else if (ch === "," && depth === 0) {
+      args.push(s.slice(start, i));
+      start = i + 1;
+    }
+  }
+  args.push(s.slice(start));
+  return args;
+}
+
+function splitTopLevelKwarg(arg: string): [string, string] | null {
+  let depth = 0;
+  let quote: string | null = null;
+  let escaped = false;
+  for (let i = 0; i < arg.length; i++) {
+    const ch = arg[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") escaped = true;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") quote = ch;
+    else if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
+    else if (ch === "=" && depth === 0) {
+      return [arg.slice(0, i).trim(), arg.slice(i + 1).trim()];
+    }
+  }
+  return null;
+}
+
+function patchDefineCharacterLine(
+  origLine: string,
+  displayName: string,
+  color: string | null,
+  imageTag: string | null,
+): string | null {
+  const trailing = extractTrailingComment(origLine);
+  const code = trailing ? origLine.slice(0, origLine.length - trailing.length) : origLine;
+  const callPos = code.indexOf("Character(");
+  if (callPos < 0) return null;
+  const openParen = callPos + "Character".length;
+  const closeParen = findMatchingParen(code, openParen);
+  if (closeParen < 0 || code.slice(closeParen + 1).trim() !== "") return null;
+  const inner = code.slice(openParen + 1, closeParen);
+  const rawArgs = splitTopLevelArgs(inner);
+  if (rawArgs.length === 0) return null;
+  const firstTrim = rawArgs[0].trim();
+  const hadTrWrap = firstTrim.startsWith("_(") && firstTrim.endsWith(")");
+  const outArgs: string[] = [];
+  if (!displayName) outArgs.push("None");
+  else if (hadTrWrap) outArgs.push(`_("${escapeRenpyString(displayName)}")`);
+  else outArgs.push(`"${escapeRenpyString(displayName)}"`);
+
+  const colorNorm = color?.trim() || null;
+  const imgNorm = imageTag?.trim() || null;
+  let colorSeen = false;
+  let imgSeen = false;
+  for (const raw of rawArgs.slice(1)) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const kw = splitTopLevelKwarg(trimmed);
+    if (kw) {
+      if (kw[0] === "color") {
+        colorSeen = true;
+        if (colorNorm) outArgs.push(`color="${escapeRenpyString(colorNorm)}"`);
+        continue;
+      }
+      if (kw[0] === "image") {
+        imgSeen = true;
+        if (imgNorm) outArgs.push(`image="${escapeRenpyString(imgNorm)}"`);
+        continue;
+      }
+    }
+    outArgs.push(trimmed);
+  }
+  if (!colorSeen && colorNorm) outArgs.push(`color="${escapeRenpyString(colorNorm)}"`);
+  if (!imgSeen && imgNorm) outArgs.push(`image="${escapeRenpyString(imgNorm)}"`);
+  return `${code.slice(0, callPos)}Character(${outArgs.join(", ")})${trailing}`;
+}
+
+function updateChoiceDirective(
+  body: string[],
+  keyword: "call" | "jump",
+  origVal: string | null | undefined,
+  newVal: string | null | undefined,
+  bodyPad: string,
+): void {
+  const origNorm = origVal?.trim() || null;
+  const newNorm = newVal?.trim() || null;
+  if (origNorm === newNorm) return;
+  const prefix = `${keyword} `;
+  const matchIdx = body.findIndex((line) => {
+    const kt = stripInlineComment(line.trim()).trim();
+    if (!kt.startsWith(prefix)) return false;
+    if (keyword === "call" && kt.startsWith("call screen ")) return false;
+    return true;
+  });
+  if (matchIdx >= 0) {
+    if (newNorm) {
+      const lPad = leadingWs(body[matchIdx]);
+      const lTrail = extractTrailingComment(body[matchIdx]);
+      body[matchIdx] = `${lPad}${keyword} ${newNorm}${lTrail}`;
+    } else {
+      body.splice(matchIdx, 1);
+    }
+  } else if (newNorm) {
+    const stmtIndices: number[] = [];
+    for (let i = 0; i < body.length; i++) {
+      const kt = stripInlineComment(body[i].trim()).trim();
+      if (kt && !kt.startsWith("#")) stmtIndices.push(i);
+    }
+    if (stmtIndices.length === 1) {
+      const onlyIdx = stmtIndices[0];
+      if (stripInlineComment(body[onlyIdx].trim()).trim() === "pass") {
+        const lPad = leadingWs(body[onlyIdx]);
+        const lTrail = extractTrailingComment(body[onlyIdx]);
+        body[onlyIdx] = `${lPad}${keyword} ${newNorm}${lTrail}`;
+        return;
+      }
+    }
+    if (stmtIndices.length > 0) {
+      const lastIdx = stmtIndices[stmtIndices.length - 1];
+      body.splice(lastIdx + 1, 0, `${leadingWs(body[lastIdx])}${keyword} ${newNorm}`);
+    } else {
+      body.push(`${bodyPad}${keyword} ${newNorm}`);
+    }
+  }
+}
+
+function patchMenuBlock(
+  origLines: string[],
+  blockStartLine: number,
+  indent: number,
+  kind: Extract<BlockKind, { type: "menu" }>,
+): string | null {
+  if (origLines.length === 0) return null;
+  const headerNoComment = stripInlineComment(origLines[0].trim()).trim();
+  if (headerNoComment !== "menu:" && !(headerNoComment.startsWith("menu ") && headerNoComment.endsWith(":"))) {
+    return null;
+  }
+  const reparsed = parseScript(origLines.join("\n"));
+  const origMenu = reparsed[0];
+  if (!origMenu || origMenu.kind.type !== "menu") return null;
+  const origChoices = origMenu.kind.choices;
+
+  const choicePad =
+    origChoices.length > 0 && origLines[origChoices[0].start_line - 1] !== undefined
+      ? leadingWs(origLines[origChoices[0].start_line - 1])
+      : " ".repeat(indent + 4);
+  let bodyPad = `${choicePad}    `;
+  outer: for (const c of origChoices) {
+    for (let k = c.start_line; k < Math.min(c.end_line, origLines.length); k++) {
+      const kt = stripInlineComment(origLines[k].trim()).trim();
+      if (kt && !kt.startsWith("#")) {
+        bodyPad = leadingWs(origLines[k]);
+        break outer;
+      }
+    }
+  }
+
+  const out: string[] = [];
+  const preambleEnd = origChoices.length > 0 ? Math.min(origChoices[0].start_line - 1, origLines.length) : origLines.length;
+  for (let i = 0; i < preambleEnd; i++) out.push(origLines[i]);
+
+  const origEntries = origChoices.map((c, idx) => ({
+    idx,
+    absStart: blockStartLine + c.start_line - 1,
+    orig: c,
+  }));
+
+  for (const ch of kind.choices) {
+    const match = ch.start_line > 0 ? origEntries.find((e) => e.absStart === ch.start_line) : undefined;
+    if (match) {
+      const { idx: origIdx, orig } = match;
+      const startRel = orig.start_line - 1;
+      const endRel = orig.end_line - 1;
+      const nextStartRel = origIdx + 1 < origChoices.length ? origChoices[origIdx + 1].start_line - 1 : origLines.length;
+      const origHeader = origLines[startRel];
+      if (ch.text === orig.text && (ch.condition ?? null) === (orig.condition ?? null)) {
+        out.push(origHeader);
+      } else {
+        const hPad = leadingWs(origHeader);
+        const hTrail = extractTrailingComment(origHeader);
+        const cond = ch.condition?.trim() ? ` if ${ch.condition.trim()}` : "";
+        out.push(`${hPad}"${escapeRenpyString(ch.text)}"${cond}:${hTrail}`);
+      }
+      const body = origLines.slice(startRel + 1, endRel + 1);
+      updateChoiceDirective(body, "call", orig.call_target, ch.call_target, bodyPad);
+      updateChoiceDirective(body, "jump", orig.jump_target, ch.jump_target, bodyPad);
+      const hasStmt = body.some((l) => {
+        const kt = stripInlineComment(l.trim()).trim();
+        return Boolean(kt && !kt.startsWith("#"));
+      });
+      if (!hasStmt) body.push(`${bodyPad}pass`);
+      out.push(...body);
+      out.push(...origLines.slice(endRel + 1, nextStartRel));
+      continue;
+    }
+
+    const cond = ch.condition?.trim() ? ` if ${ch.condition.trim()}` : "";
+    out.push(`${choicePad}"${escapeRenpyString(ch.text)}"${cond}:`);
+    if (ch.call_target?.trim()) out.push(`${bodyPad}call ${ch.call_target.trim()}`);
+    if (ch.jump_target?.trim()) out.push(`${bodyPad}jump ${ch.jump_target.trim()}`);
+    else if (!ch.call_target?.trim()) out.push(`${bodyPad}pass`);
+  }
+
+  return out.join("\n");
+}
+
+function patchReplaceKind(origLines: string[], blockStartLine: number, indent: number, kind: BlockKind): string {
+  if (origLines.length === 1) {
+    const origLine = origLines[0];
+    const trailing = extractTrailingComment(origLine);
+    const code = trailing ? origLine.slice(0, origLine.length - trailing.length) : origLine;
+    const pad = leadingWs(code);
+    const codeTrimmed = code.trim();
+    if (kind.type === "label" && codeTrimmed.startsWith("label ") && codeTrimmed.endsWith(":")) {
+      const restTrim = codeTrimmed.slice(6).trimStart();
+      const nameEnd = restTrim.search(/[(\s:]/);
+      const suffix = nameEnd >= 0 ? restTrim.slice(nameEnd) : ":";
+      return `${pad}label ${kind.name}${suffix}${trailing}`;
+    }
+    if (kind.type === "define_character") {
+      const patched = patchDefineCharacterLine(origLine, kind.display_name, kind.color, kind.image_tag);
+      if (patched !== null) return patched;
+    }
+    const formatted = formatBlock(kind, indent);
+    if (!formatted.includes("\n") && trailing) return `${formatted}${trailing}`;
+    return formatted;
+  }
+  if (kind.type === "menu") {
+    const patched = patchMenuBlock(origLines, blockStartLine, indent, kind);
+    if (patched !== null) return patched;
+  }
+  return formatBlock(kind, indent);
+}
+
 export function applyEditPatch(source: string, patch: BlockEditPatch): string {
   const { lines, newline, endsWithNewline } = splitLinesPreserve(source);
   if (patch.op === "replace" || patch.op === "replace_kind") {
     if (patch.start_line < 1 || patch.end_line < patch.start_line || patch.end_line > lines.length) {
       throw new Error(`Invalid line range ${patch.start_line}..=${patch.end_line} for file with ${lines.length} lines`);
     }
-    const repl = patch.op === "replace" ? patch.replacement : formatBlock(patch.kind, patch.indent);
+    const repl =
+      patch.op === "replace"
+        ? patch.replacement
+        : patchReplaceKind(lines.slice(patch.start_line - 1, patch.end_line), patch.start_line, patch.indent, patch.kind);
     const replLines = splitPatchLines(repl);
     lines.splice(patch.start_line - 1, patch.end_line - patch.start_line + 1, ...replLines);
     return joinLines(lines, newline, endsWithNewline);

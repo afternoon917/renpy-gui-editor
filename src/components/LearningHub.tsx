@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { deriveImageSpec } from "../lib/renpyParser";
+import { confirmAction } from "../lib/confirmDialog";
 import { useEditorStore } from "../store/editorStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
 import { SectionCard } from "./ui/SectionCard";
@@ -540,8 +541,14 @@ export function LearningHub() {
                       type="button"
                       disabled={!activeFile}
                       onClick={() => {
-                        if (window.confirm(`${activeFile} L${cursorLine} 아래에 예시를 삽입할까요?`))
-                          void insertSnippetAndFocus(lesson.code);
+                        void confirmAction({
+                          title: "예시 코드 삽입",
+                          message: `${activeFile} L${cursorLine} 아래에 예시를 삽입할까요?`,
+                          confirmLabel: "삽입",
+                          cancelLabel: "취소",
+                        }).then((ok) => {
+                          if (ok) void insertSnippetAndFocus(lesson.code);
+                        });
                       }}
                       className="win98-btn-compact win98-btn-primary flex-1 text-[11px]"
                     >

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { CommandPalette } from "./components/CommandPalette";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { DockRenderer } from "./components/dock/DockRenderer";
 import { ExportGameModal } from "./components/ExportGameModal";
 import { FlowGraphView } from "./components/FlowGraphView";
@@ -15,6 +16,7 @@ import { Toolbar } from "./components/Toolbar";
 import { ContextMenu } from "./components/ui/ContextMenu";
 import { cyclePaneRegion, installFocusModalityTracker, isImeComposing, isTextInputElement } from "./lib/a11y";
 import * as api from "./lib/api";
+import { confirmAction, confirmUnsaved } from "./lib/confirmDialog";
 import { applyUiScale, formatScalePct, UI_SCALE_KEY_STEP, UI_SCALE_WHEEL_STEP } from "./lib/uiScale";
 import { useEditorStore } from "./store/editorStore";
 import { useLayoutStore } from "./store/layoutStore";
@@ -60,18 +62,29 @@ export function App() {
   useEffect(()=>{
     const canClose = async (): Promise<boolean> => {
       if (useUiOverlayStore.getState().inspectorDirty) {
-        if (!window.confirm("속성 패널에 적용하지 않은 변경 사항이 있습니다. 저장하지 않고 종료할까요?")) {
-          return false;
-        }
+        const proceed = await confirmAction({
+          title: "미적용 속성 변경 사항",
+          message: "속성 패널에 적용하지 않은 변경 사항이 있습니다. 저장하지 않고 종료할까요?",
+          confirmLabel: "종료",
+          cancelLabel: "취소",
+          danger: true,
+        });
+        if (!proceed) return false;
       }
       const es = useEditorStore.getState();
       if (es.dirty) {
         const fname = es.activeFile ?? "스크립트";
-        if (window.confirm(`‘${fname}’의 변경 사항을 저장하고 종료할까요?`)) {
+        const choice = await confirmUnsaved({
+          title: "저장하지 않은 스크립트",
+          message: `‘${fname}’의 변경 사항을 저장하고 종료할까요?`,
+          saveLabel: "저장하고 종료",
+          discardLabel: "저장 안 함",
+          cancelLabel: "취소",
+        });
+        if (choice === "cancel") return false;
+        if (choice === "save") {
           const ok = await es.saveActiveFile();
           if (!ok) return false;
-        } else if (!window.confirm(`‘${fname}’의 저장하지 않은 변경 사항을 버리고 종료할까요?`)) {
-          return false;
         }
       }
       return leaveDraft();
@@ -505,6 +518,7 @@ export function App() {
       <NewProjectModal />
       <ExportGameModal />
       <ImageLightboxModal />
+      <ConfirmDialog />
 
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {announcement}

@@ -200,6 +200,96 @@ describe("renpyParser lossless round-trip & analysis", () => {
     expect(labelScoped.scopeLabel).toBe("label next_scene");
     expect(labelScoped.sceneBands.some((b) => b.spec === "bg uni")).toBe(true);
   });
+
+  it("preserves menu bodies, Character kwargs/_(), label params, and inline comments in replace_kind", () => {
+    const src = [
+      "# 서식 보존 시험 원고",
+      'define s = Character("실비", color="#c8ffc8", what_prefix="「", what_suffix="」", ctc="ctc_blink")',
+      'define e = Character(_("Eileen"), color="#ffffff")',
+      "default love = 0",
+      "",
+      'label start(day=1, route="A"):',
+      '    s "안녕, 오랜만이야."  # 톤: 밝게',
+      "    menu where_to:",
+      '        "어디로 갈까?"',
+      "",
+      '        "학교로 간다.":',
+      "            # 호감도 이벤트",
+      "            $ love += 1",
+      '            s "좋아, 학교로 가자."',
+      "            jump school",
+      "",
+      '        "집으로 간다." if love > 0:',
+      '            "우리는 집으로 돌아갔다."',
+      "            $ day += 1",
+      "    return",
+      "",
+      "label school:",
+      "    return",
+      "",
+    ].join("\n");
+    const blocks = parseScript(src);
+    const menu = blocks.find((b) => b.kind.type === "menu")!;
+    if (menu.kind.type !== "menu") throw new Error("expected menu");
+    const nextChoices = menu.kind.choices.map((c, i) => (i === 0 ? { ...c, text: "학교에 간다." } : { ...c }));
+    const menuOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: menu.start_line,
+      end_line: menu.end_line,
+      indent: menu.indent,
+      kind: { ...menu.kind, choices: nextChoices },
+    });
+    expect(menuOut).toContain("    menu where_to:\n");
+    expect(menuOut).toContain('        "학교에 간다.":\n');
+    expect(menuOut).toContain("            # 호감도 이벤트\n");
+    expect(menuOut).toContain("            $ love += 1\n");
+    expect(menuOut).toContain('        "집으로 간다." if love > 0:\n');
+    expect(menuOut).toContain("            $ day += 1\n");
+    const changedLines = src.split("\n").filter((l, i) => l !== menuOut.split("\n")[i]);
+    expect(changedLines).toHaveLength(1);
+
+    const charS = blocks.find((b) => b.kind.type === "define_character" && b.kind.var_name === "s")!;
+    const charSOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: charS.start_line,
+      end_line: charS.end_line,
+      indent: charS.indent,
+      kind: { type: "define_character", var_name: "s", display_name: "실비아", color: "#c8ffc8", image_tag: null },
+    });
+    expect(charSOut).toContain(
+      'define s = Character("실비아", color="#c8ffc8", what_prefix="「", what_suffix="」", ctc="ctc_blink")',
+    );
+
+    const charE = blocks.find((b) => b.kind.type === "define_character" && b.kind.var_name === "e")!;
+    const charEOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: charE.start_line,
+      end_line: charE.end_line,
+      indent: charE.indent,
+      kind: { type: "define_character", var_name: "e", display_name: "Eileen2", color: "#112233", image_tag: null },
+    });
+    expect(charEOut).toContain('define e = Character(_("Eileen2"), color="#112233")');
+
+    const lbl = blocks.find((b) => b.kind.type === "label" && b.kind.name === "start")!;
+    const lblOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: lbl.start_line,
+      end_line: lbl.end_line,
+      indent: lbl.indent,
+      kind: { type: "label", name: "begin" },
+    });
+    expect(lblOut).toContain('label begin(day=1, route="A"):');
+
+    const dlg = blocks.find((b) => b.kind.type === "dialogue")!;
+    const dlgOut = applyEditPatch(src, {
+      op: "replace_kind",
+      start_line: dlg.start_line,
+      end_line: dlg.end_line,
+      indent: dlg.indent,
+      kind: { type: "dialogue", speaker: "s", attrs: [], text: "안녕, 반가워.", transition: null },
+    });
+    expect(dlgOut).toContain('    s "안녕, 반가워."  # 톤: 밝게');
+  });
 });
 
 import {

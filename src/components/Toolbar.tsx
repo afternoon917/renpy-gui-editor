@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import * as api from "../lib/api";
+import { confirmAction } from "../lib/confirmDialog";
 import { ALL_DOCK_PANES, hasPane, PANE_META } from "../lib/dockLayout";
 import { BUILTIN_PRESETS } from "../lib/dockPresets";
 import { useEditorStore, type WorkspaceTab } from "../store/editorStore";
@@ -292,7 +293,14 @@ export function Toolbar() {
           label: "기본 레이아웃 복원",
           icon: "arrow_refresh",
           onSelect: () => {
-            if (window.confirm("기본 화면 배치로 초기화할까요?")) resetLayout();
+            void confirmAction({
+              title: "기본 레이아웃 복원",
+              message: "기본 화면 배치로 초기화할까요?",
+              confirmLabel: "초기화",
+              cancelLabel: "취소",
+            }).then((ok) => {
+              if (ok) resetLayout();
+            });
           },
         },
       ],

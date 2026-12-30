@@ -9,7 +9,7 @@ import {
 } from "@codemirror/commands";
 import { HighlightStyle, indentUnit, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { closeSearchPanel, highlightSelectionMatches, openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
-import { Compartment, EditorState } from "@codemirror/state";
+import { Compartment, EditorState, Text } from "@codemirror/state";
 import { Decoration, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { computeRovingIndex, isImeComposing, isTextInputElement } from "../lib/a11y";
@@ -162,6 +162,7 @@ export function CodeEditor() {
   const viewRef = useRef<EditorView | null>(null);
   const themeCompartmentRef = useRef(new Compartment());
   const highlightCompartmentRef = useRef(new Compartment());
+  const readOnlyCompartmentRef = useRef(new Compartment());
   const wrap = useLayoutStore(s => s.wrapLines);
   const block = useEditorStore(s => s.selectedBlockIndex === null ? null : s.blocks[s.selectedBlockIndex]);
   const wrapMode = useRef(new Compartment());
@@ -170,6 +171,7 @@ export function CodeEditor() {
   const tabFocusModeRef = useRef(false);
 
   const content = useEditorStore((s) => s.content);
+  const encodingWarning = useEditorStore((s) => s.encodingWarning);
   const jumpRequest = useEditorStore((s) => s.jumpRequest);
   const uiTheme = useEditorStore((s) => s.uiTheme);
   const setContentFromEditor = useEditorStore((s) => s.setContentFromEditor);
@@ -212,15 +214,15 @@ export function CodeEditor() {
 
     const storeInit = useEditorStore.getState();
     lastJumpTokenRef.current = storeInit.jumpRequest?.token ?? null;
-    const initDoc = storeInit.content;
-    const initLines = initDoc.split("\n");
-    const safeInitLine = Math.max(1, Math.min(storeInit.cursorLine, initLines.length));
-    let initPos = 0;
-    for (let i = 0; i < safeInitLine - 1; i++) initPos += initLines[i].length + 1;
-    initPos += Math.max(0, Math.min(storeInit.cursorCol - 1, initLines[safeInitLine - 1].length));
+    lastRestoreTokenRef.current = storeInit.selectionRestore?.token ?? null;
+    const cmDoc = Text.of(storeInit.content.split(/\r\n|\r|\n/));
+    const safeInitLine = Math.max(1, Math.min(storeInit.cursorLine, cmDoc.lines));
+    const initLineObj = cmDoc.line(safeInitLine);
+    const initPos = initLineObj.from + Math.max(0, Math.min(storeInit.cursorCol - 1, initLineObj.length));
+    const isReadOnlyInit = Boolean(storeInit.encodingWarning);
 
     const state = EditorState.create({
-      doc: initDoc,
+      doc: cmDoc,
       selection: { anchor: initPos },
       extensions: [
         lineNumbers(),
@@ -228,6 +230,10 @@ export function CodeEditor() {
         indentUnit.of("    "),
         EditorState.tabSize.of(4),
         renpyLanguage,
+        readOnlyCompartmentRef.current.of([
+          EditorState.readOnly.of(isReadOnlyInit),
+          EditorView.editable.of(!isReadOnlyInit),
+        ]),
         highlightCompartmentRef.current.of(syntaxHighlighting(isDark ? darkHighlight : lightHighlight)),
         themeCompartmentRef.current.of(makeEditorTheme(isDark)),
         search({ top: true }),
@@ -304,6 +310,10 @@ export function CodeEditor() {
             }
             return false;
           },
+          compositionend() {
+            useEditorStore.getState().markCompositionEnd();
+            return false;
+          },
         }),
         EditorView.updateListener.of((update) => {
           if (syncingRef.current) return;
@@ -364,6 +374,19 @@ export function CodeEditor() {
     };
   }, [setContentFromEditor, setCursorPos, setStatus]);
 
+  // Dynamically reconfigure read-only state when non-UTF-8 warning toggles
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const locked = Boolean(encodingWarning);
+    view.dispatch({
+      effects: readOnlyCompartmentRef.current.reconfigure([
+        EditorState.readOnly.of(locked),
+        EditorView.editable.of(!locked),
+      ]),
+    });
+  }, [encodingWarning]);
+
   // Dynamically reconfigure syntax highlight & theme when user switches UI theme
   useEffect(() => {
     const view = viewRef.current;
@@ -380,29 +403,54 @@ export function CodeEditor() {
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    const nextDoc = Text.of(content.split(/\r\n|\r|\n/));
+    const nextText = nextDoc.toString();
     const current = view.state.doc.toString();
-    if (current === content) return;
-    const clamp = (pos: number) => Math.max(0, Math.min(pos, content.length));
-    const restore = useEditorStore.getState().selectionRestore;
+    if (current === nextText) return;
+    const clamp = (pos: number) => Math.max(0, Math.min(pos, nextDoc.length));
+    const st = useEditorStore.getState();
+    const restore = st.selectionRestore;
     const shouldRestore = Boolean(restore && restore.token !== lastRestoreTokenRef.current);
-    const prevSel = view.state.selection.main;
-    const nextAnchor = shouldRestore && restore ? clamp(restore.anchor) : clamp(prevSel.anchor);
-    const nextHead = shouldRestore && restore ? clamp(restore.head) : clamp(prevSel.head);
+    const jump = st.jumpRequest;
+    const shouldJump = Boolean(!shouldRestore && jump && jump.token !== lastJumpTokenRef.current);
+
+    let nextAnchor: number;
+    let nextHead: number;
+    let scrollEffect: ReturnType<typeof EditorView.scrollIntoView> | undefined;
+
     if (shouldRestore && restore) {
       lastRestoreTokenRef.current = restore.token;
+      nextAnchor = clamp(restore.anchor);
+      nextHead = clamp(restore.head);
+      scrollEffect = EditorView.scrollIntoView(nextHead, { y: "nearest" });
+    } else if (shouldJump && jump) {
+      lastJumpTokenRef.current = jump.token;
+      const safeLine = Math.max(1, Math.min(jump.line, nextDoc.lines));
+      const lineInfo = nextDoc.line(safeLine);
+      nextAnchor = lineInfo.from;
+      nextHead = lineInfo.from;
+      scrollEffect = EditorView.scrollIntoView(nextHead, { y: "center" });
+    } else {
+      const prevSel = view.state.selection.main;
+      nextAnchor = clamp(prevSel.anchor);
+      nextHead = clamp(prevSel.head);
     }
+
     syncingRef.current = true;
     view.dispatch({
-      changes: { from: 0, to: current.length, insert: content },
+      changes: { from: 0, to: current.length, insert: nextText },
       selection: { anchor: nextAnchor, head: nextHead },
-      ...(shouldRestore ? { effects: EditorView.scrollIntoView(nextHead, { y: "nearest" }) } : {}),
+      ...(scrollEffect ? { effects: scrollEffect } : {}),
     });
     syncingRef.current = false;
-    const lineObj = view.state.doc.lineAt(nextHead);
-    const nextCol = nextHead - lineObj.from + 1;
-    const st = useEditorStore.getState();
-    if (lineObj.number !== st.cursorLine || nextCol !== st.cursorCol) {
-      setCursorPos(lineObj.number, nextCol, true);
+
+    if (!shouldRestore && !shouldJump) {
+      const lineObj = view.state.doc.lineAt(nextHead);
+      const nextCol = nextHead - lineObj.from + 1;
+      const latest = useEditorStore.getState();
+      if (lineObj.number !== latest.cursorLine || nextCol !== latest.cursorCol) {
+        setCursorPos(lineObj.number, nextCol, true);
+      }
     }
   }, [content, setCursorPos]);
 
@@ -762,6 +810,16 @@ export function CodeEditor() {
       onContextMenu={openCodeContextMenu}
       className="relative h-full w-full min-h-0 min-w-0 flex flex-col bg-[var(--ui-surface)] p-0.5 outline-none overflow-hidden"
     >
+      {encodingWarning && (
+        <div
+          role="alert"
+          className="px-2 py-1 mb-0.5 border border-[var(--ui-warning)] bg-[var(--ui-status-warn-bg)] text-[var(--ui-status-warn-fg)] text-[10.5px] font-semibold flex items-center gap-1.5 shrink-0"
+        >
+          <SilkIcon name="error" size={12} />
+          <span>{encodingWarning}</span>
+        </div>
+      )}
+
       {tabFocusMode && (
         <div className="px-2 py-0.5 ui-tip text-[10px] font-bold flex items-center justify-between shrink-0">
           <span>Tab 키 모드: 포커스 이동 (Ctrl+M 해제)</span>

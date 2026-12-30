@@ -16,11 +16,13 @@ export function InspectorPanel() {
     blocks,
     selectedBlockIndex,
     projectIndex,
+    encodingWarning,
     applyEdit,
     selectBlock,
     setSidebarTab,
     setSelectedCharacterVar,
   } = useEditorStore();
+  const isReadOnly = Boolean(encodingWarning);
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
   const requestFocus = useUiOverlayStore((s) => s.requestFocus);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
@@ -50,14 +52,14 @@ export function InspectorPanel() {
   const [editing, setEditing] = useState<"raw" | "form" | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const guard = useDraftGuard(panelRef, Boolean(editing));
+  const guard = useDraftGuard(panelRef, Boolean(editing) && !isReadOnly);
   const setInspectorDirty = useUiOverlayStore((s) => s.setInspectorDirty);
   const clearFocusRequest = useUiOverlayStore((s) => s.clearFocusRequest);
 
   useEffect(() => {
-    setInspectorDirty(editing !== null);
+    setInspectorDirty(editing !== null && !isReadOnly);
     return () => setInspectorDirty(false);
-  }, [editing, setInspectorDirty]);
+  }, [editing, isReadOnly, setInspectorDirty]);
 
   const candidateImageTags = useMemo(
     () => listCandidateImageTags(projectIndex?.images ?? []),
@@ -349,6 +351,7 @@ export function InspectorPanel() {
     <div
       ref={panelRef}
       onChangeCapture={(e) => {
+        if (isReadOnly) return;
         setEditing((e.target as HTMLElement).id === "inspector-raw-textarea" ? "raw" : "form");
         setError("");
       }}
@@ -356,9 +359,17 @@ export function InspectorPanel() {
       onContextMenu={onPanelContextMenu}
       className="w-full h-full min-h-0 min-w-0 bg-[var(--ui-canvas-bg)] flex flex-col p-1.5 overflow-hidden"
     >
+      {encodingWarning && (
+        <div
+          role="alert"
+          className="mb-1.5 px-2 py-1.5 rounded border border-[var(--ui-warning)] bg-[var(--ui-status-warn-bg)] text-[var(--ui-status-warn-fg)] text-[10.5px] leading-snug shrink-0"
+        >
+          <strong>읽기 전용:</strong> 비-UTF-8 인코딩이 감지되어 편집·저장이 잠겼습니다.
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto p-0.5 space-y-2.5 text-[11px]">
         {k.type === "dialogue" && (
-          <SectionCard asFieldset disabled={busy || editing === "raw"} title="대사 편집" icon="comment" bodyClassName="space-y-2">
+          <SectionCard asFieldset disabled={isReadOnly || busy || editing === "raw"} title="대사 편집" icon="comment" bodyClassName="space-y-2">
             <label className="block space-y-0.5">
               <span>화자</span>
               <select value={speakerDraft} onChange={(e) => setSpeakerDraft(e.target.value)} className="w-full h-[24px]">
@@ -397,7 +408,7 @@ export function InspectorPanel() {
         )}
 
         {k.type === "define_character" && (
-          <SectionCard asFieldset disabled={busy || editing === "raw"} title={`캐릭터 정의 (${k.var_name})`} icon="user" bodyClassName="space-y-2">
+          <SectionCard asFieldset disabled={isReadOnly || busy || editing === "raw"} title={`캐릭터 정의 (${k.var_name})`} icon="user" bodyClassName="space-y-2">
             <label className="block space-y-0.5">
               <span>표시 이름</span>
               <input
@@ -462,7 +473,7 @@ export function InspectorPanel() {
         {(k.type === "scene" || k.type === "show" || k.type === "hide") && (
           <SectionCard
             asFieldset
-            disabled={busy || editing === "raw"}
+            disabled={isReadOnly || busy || editing === "raw"}
             title={k.type === "scene" ? "배경 연출" : k.type === "show" ? "캐릭터 표시" : "캐릭터 퇴장"}
             icon={k.type === "scene" ? "image" : "user"}
             bodyClassName="space-y-2"
@@ -499,7 +510,7 @@ export function InspectorPanel() {
         )}
 
         {k.type === "transition" && (
-          <SectionCard asFieldset disabled={busy || editing === "raw"} title="전환 효과 (with)" icon="wand" bodyClassName="space-y-2">
+          <SectionCard asFieldset disabled={isReadOnly || busy || editing === "raw"} title="전환 효과 (with)" icon="wand" bodyClassName="space-y-2">
             <label className="block space-y-0.5">
               <span>효과 이름</span>
               <input
@@ -518,7 +529,7 @@ export function InspectorPanel() {
         )}
 
         {k.type === "audio" && (
-          <SectionCard asFieldset disabled={busy || editing === "raw"} title="오디오 설정" icon="sound" bodyClassName="space-y-2">
+          <SectionCard asFieldset disabled={isReadOnly || busy || editing === "raw"} title="오디오 설정" icon="sound" bodyClassName="space-y-2">
             <div className="grid grid-cols-2 gap-1.5">
               <label className="block space-y-0.5">
                 <span>동작</span>
@@ -565,7 +576,7 @@ export function InspectorPanel() {
         {(k.type === "label" || k.type === "jump" || k.type === "call") && (
           <SectionCard
             asFieldset
-            disabled={busy || editing === "raw"}
+            disabled={isReadOnly || busy || editing === "raw"}
             title={k.type === "label" ? "라벨 정의" : `${k.type} 대상`}
             icon={k.type === "label" ? "tag_blue" : "bullet_go"}
             bodyClassName="space-y-2"
@@ -587,7 +598,7 @@ export function InspectorPanel() {
         {k.type === "menu" && (
           <SectionCard
             asFieldset
-            disabled={busy || editing === "raw"}
+            disabled={isReadOnly || busy || editing === "raw"}
             title="선택지 편집"
             icon="chart_organisation"
             right={
@@ -607,6 +618,7 @@ export function InspectorPanel() {
             }
             bodyClassName="space-y-1.5"
           >
+            <p className="text-[10px] ui-muted">선택지 안의 대사·코드는 자동 보존됩니다.</p>
             <div className="space-y-1.5">
               {menuChoices.map((ch, idx) => (
                 <div key={idx} className="win98-raised p-1.5 space-y-1">
@@ -670,7 +682,7 @@ export function InspectorPanel() {
           {rawOpen && (
             <div id="inspector-raw-patch" className="p-2 pt-1 space-y-1.5 border-t border-[var(--ui-border)]">
               <textarea
-                disabled={busy || editing === "form"}
+                disabled={isReadOnly || busy || editing === "form"}
                 id="inspector-raw-textarea"
                 data-inspector-primary={["raw_code", "define_image", "return"].includes(k.type) ? "1" : undefined}
                 data-pane-focus={["raw_code", "define_image", "return"].includes(k.type) ? "" : undefined}
@@ -685,9 +697,9 @@ export function InspectorPanel() {
       </div>
       {error && <p role="alert" className="text-[var(--ui-danger)] p-1">{error}</p>}
       <div className="flex flex-wrap items-center justify-end gap-1 border-t border-[var(--ui-border)] p-1">
-        {editing && <span role="status" className="mr-auto text-[var(--ui-accent)]">● 수정 중</span>}
-        <button type="button" className="win98-btn-compact" disabled={!editing || busy} onClick={resetDrafts} title="되돌리기 (Esc)">되돌리기</button>
-        <button type="button" className="win98-btn-compact win98-btn-primary" disabled={!editing || busy} onClick={() => void applyDraft()} title="적용 (Ctrl+Enter)">적용 Ctrl+↵</button>
+        {editing && !isReadOnly && <span role="status" className="mr-auto text-[var(--ui-accent)]">● 수정 중</span>}
+        <button type="button" className="win98-btn-compact" disabled={isReadOnly || !editing || busy} onClick={resetDrafts} title="되돌리기 (Esc)">되돌리기</button>
+        <button type="button" className="win98-btn-compact win98-btn-primary" disabled={isReadOnly || !editing || busy} onClick={() => void applyDraft()} title="적용 (Ctrl+Enter)">적용 Ctrl+↵</button>
       </div>
       <dialog
         ref={guard.dialog}

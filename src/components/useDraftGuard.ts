@@ -28,7 +28,7 @@ export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: bo
     useEditorStore.getState().setAutoPlaying(false);
     const outside = (event: Event) => {
       const target = event.target;
-      if (!(target instanceof Element) || panel.current?.contains(target) || target.closest('[role="menu"]')) return;
+      if (!(target instanceof Element) || panel.current?.contains(target) || target.closest('[role="menu"]') || target.closest("dialog[open]")) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.type === "pointerdown") return;
@@ -60,6 +60,7 @@ export function useDraftGuard(panel: RefObject<HTMLDivElement | null>, dirty: bo
         e.stopImmediatePropagation();
         return;
       }
+      if (document.querySelector("dialog[open]")) return;
       if (isImeComposing(e)) return;
       if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
       const mod = e.ctrlKey || e.metaKey;

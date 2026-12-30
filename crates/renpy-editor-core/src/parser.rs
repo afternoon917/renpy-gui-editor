@@ -887,6 +887,518 @@ pub fn move_block(
     Ok(join_lines(&owned, newline, ends_with_newline))
 }
 
+fn leading_ws(line: &str) -> &str {
+    let end = line
+        .char_indices()
+        .find(|(_, ch)| *ch != ' ' && *ch != '\t')
+        .map(|(i, _)| i)
+        .unwrap_or(line.len());
+    &line[..end]
+}
+
+fn extract_trailing_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if let Some(q) = in_quote {
+            if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            in_quote = Some(b);
+        } else if b == b'#' {
+            let mut ws_start = i;
+            while ws_start > 0 && matches!(bytes[ws_start - 1], b' ' | b'\t') {
+                ws_start -= 1;
+            }
+            return &line[ws_start..];
+        }
+        i += 1;
+    }
+    ""
+}
+
+fn find_matching_paren(s: &str, open_idx: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.get(open_idx) != Some(&b'(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut i = open_idx;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if let Some(q) = in_quote {
+            if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => in_quote = Some(b),
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && b == b')' {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn split_top_level_args(s: &str) -> Vec<&str> {
+    let bytes = s.as_bytes();
+    let mut args = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if let Some(q) = in_quote {
+            if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => in_quote = Some(b),
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                args.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    args.push(&s[start..]);
+    args
+}
+
+fn split_top_level_kwarg(arg: &str) -> Option<(&str, &str)> {
+    let bytes = arg.as_bytes();
+    let mut depth = 0usize;
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+            i += 1;
+            continue;
+        }
+        if let Some(q) = in_quote {
+            if b == b'\\' {
+                escaped = true;
+            } else if b == q {
+                in_quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => in_quote = Some(b),
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'=' if depth == 0 => {
+                return Some((arg[..i].trim(), arg[i + 1..].trim()));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn patch_define_character_line(
+    orig_line: &str,
+    display_name: &str,
+    color: Option<&str>,
+    image_tag: Option<&str>,
+) -> Option<String> {
+    let trailing = extract_trailing_comment(orig_line);
+    let code = &orig_line[..orig_line.len() - trailing.len()];
+    let call_pos = code.find("Character(")?;
+    let open_paren = call_pos + "Character".len();
+    let close_paren = find_matching_paren(code, open_paren)?;
+    if !code[close_paren + 1..].trim().is_empty() {
+        return None;
+    }
+    let inner = &code[open_paren + 1..close_paren];
+    let raw_args = split_top_level_args(inner);
+    if raw_args.is_empty() {
+        return None;
+    }
+    let first_trim = raw_args[0].trim();
+    let had_tr_wrap = first_trim.starts_with("_(") && first_trim.ends_with(')');
+    let mut out_args = Vec::new();
+    if display_name.is_empty() {
+        out_args.push("None".to_string());
+    } else if had_tr_wrap {
+        out_args.push(format!("_(\"{}\")", escape_renpy_string(display_name)));
+    } else {
+        out_args.push(format!("\"{}\"", escape_renpy_string(display_name)));
+    }
+
+    let color_norm = color.map(str::trim).filter(|s| !s.is_empty());
+    let img_norm = image_tag.map(str::trim).filter(|s| !s.is_empty());
+    let mut color_seen = false;
+    let mut img_seen = false;
+
+    for raw in &raw_args[1..] {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((key, _val)) = split_top_level_kwarg(trimmed) {
+            if key == "color" {
+                color_seen = true;
+                if let Some(c) = color_norm {
+                    out_args.push(format!("color=\"{}\"", escape_renpy_string(c)));
+                }
+                continue;
+            }
+            if key == "image" {
+                img_seen = true;
+                if let Some(img) = img_norm {
+                    out_args.push(format!("image=\"{}\"", escape_renpy_string(img)));
+                }
+                continue;
+            }
+        }
+        out_args.push(trimmed.to_string());
+    }
+
+    if !color_seen {
+        if let Some(c) = color_norm {
+            out_args.push(format!("color=\"{}\"", escape_renpy_string(c)));
+        }
+    }
+    if !img_seen {
+        if let Some(img) = img_norm {
+            out_args.push(format!("image=\"{}\"", escape_renpy_string(img)));
+        }
+    }
+
+    Some(format!(
+        "{}Character({}){trailing}",
+        &code[..call_pos],
+        out_args.join(", ")
+    ))
+}
+
+fn update_choice_directive(
+    body: &mut Vec<String>,
+    keyword: &str,
+    orig_val: Option<&str>,
+    new_val: Option<&str>,
+    body_pad: &str,
+) {
+    let orig_norm = orig_val.map(str::trim).filter(|s| !s.is_empty());
+    let new_norm = new_val.map(str::trim).filter(|s| !s.is_empty());
+    if orig_norm == new_norm {
+        return;
+    }
+    let prefix = format!("{keyword} ");
+    let match_idx = body.iter().position(|line| {
+        let kt = strip_inline_comment(line.trim()).trim();
+        if !kt.starts_with(&prefix) {
+            return false;
+        }
+        if keyword == "call" && kt.starts_with("call screen ") {
+            return false;
+        }
+        true
+    });
+
+    if let Some(idx) = match_idx {
+        if let Some(target) = new_norm {
+            let line_pad = leading_ws(&body[idx]).to_string();
+            let line_trailing = extract_trailing_comment(&body[idx]).to_string();
+            body[idx] = format!("{line_pad}{keyword} {target}{line_trailing}");
+        } else {
+            body.remove(idx);
+        }
+    } else if let Some(target) = new_norm {
+        let stmt_indices: Vec<usize> = body
+            .iter()
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let kt = strip_inline_comment(line.trim()).trim();
+                if kt.is_empty() || kt.starts_with('#') {
+                    None
+                } else {
+                    Some(i)
+                }
+            })
+            .collect();
+        if stmt_indices.len() == 1 {
+            let only_idx = stmt_indices[0];
+            if strip_inline_comment(body[only_idx].trim()).trim() == "pass" {
+                let line_pad = leading_ws(&body[only_idx]).to_string();
+                let line_trailing = extract_trailing_comment(&body[only_idx]).to_string();
+                body[only_idx] = format!("{line_pad}{keyword} {target}{line_trailing}");
+                return;
+            }
+        }
+        if let Some(&last_stmt_idx) = stmt_indices.last() {
+            let insert_pad = leading_ws(&body[last_stmt_idx]).to_string();
+            body.insert(last_stmt_idx + 1, format!("{insert_pad}{keyword} {target}"));
+        } else {
+            body.push(format!("{body_pad}{keyword} {target}"));
+        }
+    }
+}
+
+fn patch_menu_block(
+    orig_lines: &[&str],
+    block_start_line: usize,
+    indent: usize,
+    kind: &BlockKind,
+) -> Option<String> {
+    let BlockKind::Menu { choices, .. } = kind else {
+        return None;
+    };
+    if orig_lines.is_empty() {
+        return None;
+    }
+    let header_no_comment = strip_inline_comment(orig_lines[0].trim()).trim();
+    if header_no_comment != "menu:" && !(header_no_comment.starts_with("menu ") && header_no_comment.ends_with(':')) {
+        return None;
+    }
+    let (orig_menu, _) = parse_menu_block(orig_lines, 0, indent);
+    let BlockKind::Menu {
+        choices: orig_choices,
+        ..
+    } = orig_menu.kind
+    else {
+        return None;
+    };
+
+    let choice_pad = orig_choices
+        .first()
+        .and_then(|c| orig_lines.get(c.start_line.saturating_sub(1)))
+        .map(|l| leading_ws(l).to_string())
+        .unwrap_or_else(|| " ".repeat(indent + 4));
+
+    let body_pad = orig_choices
+        .iter()
+        .find_map(|c| {
+            let start = c.start_line;
+            let end = c.end_line.min(orig_lines.len());
+            if start >= end {
+                return None;
+            }
+            orig_lines[start..end].iter().find_map(|l| {
+                let kt = strip_inline_comment(l.trim()).trim();
+                if kt.is_empty() || kt.starts_with('#') {
+                    None
+                } else {
+                    Some(leading_ws(l).to_string())
+                }
+            })
+        })
+        .unwrap_or_else(|| format!("{choice_pad}    "));
+
+    let mut out: Vec<String> = Vec::new();
+    let preamble_end = orig_choices
+        .first()
+        .map(|c| c.start_line.saturating_sub(1).min(orig_lines.len()))
+        .unwrap_or(orig_lines.len());
+    for line in &orig_lines[..preamble_end] {
+        out.push((*line).to_string());
+    }
+
+    let orig_by_abs_start: Vec<(usize, usize, &MenuChoice)> = orig_choices
+        .iter()
+        .enumerate()
+        .map(|(i, c)| (i, block_start_line + c.start_line - 1, c))
+        .collect();
+
+    for ch in choices {
+        if ch.start_line > 0 {
+            if let Some(&(orig_idx, _abs_start, orig)) = orig_by_abs_start
+                .iter()
+                .find(|&&(_, abs_start, _)| abs_start == ch.start_line)
+            {
+                let start_rel = orig.start_line - 1;
+                let end_rel = orig.end_line - 1;
+                let next_start_rel = orig_choices
+                    .get(orig_idx + 1)
+                    .map(|nc| nc.start_line - 1)
+                    .unwrap_or(orig_lines.len());
+                let orig_header = orig_lines[start_rel];
+                if ch.text == orig.text && ch.condition == orig.condition {
+                    out.push(orig_header.to_string());
+                } else {
+                    let h_pad = leading_ws(orig_header);
+                    let h_trailing = extract_trailing_comment(orig_header);
+                    let cond = ch
+                        .condition
+                        .as_deref()
+                        .filter(|v| !v.trim().is_empty())
+                        .map(|c| format!(" if {}", c.trim()))
+                        .unwrap_or_default();
+                    out.push(format!(
+                        "{h_pad}\"{}\"{cond}:{h_trailing}",
+                        escape_renpy_string(&ch.text)
+                    ));
+                }
+
+                let mut body: Vec<String> = orig_lines[(start_rel + 1)..=end_rel]
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .collect();
+                update_choice_directive(
+                    &mut body,
+                    "call",
+                    orig.call_target.as_deref(),
+                    ch.call_target.as_deref(),
+                    &body_pad,
+                );
+                update_choice_directive(
+                    &mut body,
+                    "jump",
+                    orig.jump_target.as_deref(),
+                    ch.jump_target.as_deref(),
+                    &body_pad,
+                );
+                let has_stmt = body.iter().any(|l| {
+                    let kt = strip_inline_comment(l.trim()).trim();
+                    !kt.is_empty() && !kt.starts_with('#')
+                });
+                if !has_stmt {
+                    body.push(format!("{body_pad}pass"));
+                }
+                out.extend(body);
+                for blank in &orig_lines[(end_rel + 1)..next_start_rel] {
+                    out.push((*blank).to_string());
+                }
+                continue;
+            }
+        }
+
+        let cond = ch
+            .condition
+            .as_deref()
+            .filter(|v| !v.trim().is_empty())
+            .map(|c| format!(" if {}", c.trim()))
+            .unwrap_or_default();
+        out.push(format!(
+            "{choice_pad}\"{}\"{cond}:",
+            escape_renpy_string(&ch.text)
+        ));
+        let call_opt = ch.call_target.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        let jump_opt = ch.jump_target.as_deref().map(str::trim).filter(|v| !v.is_empty());
+        if let Some(call_t) = call_opt {
+            out.push(format!("{body_pad}call {call_t}"));
+        }
+        if let Some(jump_t) = jump_opt {
+            out.push(format!("{body_pad}jump {jump_t}"));
+        } else if call_opt.is_none() {
+            out.push(format!("{body_pad}pass"));
+        }
+    }
+
+    Some(out.join("\n"))
+}
+
+fn patch_replace_kind(
+    orig_lines: &[&str],
+    block_start_line: usize,
+    indent: usize,
+    kind: &BlockKind,
+) -> String {
+    if orig_lines.len() == 1 {
+        let orig_line = orig_lines[0];
+        let trailing = extract_trailing_comment(orig_line);
+        let code = &orig_line[..orig_line.len() - trailing.len()];
+        let pad = leading_ws(code);
+        let code_trimmed = code.trim();
+        match kind {
+            BlockKind::Label { name } => {
+                if let Some(rest) = code_trimmed.strip_prefix("label ") {
+                    if code_trimmed.ends_with(':') {
+                        let rest_trim = rest.trim_start();
+                        let name_end = rest_trim
+                            .find(['(', ' ', '\t', ':'])
+                            .unwrap_or(rest_trim.len());
+                        let suffix = &rest_trim[name_end..];
+                        return format!("{pad}label {name}{suffix}{trailing}");
+                    }
+                }
+            }
+            BlockKind::DefineCharacter {
+                display_name,
+                color,
+                image_tag,
+                ..
+            } => {
+                if let Some(patched) = patch_define_character_line(
+                    orig_line,
+                    display_name,
+                    color.as_deref(),
+                    image_tag.as_deref(),
+                ) {
+                    return patched;
+                }
+            }
+            _ => {}
+        }
+        let formatted = format_block(kind, indent);
+        if !formatted.contains('\n') && !trailing.is_empty() {
+            return format!("{formatted}{trailing}");
+        }
+        return formatted;
+    }
+
+    if matches!(kind, BlockKind::Menu { .. }) {
+        if let Some(patched) = patch_menu_block(orig_lines, block_start_line, indent, kind) {
+            return patched;
+        }
+    }
+
+    format_block(kind, indent)
+}
+
 pub fn apply_edit_patch(source: &str, patch: &BlockEditPatch) -> Result<String, String> {
     match patch {
         BlockEditPatch::Replace {
@@ -900,7 +1412,14 @@ pub fn apply_edit_patch(source: &str, patch: &BlockEditPatch) -> Result<String, 
             indent,
             kind,
         } => {
-            let formatted = format_block(kind, *indent);
+            let (lines, _newline, _ewn) = split_lines_preserve(source);
+            if *start_line == 0 || *end_line < *start_line || *end_line > lines.len() {
+                return Err(format!(
+                    "Invalid line range {start_line}..={end_line} for file with {} lines",
+                    lines.len()
+                ));
+            }
+            let formatted = patch_replace_kind(&lines[(*start_line - 1)..*end_line], *start_line, *indent, kind);
             patch_block(source, *start_line, *end_line, &formatted)
         }
         BlockEditPatch::InsertAfter { after_line, text } => Ok(insert_lines_after(source, *after_line, text)),

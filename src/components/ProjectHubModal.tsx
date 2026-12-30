@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
 import * as api from "../lib/api";
+import { confirmAction } from "../lib/confirmDialog";
 import { formatFileSize, slugifyBuildName } from "../lib/projectHelpers";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -123,7 +124,14 @@ export function ProjectHubModal() {
 
   const handleDelete = async (rootPath: string, name: string) => {
     if (busy) return;
-    if (!window.confirm(`‘${name}’ 프로젝트를 내장 보관함에서 완전히 삭제할까요?\n(먼저 ZIP 백업을 권장합니다.)`)) {
+    const okConfirm = await confirmAction({
+      title: "프로젝트 삭제",
+      message: `‘${name}’ 프로젝트를 내장 보관함에서 완전히 삭제할까요?\n(먼저 ZIP 백업을 권장합니다.)`,
+      confirmLabel: "삭제",
+      cancelLabel: "취소",
+      danger: true,
+    });
+    if (!okConfirm) {
       return;
     }
     setError(null);

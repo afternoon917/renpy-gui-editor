@@ -118,6 +118,7 @@ export function useFocusTrap(
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isImeComposing(e)) return;
+      if (document.querySelector("dialog[open]")) return;
       if (activeTrapStack[activeTrapStack.length - 1] !== container) return;
       if (e.key === "Escape" && onEscapeRef.current) {
         if (useUiOverlayStore.getState().contextMenu) return;

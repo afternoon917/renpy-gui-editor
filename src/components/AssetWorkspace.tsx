@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useEditorStore } from "../store/editorStore";
+import { alertNotice } from "../lib/confirmDialog";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import {
   useBench,
@@ -650,7 +651,10 @@ export function AssetWorkspace() {
                       (x) => x.id !== current.id && x.data.kind === data.kind && x.data.path === f.rel_path,
                     )
                   ) {
-                    window.alert("이미 편집 설정이 있는 파일입니다.");
+                    void alertNotice({
+                      title: "원본 연결 불가",
+                      message: "이미 편집 설정이 있는 파일입니다.",
+                    });
                     return;
                   }
                   updateDraft({ ...data, path: f.rel_path, fingerprint: undefined });

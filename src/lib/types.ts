@@ -223,6 +223,7 @@ export interface ScriptFilePayload {
   rel_path: string;
   content: string;
   blocks: ScriptBlock[];
+  encoding_warning?: string | null;
 }
 
 export interface EditorSettings {

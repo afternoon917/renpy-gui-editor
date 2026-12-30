@@ -13,8 +13,9 @@ pub use gui_ops::*;
 pub use model::*;
 pub use parser::{apply_edit_patch, delete_lines, format_block, insert_lines_after, move_block, parse_script, patch_block};
 pub use project::{
-    derive_image_spec, read_text_lossy, resolve_game_dir, resolve_image_asset, sanitize_rel_path,
-    scan_project, strip_windows_verbatim_prefix, unique_dest_path, write_text_atomic,
+    derive_image_spec, read_text_checked, read_text_lossy, resolve_game_dir, resolve_image_asset,
+    sanitize_rel_path, scan_project, strip_windows_verbatim_prefix, unique_dest_path,
+    write_text_atomic, ReadTextResult,
 };
 pub use project_ops::*;
 pub use scene_state::evaluate_scene_state;
@@ -775,6 +776,199 @@ label start:
             options_rpy.contains("define gui.about = _(\"\"\"끝따옴표\\\"\"\"\")"),
             "unexpected options.rpy gui.about: {options_rpy}"
         );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v032_lossless_inspector_patches_and_cp949_detection() {
+        let format_rpy = concat!(
+            "# 서식 보존 시험 원고\n",
+            "define s = Character(\"실비\", color=\"#c8ffc8\", what_prefix=\"「\", what_suffix=\"」\", ctc=\"ctc_blink\")\n",
+            "define e = Character(_(\"Eileen\"), color=\"#ffffff\")\n",
+            "default love = 0\n",
+            "\n",
+            "label start(day=1, route=\"A\"):\n",
+            "    s \"안녕, 오랜만이야.\"  # 톤: 밝게\n",
+            "    menu where_to:\n",
+            "        \"어디로 갈까?\"\n",
+            "\n",
+            "        \"학교로 간다.\":\n",
+            "            # 호감도 이벤트\n",
+            "            $ love += 1\n",
+            "            s \"좋아, 학교로 가자.\"\n",
+            "            jump school\n",
+            "\n",
+            "        \"집으로 간다.\" if love > 0:\n",
+            "            \"우리는 집으로 돌아갔다.\"\n",
+            "            $ day += 1\n",
+            "    return\n",
+            "\n",
+            "label school:\n",
+            "    return\n",
+        );
+        let blocks = parse_script(format_rpy);
+
+        // 1. SAVE-01e: Menu choice text edit preserves menu name, caption, comments, python code, dialogue, and 2nd choice
+        let menu_blk = blocks.iter().find(|b| matches!(b.kind, BlockKind::Menu { .. })).unwrap();
+        let BlockKind::Menu { caption, caption_speaker, choices } = &menu_blk.kind else { unreachable!() };
+        let mut edited_choices = choices.clone();
+        edited_choices[0].text = "학교에 간다.".to_string();
+        let menu_patched = apply_edit_patch(
+            format_rpy,
+            &BlockEditPatch::ReplaceKind {
+                start_line: menu_blk.start_line,
+                end_line: menu_blk.end_line,
+                indent: menu_blk.indent,
+                kind: BlockKind::Menu {
+                    caption: caption.clone(),
+                    caption_speaker: caption_speaker.clone(),
+                    choices: edited_choices,
+                },
+            },
+        )
+        .unwrap();
+        assert!(menu_patched.contains("    menu where_to:\n"));
+        assert!(menu_patched.contains("        \"어디로 갈까?\"\n"));
+        assert!(menu_patched.contains("        \"학교에 간다.\":\n"));
+        assert!(menu_patched.contains("            # 호감도 이벤트\n"));
+        assert!(menu_patched.contains("            $ love += 1\n"));
+        assert!(menu_patched.contains("            s \"좋아, 학교로 가자.\"\n"));
+        assert!(menu_patched.contains("            jump school\n"));
+        assert!(menu_patched.contains("        \"집으로 간다.\" if love > 0:\n"));
+        assert!(menu_patched.contains("            \"우리는 집으로 돌아갔다.\"\n"));
+        assert!(menu_patched.contains("            $ day += 1\n"));
+        let diff_count = format_rpy
+            .lines()
+            .zip(menu_patched.lines())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(diff_count, 1, "expected only 1 changed line for menu edit");
+
+        // 1b. Menu choice jump update + add choice preserves unaffected choices verbatim
+        let mut edited_choices_2 = choices.clone();
+        edited_choices_2[0].jump_target = Some("home".to_string());
+        edited_choices_2.push(MenuChoice {
+            text: "공원으로 간다.".to_string(),
+            condition: None,
+            start_line: 0,
+            end_line: 0,
+            jump_target: Some("park".to_string()),
+            call_target: None,
+        });
+        let menu_patched_2 = apply_edit_patch(
+            format_rpy,
+            &BlockEditPatch::ReplaceKind {
+                start_line: menu_blk.start_line,
+                end_line: menu_blk.end_line,
+                indent: menu_blk.indent,
+                kind: BlockKind::Menu {
+                    caption: caption.clone(),
+                    caption_speaker: caption_speaker.clone(),
+                    choices: edited_choices_2,
+                },
+            },
+        )
+        .unwrap();
+        assert!(menu_patched_2.contains("            $ love += 1\n"));
+        assert!(menu_patched_2.contains("            jump home\n"));
+        assert!(menu_patched_2.contains("        \"공원으로 간다.\":\n"));
+        assert!(menu_patched_2.contains("            jump park\n"));
+
+        // 2. SAVE-01f: Character edit preserves extra kwargs and _() wrapper
+        let char_s = blocks
+            .iter()
+            .find(|b| matches!(&b.kind, BlockKind::DefineCharacter { var_name, .. } if var_name == "s"))
+            .unwrap();
+        let char_s_patched = apply_edit_patch(
+            format_rpy,
+            &BlockEditPatch::ReplaceKind {
+                start_line: char_s.start_line,
+                end_line: char_s.end_line,
+                indent: char_s.indent,
+                kind: BlockKind::DefineCharacter {
+                    var_name: "s".into(),
+                    display_name: "실비아".into(),
+                    color: Some("#c8ffc8".into()),
+                    image_tag: None,
+                },
+            },
+        )
+        .unwrap();
+        assert!(char_s_patched.contains(
+            "define s = Character(\"실비아\", color=\"#c8ffc8\", what_prefix=\"「\", what_suffix=\"」\", ctc=\"ctc_blink\")\n"
+        ));
+
+        let char_e = blocks
+            .iter()
+            .find(|b| matches!(&b.kind, BlockKind::DefineCharacter { var_name, .. } if var_name == "e"))
+            .unwrap();
+        let char_e_patched = apply_edit_patch(
+            format_rpy,
+            &BlockEditPatch::ReplaceKind {
+                start_line: char_e.start_line,
+                end_line: char_e.end_line,
+                indent: char_e.indent,
+                kind: BlockKind::DefineCharacter {
+                    var_name: "e".into(),
+                    display_name: "Eileen2".into(),
+                    color: Some("#112233".into()),
+                    image_tag: None,
+                },
+            },
+        )
+        .unwrap();
+        assert!(char_e_patched.contains("define e = Character(_(\"Eileen2\"), color=\"#112233\")\n"));
+
+        // 3. SAVE-01g: Label rename preserves parameters; dialogue edit preserves trailing comment
+        let lbl = blocks
+            .iter()
+            .find(|b| matches!(&b.kind, BlockKind::Label { name } if name == "start"))
+            .unwrap();
+        let lbl_patched = apply_edit_patch(
+            format_rpy,
+            &BlockEditPatch::ReplaceKind {
+                start_line: lbl.start_line,
+                end_line: lbl.end_line,
+                indent: lbl.indent,
+                kind: BlockKind::Label { name: "begin".into() },
+            },
+        )
+        .unwrap();
+        assert!(lbl_patched.contains("label begin(day=1, route=\"A\"):\n"));
+
+        let dlg = blocks.iter().find(|b| matches!(b.kind, BlockKind::Dialogue { .. })).unwrap();
+        let dlg_patched = apply_edit_patch(
+            format_rpy,
+            &BlockEditPatch::ReplaceKind {
+                start_line: dlg.start_line,
+                end_line: dlg.end_line,
+                indent: dlg.indent,
+                kind: BlockKind::Dialogue {
+                    speaker: Some("s".into()),
+                    attrs: vec![],
+                    text: "안녕, 반가워.".into(),
+                    transition: None,
+                },
+            },
+        )
+        .unwrap();
+        assert!(dlg_patched.contains("    s \"안녕, 반가워.\"  # 톤: 밝게\n"));
+
+        // 4. F-08: read_text_checked flags raw CP949 bytes and clears UTF-8 + BOM
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("renpy_studio_v032_{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let cp949_path = dir.join("cp949.rpy");
+        fs::write(&cp949_path, b"s \"\xbe\xc8\xb3\xe7\"\n").unwrap();
+        let cp949_res = read_text_checked(&cp949_path).unwrap();
+        assert!(cp949_res.had_invalid_utf8);
+
+        let bom_path = dir.join("bom.rpy");
+        fs::write(&bom_path, "\u{feff}label start:\n    \"안녕\"\n").unwrap();
+        let bom_res = read_text_checked(&bom_path).unwrap();
+        assert!(!bom_res.had_invalid_utf8);
+        assert_eq!(bom_res.content, "label start:\n    \"안녕\"\n");
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -104,13 +104,29 @@ pub fn derive_image_spec(rel_path: &str) -> (String, String, Vec<String>) {
     (spec, tag, attrs)
 }
 
-pub fn read_text_lossy(path: &Path) -> Result<String, String> {
+#[derive(Debug, Clone)]
+pub struct ReadTextResult {
+    pub content: String,
+    pub had_invalid_utf8: bool,
+}
+
+pub fn read_text_checked(path: &Path) -> Result<ReadTextResult, String> {
     let bytes = fs::read(path)
         .map_err(|e| format!("파일을 읽을 수 없습니다 ({}): {e}", path.display()))?;
-    let raw = String::from_utf8(bytes)
-        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    let (raw, had_invalid_utf8) = match String::from_utf8(bytes) {
+        Ok(s) => (s, false),
+        Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
+    };
     // Strip UTF-8 BOM if present
-    Ok(raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string())
+    let content = raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string();
+    Ok(ReadTextResult {
+        content,
+        had_invalid_utf8,
+    })
+}
+
+pub fn read_text_lossy(path: &Path) -> Result<String, String> {
+    read_text_checked(path).map(|r| r.content)
 }
 
 pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {

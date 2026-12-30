@@ -5,11 +5,14 @@ import "./styles/themes.css";
 import { applyUiTheme } from "./lib/themeEngine";
 import { loadSavedThemeId } from "./lib/themes";
 import { App } from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 
 applyUiTheme(loadSavedThemeId());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

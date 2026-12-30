@@ -2,6 +2,7 @@ import {createPortal} from "react-dom";
 import {useBench} from "../store/workbench";
 import { useEffect,useMemo, useRef, useState } from "react";
 import { downloadBlobOrSave, isTauri } from "../lib/api";
+import { confirmAction } from "../lib/confirmDialog";
 import {
   BORDER_STYLE_OPTIONS,
   cloneGuiSpec,
@@ -359,7 +360,14 @@ export function GuiDesignerView({tools,inspectOpen,setInspectOpen}:{tools:HTMLDi
   };
 
   const handleRestore = async () => {
-    if (!window.confirm("적용 전의 코드와 이미지로 복원할까요? 저장한 시안은 유지됩니다.")) return;
+    const ok = await confirmAction({
+      title: "원본 복원",
+      message: "적용 전의 코드와 이미지로 복원할까요? 저장한 시안은 유지됩니다.",
+      confirmLabel: "복원",
+      cancelLabel: "취소",
+      danger: true,
+    });
+    if (!ok) return;
     await restoreGuiBackup();
   };
 

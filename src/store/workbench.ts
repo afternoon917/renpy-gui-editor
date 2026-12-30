@@ -11,6 +11,7 @@ import {
   type DraftData,
   type MediaKind,
 } from "../lib/drafts";
+import { confirmAction, confirmUnsaved } from "../lib/confirmDialog";
 import { getGuiPreset, parseGuiCss, serializeGuiCss } from "../lib/guiDesign";
 import type { GuiThemeSpec } from "../lib/types";
 
@@ -185,10 +186,17 @@ export async function initBench(root: string, spec: GuiThemeSpec, applied: Recor
           const d = parseDraft(raw);
           if (i === 2) {
             const old = docs.find((x) => x.id === d.id);
-            if (
-              (!old || old.updated < d.updated) &&
-              window.confirm("저장하지 않은 ‘" + d.name + "’ 작업을 복구할까요?")
-            ) {
+            let shouldRecover = false;
+            if (!old || old.updated < d.updated) {
+              shouldRecover = await confirmAction({
+                title: "작업 복구",
+                message: "저장하지 않은 ‘" + d.name + "’ 작업을 복구할까요?",
+                confirmLabel: "복구",
+                cancelLabel: "건너뛰기",
+              });
+              if (token !== loadToken || editor.getState().projectIndex?.root_path !== root) return;
+            }
+            if (shouldRecover) {
               const duplicate = old && d.data.kind === "gui";
               const restored = {
                 ...d,
@@ -281,8 +289,16 @@ export async function leaveDraft() {
   const { root, busy, dirty, current } = get();
   if (busy) return false;
   if (!dirty || !current) return true;
-  if (window.confirm("‘" + current.name + "’ 변경 사항을 저장하고 이동할까요?")) return saveDraft();
-  if (!window.confirm("저장하지 않은 변경 사항을 버릴까요?")) return false;
+  const choice = await confirmUnsaved({
+    title: "저장하지 않은 시안",
+    message: "‘" + current.name + "’ 변경 사항을 저장하고 이동할까요?",
+    saveLabel: "저장",
+    discardLabel: "버리기",
+    cancelLabel: "취소",
+  });
+  if (choice === "cancel") return false;
+  if (root !== get().root || get().current?.id !== current.id) return false;
+  if (choice === "save") return saveDraft();
   clearTimeout(timer);
   set({ busy: true, dirty: false });
   try {
@@ -344,10 +360,17 @@ export async function deleteDraft() {
   if (
     !current ||
     get().busy ||
-    (current.data.kind === "gui" && docs.filter((d) => d.data.kind === "gui").length < 2) ||
-    !window.confirm("‘" + current.name + "’ 작업본을 삭제할까요? 게임 파일은 유지됩니다.")
+    (current.data.kind === "gui" && docs.filter((d) => d.data.kind === "gui").length < 2)
   )
     return;
+  const ok = await confirmAction({
+    title: "작업본 삭제",
+    message: "‘" + current.name + "’ 작업본을 삭제할까요? 게임 파일은 유지됩니다.",
+    confirmLabel: "삭제",
+    cancelLabel: "취소",
+    danger: true,
+  });
+  if (!ok || root !== get().root || get().current?.id !== current.id) return;
   clearTimeout(timer);
   set({ busy: true, error: "" });
   try {

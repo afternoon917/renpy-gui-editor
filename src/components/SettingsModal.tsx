@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, useFocusTrap } from "../lib/a11y";
 import { checkEngine } from "../lib/api";
+import { confirmAction } from "../lib/confirmDialog";
 import type { DockNode } from "../lib/dockLayout";
 import { BUILTIN_PRESETS } from "../lib/dockPresets";
 import {
@@ -450,7 +451,15 @@ export function SettingsModal() {
                               title="삭제"
                               className="win98-btn-compact !min-h-[20px] !px-1.5 text-[10px]"
                               onClick={() => {
-                                if (window.confirm(`‘${cp.name}’ 배치를 삭제할까요?`)) deleteCustomPreset(cp.id);
+                                void confirmAction({
+                                  title: "배치 삭제",
+                                  message: `‘${cp.name}’ 배치를 삭제할까요?`,
+                                  confirmLabel: "삭제",
+                                  cancelLabel: "취소",
+                                  danger: true,
+                                }).then((ok) => {
+                                  if (ok) deleteCustomPreset(cp.id);
+                                });
                               }}
                             >
                               <SilkIcon name="delete" size={11} />
@@ -469,7 +478,14 @@ export function SettingsModal() {
                   className="win98-btn-compact"
                   title="기본 스튜디오 배치로 초기화"
                   onClick={() => {
-                    if (window.confirm("기본 화면 배치로 초기화할까요?")) resetLayout();
+                    void confirmAction({
+                      title: "기본 레이아웃 복원",
+                      message: "기본 화면 배치로 초기화할까요?",
+                      confirmLabel: "초기화",
+                      cancelLabel: "취소",
+                    }).then((ok) => {
+                      if (ok) resetLayout();
+                    });
                   }}
                 >
                   <SilkIcon name="arrow_refresh" size={12} /> 기본 레이아웃 복원

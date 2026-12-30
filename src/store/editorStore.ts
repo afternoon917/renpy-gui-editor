@@ -1,6 +1,7 @@
 import {clearCurrentRecovery,initBench,leaveDraft,remapMovedAssetDraft,saveDraft,syncGui,useBench} from "./workbench";
 import { create } from "zustand";
 import * as api from "../lib/api";
+import { confirmUnsaved } from "../lib/confirmDialog";
 import { applyUiTheme } from "../lib/themeEngine";
 import {
   getThemeFamilyId,
@@ -100,6 +101,7 @@ interface EditorState {
   content: string;
   savedContent: string;
   blocks: ScriptBlock[];
+  encodingWarning: string | null;
   dirty: boolean;
   undoStack: HistoryEntry[];
   redoStack: HistoryEntry[];
@@ -168,6 +170,7 @@ interface EditorState {
     next: { display_name: string; color: string | null; image_tag: string | null },
   ) => Promise<boolean>;
   setContentFromEditor: (next: string, meta?: CodeEditMeta) => void;
+  markCompositionEnd: () => void;
   applyEdit: (patch: BlockEditPatch, focusLine?: number) => Promise<boolean>;
   saveWorkspace: () => Promise<void>;
   exportDesign: () => Promise<void>;
@@ -256,13 +259,17 @@ let lastGuiCssEditAt = 0;
 interface EditBurstState {
   at: number;
   kind: "type" | "delete" | "other";
+  from: number;
   endPos: number;
   line: number;
   composing: boolean;
+  inCompositionSession: boolean;
+  compositionEndedAt: number | null;
   hasMeta: boolean;
 }
 let lastEditBurst: EditBurstState | null = null;
 const UNDO_COALESCE_MS = 500;
+const IME_SESSION_COALESCE_MS = 5000;
 
 function cancelEditorTimers() {
   if (parseTimer !== null) {
@@ -281,9 +288,9 @@ function resetEditBurst() {
   lastEditBurst = null;
 }
 
-function firstDiffLine(a: string, b: string): { line: number; singleLineOnly: boolean } {
-  const aLines = a.split("\n");
-  const bLines = b.split("\n");
+export function firstDiffLine(a: string, b: string): { line: number; singleLineOnly: boolean } {
+  const aLines = a.split(/\r\n|\r|\n/);
+  const bLines = b.split(/\r\n|\r|\n/);
   if (aLines.length !== bLines.length) return { line: -1, singleLineOnly: false };
   let diffIdx = -1;
   for (let i = 0; i < aLines.length; i++) {
@@ -295,8 +302,8 @@ function firstDiffLine(a: string, b: string): { line: number; singleLineOnly: bo
   return { line: diffIdx, singleLineOnly: diffIdx >= 1 };
 }
 
-function lineColToOffset(text: string, line: number, col: number): number {
-  const lines = text.split("\n");
+export function lineColToOffset(text: string, line: number, col: number): number {
+  const lines = text.split(/\r\n|\r|\n/);
   const safeLine = Math.max(1, Math.min(line, lines.length));
   let offset = 0;
   for (let i = 0; i < safeLine - 1; i++) {
@@ -313,6 +320,7 @@ function projectResetFields(idx: ProjectIndex, statusMessage: string): Partial<E
     content: "",
     savedContent: "",
     blocks: [],
+    encodingWarning: null,
     undoStack: [],
     redoStack: [],
     allScriptContents: {},
@@ -336,6 +344,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   content: "",
   savedContent: "",
   blocks: [],
+  encodingWarning: null,
   dirty: false,
   undoStack: [],
   redoStack: [],
@@ -463,7 +472,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   openProjectPath: async (path: string) => {
-    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 프로젝트를 열까요?")) return false;
+    if (get().dirty) {
+      const choice = await confirmUnsaved({
+        title: "저장하지 않은 스크립트",
+        message: `‘${get().activeFile ?? "스크립트"}’의 변경 사항을 저장하고 다른 프로젝트를 열까요?`,
+        saveLabel: "저장 후 계속",
+        discardLabel: "버리기",
+        cancelLabel: "취소",
+      });
+      if (choice === "cancel") return false;
+      if (choice === "save" && !(await get().saveActiveFile())) return false;
+    }
     if (!await leaveDraft()) return false;
     const seq = ++projectLoadSeq;
     cancelEditorTimers();
@@ -492,7 +511,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   openSample: async (force = false) => {
-    if (!force && get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 예제를 열까요?")) return false;
+    if (!force && get().dirty) {
+      const choice = await confirmUnsaved({
+        title: "저장하지 않은 스크립트",
+        message: `‘${get().activeFile ?? "스크립트"}’의 변경 사항을 저장하고 예제를 열까요?`,
+        saveLabel: "저장 후 계속",
+        discardLabel: "버리기",
+        cancelLabel: "취소",
+      });
+      if (choice === "cancel") return false;
+      if (choice === "save" && !(await get().saveActiveFile())) return false;
+    }
     if (!force && !await leaveDraft()) return false;
     const seq = ++projectLoadSeq;
     cancelEditorTimers();
@@ -518,6 +547,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           content: file.content,
           savedContent: file.content,
           blocks: file.blocks,
+          encodingWarning: file.encoding_warning ?? null,
           allScriptContents: { ...s.allScriptContents, [file.rel_path]: file.content },
           dirty: false,
           undoStack: [],
@@ -552,19 +582,39 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (jumpLine) get().setCursorPos(jumpLine, 1, false);
       return true;
     }
-    if (!force && get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 다른 파일을 열까요?")) {
-      return false;
+    let savedBeforeOpen = false;
+    if (!force && get().dirty) {
+      const choice = await confirmUnsaved({
+        title: "저장하지 않은 스크립트",
+        message: `‘${get().activeFile ?? "스크립트"}’의 변경 사항을 저장하고 ‘${relPath}’ 파일을 열까요?`,
+        saveLabel: "저장 후 계속",
+        discardLabel: "버리기",
+        cancelLabel: "취소",
+      });
+      if (choice === "cancel") return false;
+      if (choice === "save") {
+        if (!(await get().saveActiveFile())) return false;
+        savedBeforeOpen = true;
+      }
     }
     const seq = ++openFileSeq;
     const root = idx.root_path;
     const prevActive = get().activeFile;
     const prevSaved = get().savedContent;
-    const wasDirty = get().dirty;
+    const wasDirty = savedBeforeOpen ? false : get().dirty;
     try {
       const file = await api.readScriptFile(root, relPath);
       if (seq !== openFileSeq || get().projectIndex?.root_path !== root) return false;
-      if (!force && !wasDirty && get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 다른 파일을 열까요?")) {
-        return false;
+      if (!force && !wasDirty && get().dirty) {
+        const choice = await confirmUnsaved({
+          title: "저장하지 않은 스크립트",
+          message: `‘${get().activeFile ?? "스크립트"}’의 변경 사항을 저장하고 ‘${relPath}’ 파일을 열까요?`,
+          saveLabel: "저장 후 계속",
+          discardLabel: "버리기",
+          cancelLabel: "취소",
+        });
+        if (choice === "cancel") return false;
+        if (choice === "save" && !(await get().saveActiveFile())) return false;
       }
       cancelEditorTimers();
       resetEditBurst();
@@ -580,6 +630,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           content: file.content,
           savedContent: file.content,
           blocks: file.blocks,
+          encodingWarning: file.encoding_warning ?? null,
           allScriptContents: nextContents,
           dirty: false,
           undoStack: [],
@@ -591,6 +642,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           jumpRequest: { line: targetLine, token: (s.jumpRequest?.token ?? 0) + 1 },
           activeWorkspace: "editor",
           autoPlaying: false,
+          ...(file.encoding_warning ? { statusMessage: "읽기 전용 (비-UTF-8 인코딩 감지)" } : {}),
         };
       });
       await get().refreshScene();
@@ -605,8 +657,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   createNewProject: async (options: NewProjectOptions, useSdkGenerateGui: boolean) => {
-    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 새 프로젝트를 생성할까요?")) {
-      return false;
+    if (get().dirty) {
+      const choice = await confirmUnsaved({
+        title: "저장하지 않은 스크립트",
+        message: `‘${get().activeFile ?? "스크립트"}’의 변경 사항을 저장하고 새 프로젝트를 생성할까요?`,
+        saveLabel: "저장 후 계속",
+        discardLabel: "버리기",
+        cancelLabel: "취소",
+      });
+      if (choice === "cancel") return false;
+      if (choice === "save" && !(await get().saveActiveFile())) return false;
     }
     if (!await leaveDraft()) return false;
     const seq = ++projectLoadSeq;
@@ -647,8 +707,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   importProjectZip: async (file: File) => {
-    if (get().dirty && !window.confirm("저장하지 않은 변경 사항을 버리고 ZIP 프로젝트를 가져올까요?")) {
-      return false;
+    if (get().dirty) {
+      const choice = await confirmUnsaved({
+        title: "저장하지 않은 스크립트",
+        message: `‘${get().activeFile ?? "스크립트"}’의 변경 사항을 저장하고 ZIP 프로젝트를 가져올까요?`,
+        saveLabel: "저장 후 계속",
+        discardLabel: "버리기",
+        cancelLabel: "취소",
+      });
+      if (choice === "cancel") return false;
+      if (choice === "save" && !(await get().saveActiveFile())) return false;
     }
     if (!await leaveDraft()) return false;
     const seq = ++projectLoadSeq;
@@ -706,8 +774,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   createNewScript: async (relPath: string, initialContent: string) => {
     const idx = get().projectIndex;
     if (!idx) return false;
-    if (get().dirty && !window.confirm("저장하지 않은 스크립트 변경 사항을 버리고 새 파일을 생성할까요?")) {
-      return false;
+    if (get().dirty) {
+      const choice = await confirmUnsaved({
+        title: "저장하지 않은 스크립트",
+        message: `‘${get().activeFile ?? "스크립트"}’의 변경 사항을 저장하고 새 파일을 생성할까요?`,
+        saveLabel: "저장 후 계속",
+        discardLabel: "버리기",
+        cancelLabel: "취소",
+      });
+      if (choice === "cancel") return false;
+      if (choice === "save" && !(await get().saveActiveFile())) return false;
     }
     try {
       const created = await api.createScriptFile(idx.root_path, relPath, initialContent);
@@ -844,6 +920,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       } else {
         const filePayload = await api.readScriptFile(projectIndex.root_path, orig.file);
         if (get().projectIndex?.root_path !== projectIndex.root_path) return false;
+        if (filePayload.encoding_warning) {
+          set({ statusMessage: `수정 불가 (읽기 전용): ${orig.file} — 비-UTF-8 인코딩` });
+          return false;
+        }
         const liveBlock = filePayload.blocks.find(
           (b) => b.kind.type === "define_character" && b.kind.var_name === orig.var_name,
         );
@@ -884,15 +964,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     }
   },
 
+  markCompositionEnd: () => {
+    if (lastEditBurst) {
+      lastEditBurst.inCompositionSession = false;
+      lastEditBurst.compositionEndedAt = Date.now();
+    }
+  },
+
   setContentFromEditor: (next: string, meta?: CodeEditMeta) => {
+    if (get().encodingWarning) {
+      set({ statusMessage: "읽기 전용: 비-UTF-8 인코딩 파일은 수정할 수 없습니다." });
+      return;
+    }
     const prev = get().content;
     const active = get().activeFile;
     if (next === prev) return;
     const now = Date.now();
     const lineDelta = Math.abs(next.length - prev.length);
-    const newlineChanged =
-      next.includes("\n") !== prev.includes("\n") ||
-      next.split("\n").length !== prev.split("\n").length;
+    const prevLineCount = prev.split(/\r\n|\r|\n/).length;
+    const nextLineCount = next.split(/\r\n|\r|\n/).length;
+    const newlineChanged = prevLineCount !== nextLineCount;
     const diff = firstDiffLine(prev, next);
     const curLine = get().cursorLine;
     const curCol = get().cursorCol;
@@ -907,37 +998,48 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const hasHistory = get().undoStack.length > 0;
     const burst = lastEditBurst;
+    const sameLine = Boolean(burst && diff.singleLineOnly && burst.line === diff.line);
     let coalesce = false;
     if (hasHistory && burst) {
-      if (
-        (meta?.composing === true && burst.composing) ||
-        (meta &&
+      if (meta && burst.hasMeta && !newlineChanged && sameLine) {
+        const withinSyllableSpan = meta.from >= burst.from && meta.from <= burst.endPos;
+        const isCommitAfterEnd =
           !meta.composing &&
-          burst.composing &&
-          meta.kind === "type" &&
-          now - burst.at < UNDO_COALESCE_MS &&
-          Math.abs(meta.from - burst.endPos) <= 2)
-      ) {
-        coalesce = true;
-      } else if (meta) {
-        const isSingleKind =
-          (meta.kind === "type" || meta.kind === "delete") &&
-          !(meta.deletedLen > 0 && meta.insertedLen > 0);
-        const contiguous =
-          meta.kind === "type"
-            ? meta.from === burst.endPos
-            : meta.to === burst.endPos || meta.from === burst.endPos;
-        coalesce =
-          isSingleKind &&
-          burst.hasMeta &&
-          burst.kind === meta.kind &&
-          !burst.composing &&
-          !meta.composing &&
-          now - burst.at < UNDO_COALESCE_MS &&
-          !newlineChanged &&
-          lineDelta <= 12 &&
-          contiguous;
-      } else {
+          burst.compositionEndedAt !== null &&
+          now - burst.compositionEndedAt < 120 &&
+          meta.deletedLen > 0 &&
+          meta.insertedLen > 0 &&
+          withinSyllableSpan;
+        if (
+          (burst.inCompositionSession && withinSyllableSpan && now - burst.at < IME_SESSION_COALESCE_MS) ||
+          isCommitAfterEnd
+        ) {
+          coalesce = true;
+        } else if (
+          meta.composing &&
+          !burst.inCompositionSession &&
+          burst.kind === "type" &&
+          meta.deletedLen === 0 &&
+          meta.from === burst.endPos &&
+          now - burst.at < UNDO_COALESCE_MS
+        ) {
+          coalesce = true;
+        } else if (!meta.composing && !burst.inCompositionSession) {
+          const isSingleKind =
+            (meta.kind === "type" || meta.kind === "delete") &&
+            !(meta.deletedLen > 0 && meta.insertedLen > 0);
+          const contiguous =
+            meta.kind === "type"
+              ? meta.from === burst.endPos
+              : meta.to === burst.endPos || meta.from === burst.endPos;
+          coalesce =
+            isSingleKind &&
+            burst.kind === meta.kind &&
+            now - burst.at < UNDO_COALESCE_MS &&
+            lineDelta <= 12 &&
+            contiguous;
+        }
+      } else if (!meta) {
         coalesce =
           diff.singleLineOnly &&
           !burst.hasMeta &&
@@ -950,10 +1052,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     lastEditBurst = {
       at: now,
-      kind: meta?.kind ?? "other",
+      kind: meta?.composing ? "type" : (meta?.kind ?? "other"),
+      from: meta ? meta.from : 0,
       endPos: meta ? meta.from + meta.insertedLen : 0,
       line: diff.singleLineOnly ? diff.line : curLine,
       composing: Boolean(meta?.composing),
+      inCompositionSession: Boolean(meta?.composing),
+      compositionEndedAt: null,
       hasMeta: Boolean(meta),
     };
 
@@ -994,8 +1099,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   applyEdit: async (patch: BlockEditPatch, focusLine?: number) => {
-    const { projectIndex, activeFile, content } = get();
+    const { projectIndex, activeFile, content, encodingWarning } = get();
     if (!projectIndex || !activeFile) return false;
+    if (encodingWarning) {
+      const msg = "읽기 전용: 비-UTF-8 인코딩 파일은 수정할 수 없습니다.";
+      set({ statusMessage: msg });
+      useUiOverlayStore.getState().announce(msg);
+      return false;
+    }
     try {
       const updated = await api.applyBlockEdit(activeFile, content, patch);
       if (get().content !== content || get().activeFile !== activeFile || get().projectIndex?.root_path !== projectIndex.root_path) return false;
@@ -1062,6 +1173,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   saveActiveFile: async () => {
+    if (get().encodingWarning) {
+      const msg = "읽기 전용: 비-UTF-8 인코딩 파일은 저장이 잠겨 있습니다. UTF-8로 변환 후 다시 열어 주세요.";
+      set({ statusMessage: msg });
+      useUiOverlayStore.getState().announce(msg);
+      return false;
+    }
     if (activeSavePromise) {
       saveQueued = true;
       return activeSavePromise;

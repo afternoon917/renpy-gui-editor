@@ -15,7 +15,7 @@ use renpy_editor_core::{
     import_project_zip_bytes, list_managed_projects as core_list_managed_projects,
     move_asset_file_in_project, parse_script,
     read_project_build_config as core_read_build_config,
-    read_project_gui_design as core_read_gui_design, read_text_lossy, resolve_game_dir,
+    read_project_gui_design as core_read_gui_design, read_text_checked, resolve_game_dir,
     restore_project_gui_backup as core_restore_gui_backup, sanitize_rel_path,
     scaffold_new_project, scan_project, strip_windows_verbatim_prefix, unique_dest_path,
     update_project_build_config as core_update_build_config, write_text_atomic,
@@ -43,6 +43,8 @@ struct ScriptFilePayload {
     rel_path: String,
     content: String,
     blocks: Vec<ScriptBlock>,
+    #[serde(default)]
+    encoding_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -301,16 +303,24 @@ fn resolve_safe_script_path(game_dir: &Path, rel_path: &str) -> Result<(String, 
     Ok((clean_rel, full))
 }
 
+const NON_UTF8_WARNING: &str = "UTF-8이 아닌 인코딩(예: CP949/EUC-KR) 바이트가 포함되어 읽기 전용으로 열었습니다. 원본 손상을 막기 위해 저장이 잠겨 있습니다. 외부 편집기에서 UTF-8로 변환한 뒤 다시 열어 주세요.";
+
 #[tauri::command]
 fn read_script_file(project_root: String, rel_path: String) -> Result<ScriptFilePayload, String> {
     let (_root, game_dir) = resolve_game_dir(Path::new(&project_root))?;
     let (clean_rel, full) = resolve_safe_script_path(&game_dir, &rel_path)?;
-    let content = read_text_lossy(&full)?;
-    let blocks = parse_script(&content);
+    let res = read_text_checked(&full)?;
+    let blocks = parse_script(&res.content);
+    let encoding_warning = if res.had_invalid_utf8 {
+        Some(NON_UTF8_WARNING.to_string())
+    } else {
+        None
+    };
     Ok(ScriptFilePayload {
         rel_path: clean_rel,
-        content,
+        content: res.content,
         blocks,
+        encoding_warning,
     })
 }
 
@@ -322,12 +332,20 @@ fn save_script_file(
 ) -> Result<ScriptFilePayload, String> {
     let (_root, game_dir) = resolve_game_dir(Path::new(&project_root))?;
     let (clean_rel, full) = resolve_safe_script_path(&game_dir, &rel_path)?;
+    if full.exists() && content.contains('\u{FFFD}') {
+        if let Ok(bytes) = fs::read(&full) {
+            if std::str::from_utf8(&bytes).is_err() {
+                return Err("UTF-8이 아닌 원본 파일을 깨진 문자(\u{FFFD})가 포함된 상태로 덮어쓸 수 없습니다. 먼저 원본 파일을 UTF-8로 변환해 주세요.".to_string());
+            }
+        }
+    }
     write_text_atomic(&full, &content)?;
     let blocks = parse_script(&content);
     Ok(ScriptFilePayload {
         rel_path: clean_rel,
         content,
         blocks,
+        encoding_warning: None,
     })
 }
 
@@ -364,6 +382,7 @@ fn create_script_file(
         rel_path: sanitized,
         content,
         blocks,
+        encoding_warning: None,
     })
 }
 
@@ -492,6 +511,7 @@ fn apply_block_edit(
         rel_path,
         content: updated,
         blocks,
+        encoding_warning: None,
     })
 }
 

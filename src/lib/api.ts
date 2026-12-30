@@ -117,6 +117,9 @@ export function triggerBlobDownload(blob: Blob, fileName: string): void {
 
 // Browser preview in-memory virtual FS backed by public/sample-project/
 const browserFiles = new Map<string, string>();
+const browserEncodingWarnings = new Map<string, string>();
+const NON_UTF8_WARNING =
+  "UTF-8이 아닌 인코딩(예: CP949/EUC-KR) 바이트가 포함되어 읽기 전용으로 열었습니다. 원본 손상을 막기 위해 저장이 잠겨 있습니다. 외부 편집기에서 UTF-8로 변환한 뒤 다시 열어 주세요.";
 let browserIndex: ProjectIndex | null = null;
 const SETTINGS_KEY = "renpy-studio-settings-v1";
 
@@ -218,9 +221,22 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
   const manifest: { name: string; scripts: string[]; images: string[]; audio: string[] } = await manifestRes.json();
 
   browserFiles.clear();
+  browserEncodingWarnings.clear();
+  const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+  const lossyUtf8 = new TextDecoder("utf-8");
   for (const rel of manifest.scripts) {
     const res = await fetch(`/sample-project/game/${rel}`);
-    const text = res.ok ? await res.text() : "";
+    let text = "";
+    if (res.ok) {
+      const buf = await res.arrayBuffer();
+      try {
+        text = strictUtf8.decode(buf);
+      } catch {
+        text = lossyUtf8.decode(buf);
+        browserEncodingWarnings.set(rel, NON_UTF8_WARNING);
+      }
+      if (text.startsWith("\uFEFF")) text = text.slice(1);
+    }
     browserFiles.set(rel, text);
   }
 
@@ -298,14 +314,23 @@ export async function openSampleProject(): Promise<ProjectIndex> {
 export async function readScriptFile(projectRoot: string, relPath: string): Promise<ScriptFilePayload> {
   if (isTauri()) return invoke<ScriptFilePayload>("read_script_file", { projectRoot, relPath });
   const content = browserFiles.get(relPath) ?? "";
-  return { rel_path: relPath, content, blocks: parseScript(content) };
+  return {
+    rel_path: relPath,
+    content,
+    blocks: parseScript(content),
+    encoding_warning: browserEncodingWarnings.get(relPath) ?? null,
+  };
 }
 
 export async function saveScriptFile(projectRoot: string, relPath: string, content: string): Promise<ScriptFilePayload> {
   if (isTauri()) return invoke<ScriptFilePayload>("save_script_file", { projectRoot, relPath, content });
+  if (browserEncodingWarnings.has(relPath) && content.includes("\uFFFD")) {
+    throw new Error("UTF-8이 아닌 원본 파일을 깨진 문자(\uFFFD)가 포함된 상태로 덮어쓸 수 없습니다. 먼저 원본 파일을 UTF-8로 변환해 주세요.");
+  }
+  browserEncodingWarnings.delete(relPath);
   browserFiles.set(relPath, content);
   refreshBrowserIndex();
-  return { rel_path: relPath, content, blocks: parseScript(content) };
+  return { rel_path: relPath, content, blocks: parseScript(content), encoding_warning: null };
 }
 
 export async function createScriptFile(projectRoot: string, relPath: string, content: string): Promise<ScriptFilePayload> {
@@ -315,9 +340,10 @@ export async function createScriptFile(projectRoot: string, relPath: string, con
   if (browserFiles.has(normalized)) {
     throw new Error(`이미 존재하는 파일입니다: ${normalized}`);
   }
+  browserEncodingWarnings.delete(normalized);
   browserFiles.set(normalized, content);
   refreshBrowserIndex();
-  return { rel_path: normalized, content, blocks: parseScript(content) };
+  return { rel_path: normalized, content, blocks: parseScript(content), encoding_warning: null };
 }
 
 export async function importAssetFiles(
