@@ -4,11 +4,13 @@ on:
   push:
     branches:
       - main
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# PR에서는 테스트까지만 실행합니다. 패키징·서명 단계는 건너뛰므로 시크릿이 필요 없습니다.
 jobs:
   android-arm64-build:
     runs-on: ubuntu-latest
@@ -28,6 +30,7 @@ jobs:
           cache: "pnpm"
 
       - name: Set up Java 21 (Temurin)
+        if: github.event_name != 'pull_request'
         uses: actions/setup-java@v6
         with:
           distribution: "temurin"
@@ -45,6 +48,7 @@ jobs:
           shared-key: "android-arm64"
 
       - name: Cache Gradle packages
+        if: github.event_name != 'pull_request'
         uses: actions/cache@v6
         with:
           path: |
@@ -55,10 +59,10 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Install frontend dependencies
-        run: pnpm install --no-frozen-lockfile --dangerously-allow-all-builds
+        run: pnpm install --frozen-lockfile
 
       - name: Run Rust core unit tests
-        run: cargo test -p renpy-editor-core
+        run: cargo test -p renpy-editor-core --locked
 
       - name: Type-check, test, and build frontend
         run: |
@@ -67,6 +71,7 @@ jobs:
           pnpm build
 
       - name: Configure Android SDK and NDK
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -96,11 +101,13 @@ jobs:
           ls -la "$SDK_DIR/platforms" || true
 
       - name: Initialize Tauri Android project
+        if: github.event_name != 'pull_request'
         run: |
           pnpm exec tauri android init --ci --skip-targets-install
           pnpm exec tauri icon src-tauri/icons/icon.png
 
       - name: Patch AndroidManifest.xml for soft keyboard resizing
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           python3 - <<'PY'
@@ -136,6 +143,7 @@ jobs:
           PY
 
       - name: Ensure matching Android platform and build-tools
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           GRADLE_FILE="src-tauri/gen/android/app/build.gradle.kts"
@@ -166,9 +174,12 @@ jobs:
           echo "Added build-tools to PATH: $BT_DIR"
 
       - name: Build Android ARM64 APK
+        if: github.event_name != 'pull_request'
         run: pnpm exec tauri android build --apk --target aarch64 --ci
 
       - name: Align, sign, and stage APK
+        id: sign
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -190,7 +201,14 @@ jobs:
 
           mkdir -p dist/android-pkg
           ALIGNED="/tmp/renpy-studio-aligned.apk"
+          ARTIFACT_NAME="renpy-gui-editor-android-arm64"
           OUT_APK="dist/android-pkg/RenPy-Studio-android-arm64.apk"
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            ARTIFACT_NAME="$ARTIFACT_NAME-sideload-test-key"
+            OUT_APK="dist/android-pkg/RenPy-Studio-android-arm64-sideload-test-key.apk"
+          fi
+          echo "artifact_name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
+          echo "apk_path=$OUT_APK" >> "$GITHUB_OUTPUT"
 
           if [[ "$RAW_APK" == *"-unsigned.apk" ]]; then
             zipalign -f -p 4 "$RAW_APK" "$ALIGNED"
@@ -210,7 +228,11 @@ jobs:
               "$ALIGNED"
             rm -f /tmp/release.jks
           else
-            echo "No ANDROID_KEYSTORE_BASE64 secret configured; generating sideload signing keystore..."
+            echo "::warning title=업데이트 설치 불가 테스트 APK::ANDROID_KEYSTORE_BASE64 시크릿이 없어 일회용 키로 서명했습니다. 이 APK는 이미 설치된 앱 위에 업데이트로 설치할 수 없고, 앱을 제거하면 앱 안의 프로젝트가 모두 삭제됩니다. README의 'Android APK 서명 설정'을 참고하세요."
+            {
+              echo "### 업데이트 설치 불가 테스트 APK"
+              echo "고정 서명 키가 없어 이번 빌드에만 쓰는 임시 키로 서명했습니다. 새 APK를 설치하려고 앱을 제거하면 앱 안의 프로젝트가 삭제되므로 먼저 ZIP으로 백업하세요."
+            } >> "$GITHUB_STEP_SUMMARY"
             keytool -genkeypair -v \
               -keystore /tmp/sideload.jks \
               -storetype PKCS12 \
@@ -235,7 +257,8 @@ jobs:
           ls -lh "$OUT_APK"
 
       - name: Upload Android ARM64 APK artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: renpy-gui-editor-android-arm64
-          path: dist/android-pkg/RenPy-Studio-android-arm64.apk
+          name: ${{ steps.sign.outputs.artifact_name }}
+          path: ${{ steps.sign.outputs.apk_path }}

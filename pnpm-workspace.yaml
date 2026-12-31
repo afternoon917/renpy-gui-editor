@@ -1,0 +1,4 @@
+# 설치 스크립트를 실행해도 되는 의존성 허용 목록입니다.
+# (pnpm 11부터 package.json의 "pnpm" 필드는 읽지 않으므로 여기에 둡니다.)
+allowBuilds:
+  esbuild: true

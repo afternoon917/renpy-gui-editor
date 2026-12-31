@@ -11,3 +11,6 @@ public/sample-project/
 sample-project/game/cache/
 sample-project/game/saves/
 src-tauri/gen/android/
+*.jks
+*.keystore
+.env
