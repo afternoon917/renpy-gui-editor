@@ -4,14 +4,18 @@ use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use renpy_editor_core::{strip_windows_verbatim_prefix, NewProjectOptions};
+use renpy_editor_core::{
+    read_project_build_config, strip_windows_verbatim_prefix, NewProjectOptions,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use walkdir::WalkDir;
+
+use crate::export_paths::{discard_partial_web_build, web_build_dir};
 
 pub fn clean_path_str(raw: &str) -> PathBuf {
     let trimmed = raw.trim().trim_matches('"');
@@ -19,6 +23,7 @@ pub fn clean_path_str(raw: &str) -> PathBuf {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct EditorSettings {
     /// "rust_loader" (renpy-rust-loader checkout via uv/python) or "sdk_exe" (renpy.exe / renpy.sh)
     pub engine_mode: String,
@@ -102,6 +107,9 @@ pub struct ZipExportResult {
     pub output_path: String,
     pub file_count: usize,
     pub size_bytes: u64,
+    pub warnings: Vec<String>,
+    pub sensitive_files: Vec<String>,
+    pub skipped_links: Vec<String>,
 }
 
 /// Walks up up to 3 parent directories from an SDK folder or executable path to locate the SDK root.
@@ -308,9 +316,23 @@ pub fn list_dir_artifacts(dest_dir: &Path) -> Vec<ExportArtifactEntry> {
     items
 }
 
+struct RunningChild {
+    run_id: u64,
+    child: Child,
+    /// Output folder of a running web build, removed if the build does not finish.
+    web_dir: Option<PathBuf>,
+}
+
+/// Lists the results unless a newer run took over meanwhile: sizing a large folder can take long,
+/// and a late report would mark the newer run as stopped.
+fn list_if_current<T>(run_id: &AtomicU64, my_run_id: u64, list: impl FnOnce() -> T) -> Option<T> {
+    let listed = list();
+    (run_id.load(Ordering::SeqCst) == my_run_id).then_some(listed)
+}
+
 pub struct RenpyRunner {
-    child: Arc<Mutex<Option<(u64, Child)>>>,
-    run_id: Arc<std::sync::atomic::AtomicU64>,
+    child: Arc<Mutex<Option<RunningChild>>>,
+    run_id: Arc<AtomicU64>,
     cancelled: Arc<AtomicBool>,
 }
 
@@ -318,7 +340,7 @@ impl Default for RenpyRunner {
     fn default() -> Self {
         Self {
             child: Arc::new(Mutex::new(None)),
-            run_id: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            run_id: Arc::new(AtomicU64::new(0)),
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -369,28 +391,36 @@ fn apply_no_window(cmd: &mut Command) {
 }
 
 impl RenpyRunner {
-    pub fn stop(&self, app: &AppHandle) -> Result<(), String> {
+    /// Kills the current child, if any. The pipeline thread notices `cancelled` and reports it.
+    pub fn kill_current(&self) -> Result<bool, String> {
         self.cancelled.store(true, Ordering::SeqCst);
-        self.run_id.fetch_add(1, Ordering::SeqCst);
         let mut guard = self.child.lock().map_err(|_| "실행기 락 획득 실패")?;
-        if let Some((_id, mut child)) = guard.take() {
-            let pid = child.id();
-            #[cfg(windows)]
-            {
-                let mut kill_cmd = Command::new("taskkill");
-                kill_cmd
-                    .args(["/PID", &pid.to_string(), "/T", "/F"])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                apply_no_window(&mut kill_cmd);
-                let _ = kill_cmd.status();
-            }
-            #[cfg(not(windows))]
-            {
-                let _ = pid;
-                let _ = child.kill();
-            }
-            let _ = child.wait();
+        let Some(RunningChild { mut child, web_dir, .. }) = guard.take() else {
+            return Ok(false);
+        };
+        #[cfg(windows)]
+        {
+            let mut kill_cmd = Command::new("taskkill");
+            kill_cmd
+                .args(["/PID", &child.id().to_string(), "/T", "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            apply_no_window(&mut kill_cmd);
+            let _ = kill_cmd.status();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        if let Some(web_dir) = web_dir {
+            discard_partial_web_build(&web_dir);
+        }
+        Ok(true)
+    }
+
+    pub fn stop(&self, app: &AppHandle) -> Result<(), String> {
+        if self.kill_current()? {
             let _ = app.emit(
                 "renpy-log",
                 LogEvent {
@@ -402,6 +432,15 @@ impl RenpyRunner {
         Ok(())
     }
 
+    /// Replaces whatever is running. Bumping `run_id` first keeps the superseded thread silent,
+    /// while a plain `stop` leaves it unchanged so the cancelled export still reports its result.
+    fn begin_run(&self, app: &AppHandle) -> Result<u64, String> {
+        let my_run_id = self.run_id.fetch_add(1, Ordering::SeqCst) + 1;
+        self.stop(app)?;
+        self.cancelled.store(false, Ordering::SeqCst);
+        Ok(my_run_id)
+    }
+
     pub fn launch(
         &self,
         app: AppHandle,
@@ -409,11 +448,10 @@ impl RenpyRunner {
         project_root: &str,
         subcommand: Option<&str>,
     ) -> Result<(), String> {
-        self.stop(&app)?;
-        let my_run_id = self.run_id.fetch_add(1, Ordering::SeqCst) + 1;
-        self.cancelled.store(false, Ordering::SeqCst);
-
         let clean_project_root = clean_path_str(project_root);
+        if !clean_project_root.is_dir() {
+            return Err(format!("프로젝트 폴더를 찾을 수 없습니다: {}", clean_project_root.display()));
+        }
 
         let mut cmd = if settings.engine_mode == "sdk_exe" {
             if settings.sdk_exe_path.trim().is_empty() {
@@ -491,6 +529,9 @@ impl RenpyRunner {
             c
         };
 
+        // 요청 검증이 끝난 뒤에만 실행 중인 프로세스를 중지합니다.
+        let my_run_id = self.begin_run(&app)?;
+
         let label = subcommand.unwrap_or("run");
         let _ = app.emit(
             "renpy-log",
@@ -517,7 +558,7 @@ impl RenpyRunner {
         let run_id_ref = Arc::clone(&self.run_id);
         {
             let mut guard = slot.lock().map_err(|_| "실행기 락 획득 실패")?;
-            *guard = Some((my_run_id, child));
+            *guard = Some(RunningChild { run_id: my_run_id, child, web_dir: None });
         }
 
         thread::spawn(move || loop {
@@ -529,7 +570,7 @@ impl RenpyRunner {
                     break;
                 };
                 match guard.as_mut() {
-                    Some((id, c)) if *id == my_run_id => match c.try_wait() {
+                    Some(run) if run.run_id == my_run_id => match run.child.try_wait() {
                         Ok(Some(status)) => {
                             let _ = guard.take();
                             Some(status.code())
@@ -569,10 +610,6 @@ impl RenpyRunner {
         settings: &EditorSettings,
         req: ExportGameRequest,
     ) -> Result<(), String> {
-        self.stop(&app)?;
-        let my_run_id = self.run_id.fetch_add(1, Ordering::SeqCst) + 1;
-        self.cancelled.store(false, Ordering::SeqCst);
-
         if req.packages.is_empty() && !req.build_web && !req.build_android {
             return Err("최소 1개 이상의 배포 타겟을 선택해 주세요.".to_string());
         }
@@ -603,16 +640,35 @@ impl RenpyRunner {
         }
 
         let dest_path = clean_path_str(&req.destination_dir);
+        if !dest_path.is_absolute() {
+            return Err("출력 폴더는 전체 경로(절대 경로)로 지정해 주세요.".to_string());
+        }
+        let sdk_root = PathBuf::from(&sdk_root_str);
+        let web_dir = if req.build_web {
+            let build_name = read_project_build_config(&clean_project_root)
+                .map(|c| c.build_name)
+                .ok()
+                .filter(|n| !n.trim().is_empty())
+                .or_else(|| {
+                    clean_project_root
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                })
+                .unwrap_or_default();
+            Some(web_build_dir(&dest_path, &build_name, &clean_project_root, &sdk_root)?)
+        } else {
+            None
+        };
         fs::create_dir_all(&dest_path)
             .map_err(|e| format!("출력 폴더를 생성할 수 없습니다 ({}): {e}", dest_path.display()))?;
 
-        let sdk_root = PathBuf::from(&sdk_root_str);
         let (exe_path, base_args) = resolve_sdk_cli_entry(&sdk_root)?;
 
         let proj_arg = clean_project_root.to_string_lossy().to_string();
         let dest_arg = dest_path.to_string_lossy().to_string();
 
         let mut steps: Vec<(String, Vec<String>)> = Vec::new();
+        let mut web_step = None;
         if req.run_lint_first {
             steps.push((
                 "Lint 문법 검사".into(),
@@ -645,7 +701,8 @@ impl RenpyRunner {
             }
             steps.push((format!("데스크톱 배포판 빌드 ({})", req.packages.join(", ")), args));
         }
-        if req.build_web {
+        if let Some(web_dir) = &web_dir {
+            web_step = Some(steps.len());
             steps.push((
                 "웹(HTML5) 빌드".into(),
                 vec![
@@ -653,7 +710,7 @@ impl RenpyRunner {
                     "web_build".into(),
                     proj_arg.clone(),
                     "--destination".into(),
-                    dest_arg.clone(),
+                    web_dir.to_string_lossy().to_string(),
                 ],
             ));
         }
@@ -678,6 +735,7 @@ impl RenpyRunner {
             ));
         }
 
+        let my_run_id = self.begin_run(&app)?;
         let slot = Arc::clone(&self.child);
         let run_id_ref = Arc::clone(&self.run_id);
         let cancelled = Arc::clone(&self.cancelled);
@@ -739,7 +797,14 @@ impl RenpyRunner {
                             let _ = child.wait();
                             return;
                         }
-                        *guard = Some((my_run_id, child));
+                        if cancelled.load(Ordering::SeqCst) {
+                            // 단계 사이에 중지가 들어온 경우: 아래 폴링에서 취소로 처리됩니다.
+                            let _ = child.kill();
+                            let _ = child.wait();
+                        } else {
+                            let web_dir = web_dir.clone().filter(|_| web_step == Some(idx));
+                            *guard = Some(RunningChild { run_id: my_run_id, child, web_dir });
+                        }
                     }
                 }
 
@@ -752,9 +817,12 @@ impl RenpyRunner {
                             break None;
                         };
                         match guard.as_mut() {
-                            Some((id, c)) if *id == my_run_id => match c.try_wait() {
+                            Some(run) if run.run_id == my_run_id => match run.child.try_wait() {
                                 Ok(Some(status)) => {
-                                    let _ = guard.take();
+                                    let web_dir = guard.take().and_then(|run| run.web_dir);
+                                    if let Some(web_dir) = web_dir.filter(|_| !status.success()) {
+                                        discard_partial_web_build(&web_dir);
+                                    }
                                     Some(status.code())
                                 }
                                 Ok(None) => None,
@@ -802,10 +870,12 @@ impl RenpyRunner {
                 );
             }
 
-            if run_id_ref.load(Ordering::SeqCst) != my_run_id {
+            // 웹 ZIP은 `<웹 폴더>.zip`으로 dest_path 바로 아래에 생기므로 목록에 함께 포함됩니다.
+            let Some(artifacts) =
+                list_if_current(&run_id_ref, my_run_id, || list_dir_artifacts(&dest_path))
+            else {
                 return;
-            }
-            let artifacts = list_dir_artifacts(&dest_path);
+            };
             if success {
                 message = format!("내보내기 완료! 결과물 {}개 생성됨", artifacts.len());
                 let _ = app.emit(
@@ -928,6 +998,37 @@ pub fn check_engine(settings: EditorSettings) -> Result<String, String> {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn test_kill_current_flags_cancel_without_superseding_run() {
+        let runner = RenpyRunner::default();
+        runner.run_id.store(7, Ordering::SeqCst);
+        #[cfg(windows)]
+        let child = Command::new("ping").args(["-n", "30", "127.0.0.1"]).stdout(Stdio::null()).spawn().unwrap();
+        #[cfg(not(windows))]
+        let child = Command::new("sleep").arg("30").spawn().unwrap();
+        let web_dir = crate::test_util::temp_dir("stopped_web");
+        fs::write(web_dir.join("game.zip"), b"x").unwrap();
+        *runner.child.lock().unwrap() =
+            Some(RunningChild { run_id: 7, child, web_dir: Some(web_dir.clone()) });
+
+        assert_eq!(runner.kill_current(), Ok(true));
+        assert!(runner.child.lock().unwrap().is_none());
+        assert!(runner.cancelled.load(Ordering::SeqCst));
+        // run_id가 그대로여야 내보내기 스레드가 "중지했습니다" 결과를 알릴 수 있습니다.
+        assert_eq!(runner.run_id.load(Ordering::SeqCst), 7);
+        assert_eq!(runner.kill_current(), Ok(false));
+        // 덜 만들어진 웹 빌드 폴더가 남으면 다음 웹 빌드가 거부됩니다.
+        assert!(!web_dir.exists());
+    }
+
+    #[test]
+    fn export_report_is_dropped_when_a_new_run_starts_while_listing() {
+        let run_id = AtomicU64::new(7);
+        assert_eq!(list_if_current(&run_id, 7, || "files"), Some("files"));
+        let superseded = list_if_current(&run_id, 7, || run_id.fetch_add(1, Ordering::SeqCst));
+        assert_eq!(superseded, None);
+    }
 
     #[test]
     fn test_inspect_sdk_capabilities_detects_desktop_web_android() {

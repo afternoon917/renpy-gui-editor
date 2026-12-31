@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use crate::model::ProjectIndex;
-use crate::project::{read_text_lossy, resolve_game_dir, scan_project, strip_windows_verbatim_prefix};
+use crate::project::{
+    read_text_checked, read_text_lossy, resolve_game_dir, scan_project, strip_windows_verbatim_prefix,
+    write_text_atomic, ReadTextResult,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewProjectOptions {
@@ -94,6 +97,30 @@ pub fn validate_build_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Windows device names (CON, NUL, COM1, ...) are reserved regardless of case or extension.
+pub fn is_windows_reserved_name(segment: &str) -> bool {
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
+    if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    stem.strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+}
+
+/// For paths about to be created. Existing files with such names (possible off Windows) stay usable.
+pub fn check_new_rel_path(rel_path: &str) -> Result<(), String> {
+    match rel_path.split('/').find(|seg| is_windows_reserved_name(seg)) {
+        Some(seg) => Err(format!("Windows 예약 이름은 사용할 수 없습니다: {seg}")),
+        None => Ok(()),
+    }
+}
+
 pub fn validate_folder_name(name: &str) -> Result<(), String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -108,6 +135,9 @@ pub fn validate_folder_name(name: &str) -> Result<(), String> {
     {
         return Err("폴더 이름에 사용할 수 없는 문자가 포함되어 있습니다.".to_string());
     }
+    if is_windows_reserved_name(trimmed) {
+        return Err(format!("Windows 예약 이름은 폴더 이름으로 사용할 수 없습니다: {trimmed}"));
+    }
     Ok(())
 }
 
@@ -116,6 +146,11 @@ pub fn escape_renpy_string(s: &str) -> String {
         .replace('"', "\\\"")
         .replace('\r', "")
         .replace('\n', "\\n")
+}
+
+/// Escapes user text shown inside dialogue, where `[` starts interpolation and `{` a text tag.
+fn escape_renpy_dialogue(s: &str) -> String {
+    escape_renpy_string(s).replace('[', "[[").replace('{', "{{")
 }
 
 pub fn escape_triple_quoted(s: &str) -> String {
@@ -288,23 +323,33 @@ fn replace_gui_define_line(content: &str, key: &str, new_rhs: &str) -> String {
 }
 
 fn patch_gui_init_size(content: &str, width: u32, height: u32) -> (String, bool) {
-    let nl = if content.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut found = false;
-    let lines: Vec<String> = content
-        .split('\n')
-        .map(|raw| {
-            let line = raw.trim_end_matches('\r');
-            let trimmed = line.trim_start();
-            if !found && trimmed.starts_with("gui.init(") && trimmed.contains(')') {
-                found = true;
-                let indent_len = line.len() - trimmed.len();
-                format!("{}gui.init({width}, {height})", &line[..indent_len])
-            } else {
-                line.to_string()
-            }
-        })
-        .collect();
-    (lines.join(nl), found)
+    let mut pos = 0usize;
+    for raw in content.split_inclusive('\n') {
+        let start = pos + (raw.len() - raw.trim_start().len());
+        pos += raw.len();
+        let Some(after) = raw.trim_start().strip_prefix("gui.init(") else {
+            continue;
+        };
+        let Some(close) = after.find(')') else {
+            continue;
+        };
+        // Keep any further arguments and whatever follows the call (e.g. a comment).
+        let extra = after[..close]
+            .splitn(3, ',')
+            .nth(2)
+            .map(|rest| format!(",{rest}"))
+            .unwrap_or_default();
+        let args_start = start + "gui.init(".len();
+        return (
+            format!(
+                "{}{width}, {height}{extra}{}",
+                &content[..args_start],
+                &content[args_start + close..]
+            ),
+            true,
+        );
+    }
+    (content.to_string(), false)
 }
 
 fn scale_gui_numeric_define(content: &str, key: &str, scale: f64) -> String {
@@ -426,6 +471,7 @@ fn generate_gui_rpy(
 fn generate_starter_scripts(opts: &NewProjectOptions) -> Vec<(&'static str, String)> {
     let accent = validate_hex_color(&opts.accent_color);
     let title = escape_renpy_string(opts.game_title.trim());
+    let spoken_title = escape_renpy_dialogue(opts.game_title.trim());
 
     match (opts.template.as_str(), opts.language.as_str()) {
         ("blank", "korean") => vec![(
@@ -503,19 +549,19 @@ fn generate_starter_scripts(opts: &NewProjectOptions) -> Vec<(&'static str, Stri
         (_, "korean") => vec![(
             "script.rpy",
             format!(
-                "# {title} — 비주얼 노벨 스타터\ndefine p = Character(\"나\", color=\"{accent}\")\ndefine a = Character(\"아린\", color=\"#ffd166\")\n\nlabel start:\n    \"여기는 {title}의 첫 번째 장면입니다.\"\n    a \"반가워! 왼쪽 탐색기에서 이미지나 오디오를 추가해 장면을 꾸며 봐.\"\n\n    menu:\n        \"이야기를 바로 시작한다\":\n            jump route_a\n        \"먼저 설정을 둘러본다\":\n            jump route_b\n\nlabel route_a:\n    p \"좋아, 첫 번째 분기로 이동했어.\"\n    a \"플로우차트 탭에서 분기 구조를 한눈에 확인할 수 있어.\"\n    return\n\nlabel route_b:\n    p \"상단 메뉴에서 프로젝트 설정과 내보내기 옵션을 열 수 있어.\"\n    a \"준비되면 언제든 게임을 실행해 봐!\"\n    return\n"
+                "# {title} — 비주얼 노벨 스타터\ndefine p = Character(\"나\", color=\"{accent}\")\ndefine a = Character(\"아린\", color=\"#ffd166\")\n\nlabel start:\n    \"여기는 {spoken_title}의 첫 번째 장면입니다.\"\n    a \"반가워! 왼쪽 탐색기에서 이미지나 오디오를 추가해 장면을 꾸며 봐.\"\n\n    menu:\n        \"이야기를 바로 시작한다\":\n            jump route_a\n        \"먼저 설정을 둘러본다\":\n            jump route_b\n\nlabel route_a:\n    p \"좋아, 첫 번째 분기로 이동했어.\"\n    a \"플로우차트 탭에서 분기 구조를 한눈에 확인할 수 있어.\"\n    return\n\nlabel route_b:\n    p \"상단 메뉴에서 프로젝트 설정과 내보내기 옵션을 열 수 있어.\"\n    a \"준비되면 언제든 게임을 실행해 봐!\"\n    return\n"
             ),
         )],
         (_, "japanese") => vec![(
             "script.rpy",
             format!(
-                "# {title} — ビジュアルノベル スターター\ndefine p = Character(\"自分\", color=\"{accent}\")\ndefine a = Character(\"アリン\", color=\"#ffd166\")\n\nlabel start:\n    \"ここは {title} の最初のシーンです。\"\n    a \"こんにちは！左のエクスプローラーから画像や音声を追加してみよう。\"\n\n    menu:\n        \"物語をすぐ始める\":\n            jump route_a\n        \"まず設定を見る\":\n            jump route_b\n\nlabel route_a:\n    p \"よし、最初のルートに進んだ。\"\n    a \"フローチャートタブで分岐を確認できるよ。\"\n    return\n\nlabel route_b:\n    p \"上部メニューからプロジェクト設定と書き出しを開ける。\"\n    a \"準備ができたらゲームを実行してみよう！\"\n    return\n"
+                "# {title} — ビジュアルノベル スターター\ndefine p = Character(\"自分\", color=\"{accent}\")\ndefine a = Character(\"アリン\", color=\"#ffd166\")\n\nlabel start:\n    \"ここは {spoken_title} の最初のシーンです。\"\n    a \"こんにちは！左のエクスプローラーから画像や音声を追加してみよう。\"\n\n    menu:\n        \"物語をすぐ始める\":\n            jump route_a\n        \"まず設定を見る\":\n            jump route_b\n\nlabel route_a:\n    p \"よし、最初のルートに進んだ。\"\n    a \"フローチャートタブで分岐を確認できるよ。\"\n    return\n\nlabel route_b:\n    p \"上部メニューからプロジェクト設定と書き出しを開ける。\"\n    a \"準備ができたらゲームを実行してみよう！\"\n    return\n"
             ),
         )],
         (_, _) => vec![(
             "script.rpy",
             format!(
-                "# {title} — Visual Novel Starter\ndefine p = Character(\"Me\", color=\"{accent}\")\ndefine a = Character(\"Arin\", color=\"#ffd166\")\n\nlabel start:\n    \"Welcome to the first scene of {title}.\"\n    a \"Hello! Add images and audio from the Explorer to bring your story to life.\"\n\n    menu:\n        \"Jump straight into the story\":\n            jump route_a\n        \"Explore project settings first\":\n            jump route_b\n\nlabel route_a:\n    p \"Great, we took the first branch.\"\n    a \"Open the Flowchart tab anytime to visualize your story branches.\"\n    return\n\nlabel route_b:\n    p \"You can edit options.rpy or export builds from the File menu.\"\n    a \"Hit Run whenever you are ready to playtest!\"\n    return\n"
+                "# {title} — Visual Novel Starter\ndefine p = Character(\"Me\", color=\"{accent}\")\ndefine a = Character(\"Arin\", color=\"#ffd166\")\n\nlabel start:\n    \"Welcome to the first scene of {spoken_title}.\"\n    a \"Hello! Add images and audio from the Explorer to bring your story to life.\"\n\n    menu:\n        \"Jump straight into the story\":\n            jump route_a\n        \"Explore project settings first\":\n            jump route_b\n\nlabel route_a:\n    p \"Great, we took the first branch.\"\n    a \"Open the Flowchart tab anytime to visualize your story branches.\"\n    return\n\nlabel route_b:\n    p \"You can edit options.rpy or export builds from the File menu.\"\n    a \"Hit Run whenever you are ready to playtest!\"\n    return\n"
             ),
         )],
     }
@@ -683,16 +729,108 @@ fn unescape_py_linear(inner: &str) -> String {
     out
 }
 
-fn match_define_rhs<'a>(trimmed: &'a str, key: &str) -> Option<&'a str> {
-    let after_define = trimmed.strip_prefix("define ")?.trim_start();
-    let after_key = after_define.strip_prefix(key)?;
-    let after_ws = after_key.trim_start();
-    let after_eq = after_ws.strip_prefix('=')?;
-    Some(after_eq.trim())
+/// Byte range of the value in the last `define <key> = <value>` statement.
+struct DefineValue {
+    start: usize,
+    end: usize,
+}
+
+/// Follows quotes and brackets from `from` to the end of the logical statement. Returns the end of
+/// its code (without trailing comment or spaces) and the offset of the newline that ends it.
+fn logical_statement_end(content: &str, from: usize) -> (usize, usize) {
+    let bytes = content.as_bytes();
+    let trimmed_end = |end: usize| from + content[from..end].trim_end().len();
+    let mut quote: Option<(u8, bool)> = None;
+    let mut depth = 0usize;
+    let mut i = from;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some((q, triple)) = quote {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == q && !triple {
+                quote = None;
+            } else if b == q && bytes[i..].starts_with(&[q, q, q]) {
+                quote = None;
+                i += 2;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => {
+                let triple = bytes[i..].starts_with(&[b, b, b]);
+                quote = Some((b, triple));
+                if triple {
+                    i += 2;
+                }
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'\\' if bytes[i + 1..].starts_with(b"\r\n") => i += 2,
+            b'\\' if bytes[i + 1..].starts_with(b"\n") => i += 1,
+            b'#' => {
+                let newline = content[i..].find('\n').map_or(bytes.len(), |n| i + n);
+                if depth == 0 {
+                    return (trimmed_end(i), newline);
+                }
+                i = newline;
+                continue;
+            }
+            b'\n' if depth == 0 => return (trimmed_end(i), i),
+            _ => {}
+        }
+        i += 1;
+    }
+    if quote.is_none() && depth == 0 {
+        return (trimmed_end(bytes.len()), bytes.len());
+    }
+    // Unterminated string or bracket: treat only this line as the statement.
+    let newline = content[from..].find('\n').map_or(bytes.len(), |n| from + n);
+    let code = crate::parser::strip_inline_comment(&content[from..newline]);
+    (from + code.trim_end().len(), newline)
+}
+
+fn skip_inline_space(content: &str, from: usize) -> usize {
+    let rest = &content[from..];
+    from + (rest.len() - rest.trim_start_matches([' ', '\t']).len())
+}
+
+/// Offset of the value when a `define <key> =` statement starts at `from`.
+fn define_value_start(content: &str, from: usize, key: &str) -> Option<usize> {
+    let after_kw = from + content[from..].strip_prefix("define").map(|_| "define".len())?;
+    let key_start = skip_inline_space(content, after_kw);
+    if key_start == after_kw || !content[key_start..].starts_with(key) {
+        return None;
+    }
+    let eq = skip_inline_space(content, key_start + key.len());
+    content[eq..].starts_with('=').then(|| skip_inline_space(content, eq + 1))
+}
+
+/// Finds the define that is in effect: a later definition of the same key overrides earlier ones.
+fn find_define(content: &str, key: &str) -> Option<DefineValue> {
+    let mut found = None;
+    let mut pos = 0usize;
+    while pos < content.len() {
+        let start = skip_inline_space(content, pos);
+        let value_start = define_value_start(content, start, key);
+        let (code_end, stmt_end) = logical_statement_end(content, value_start.unwrap_or(start));
+        if let Some(start) = value_start {
+            found = Some(DefineValue { start, end: code_end });
+        }
+        pos = stmt_end + 1;
+    }
+    found
 }
 
 pub(crate) fn unquote_py_str(raw: &str) -> String {
     let mut s = raw.trim();
+    if let Some(inner) = s.strip_prefix("_p(").and_then(|x| x.strip_suffix(')')) {
+        // `_p` ignores the blank edges its template puts around the paragraphs.
+        return unquote_py_str(inner).trim().to_string();
+    }
     if let Some(inner) = s.strip_prefix("_(").and_then(|x| x.strip_suffix(')')) {
         s = inner.trim();
     }
@@ -711,40 +849,7 @@ pub(crate) fn unquote_py_str(raw: &str) -> String {
 }
 
 pub(crate) fn extract_define_rhs(content: &str, key: &str) -> Option<String> {
-    let lines: Vec<&str> = content.split('\n').collect();
-    for (idx, raw) in lines.iter().enumerate() {
-        let trimmed = raw.trim_end_matches('\r').trim();
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        if let Some(rest) = match_define_rhs(trimmed, key) {
-            let rhs_clean = crate::parser::strip_inline_comment(rest).trim();
-            // Handle triple-quoted multiline strings (e.g. gui.about)
-            let marker = if rhs_clean.contains("\"\"\"") {
-                Some("\"\"\"")
-            } else if rhs_clean.contains("'''") {
-                Some("'''")
-            } else {
-                None
-            };
-            if let Some(q) = marker {
-                if rhs_clean.matches(q).count() < 2 {
-                    let mut buf = rest.to_string();
-                    for next_raw in &lines[idx + 1..] {
-                        let next_line = next_raw.trim_end_matches('\r');
-                        buf.push('\n');
-                        buf.push_str(next_line);
-                        if next_line.contains(q) {
-                            break;
-                        }
-                    }
-                    return Some(buf);
-                }
-            }
-            return Some(rhs_clean.to_string());
-        }
-    }
-    None
+    find_define(content, key).map(|v| content[v.start..v.end].replace("\r\n", "\n"))
 }
 
 pub(crate) fn extract_gui_init_size(gui_content: &str) -> (u32, u32) {
@@ -782,6 +887,61 @@ fn has_active_archive_rule(options_content: &str, patterns: &[&str]) -> bool {
     })
 }
 
+fn non_utf8_message(name: &str) -> String {
+    format!("game/{name} 파일이 UTF-8 인코딩이 아니어서 저장할 수 없습니다. UTF-8로 변환한 뒤 다시 시도해 주세요.")
+}
+
+/// Reads a script that is about to be rewritten, refusing files a lossy decode would corrupt.
+pub(crate) fn read_text_for_rewrite(path: &Path, name: &str) -> Result<ReadTextResult, String> {
+    let file = read_text_checked(path)?;
+    if file.had_invalid_utf8 {
+        return Err(non_utf8_message(name));
+    }
+    Ok(file)
+}
+
+/// Saves edited script text atomically, keeping the BOM. Edits leave untouched line endings as is.
+pub(crate) fn write_rewritten_text(path: &Path, content: &str, has_bom: bool) -> Result<(), String> {
+    if has_bom {
+        write_text_atomic(path, &format!("\u{feff}{content}"))
+    } else {
+        write_text_atomic(path, content)
+    }
+}
+
+/// Refuses a write/delete target that a symlink leads outside the project. `game/` itself may be a
+/// link, as for script saving, so its real folder counts as inside. Returns the path to use: links that
+/// stay inside are resolved so an atomic replace updates the linked file, not the link.
+pub(crate) fn resolve_write_target(root: &Path, target: &Path) -> Result<PathBuf, String> {
+    let refused = || {
+        format!(
+            "프로젝트 폴더 밖을 가리키는 링크에는 쓸 수 없습니다: {}",
+            target.display()
+        )
+    };
+    let root_canon = root
+        .canonicalize()
+        .map_err(|e| format!("프로젝트 경로 확인 실패: {e}"))?;
+    let existing = target
+        .ancestors()
+        .find(|p| p.symlink_metadata().is_ok())
+        .ok_or_else(refused)?;
+    // A dangling link has metadata but no canonical path, so it is refused here too.
+    let canon = existing.canonicalize().map_err(|_| refused())?;
+    let in_game_dir = || {
+        root.join("game")
+            .canonicalize()
+            .is_ok_and(|game_canon| canon.starts_with(game_canon))
+    };
+    if !canon.starts_with(&root_canon) && !in_game_dir() {
+        return Err(refused());
+    }
+    if existing == target && target.is_symlink() {
+        return Ok(strip_windows_verbatim_prefix(&canon));
+    }
+    Ok(target.to_path_buf())
+}
+
 pub fn read_project_build_config(project_root: &Path) -> Result<ProjectBuildConfig, String> {
     let (root, game_dir) = resolve_game_dir(project_root)?;
     let options_path = game_dir.join("options.rpy");
@@ -790,16 +950,17 @@ pub fn read_project_build_config(project_root: &Path) -> Result<ProjectBuildConf
     let has_gui_rpy = gui_path.is_file();
     let has_android_config = root.join("android.json").is_file();
 
-    let options_content = if has_options_rpy {
-        read_text_lossy(&options_path)?
-    } else {
-        String::new()
-    };
-    let gui_content = if has_gui_rpy {
-        read_text_lossy(&gui_path)?
-    } else {
-        String::new()
-    };
+    let options_file = has_options_rpy
+        .then(|| read_text_checked(&options_path))
+        .transpose()?;
+    let gui_file = has_gui_rpy.then(|| read_text_checked(&gui_path)).transpose()?;
+    let non_utf8: Vec<&str> = [("options.rpy", &options_file), ("gui.rpy", &gui_file)]
+        .into_iter()
+        .filter(|(_, file)| file.as_ref().is_some_and(|f| f.had_invalid_utf8))
+        .map(|(name, _)| name)
+        .collect();
+    let options_content = options_file.as_ref().map(|f| f.content.as_str()).unwrap_or("");
+    let gui_content = gui_file.as_ref().map(|f| f.content.as_str()).unwrap_or("");
 
     let folder_fallback = root
         .file_name()
@@ -807,25 +968,25 @@ pub fn read_project_build_config(project_root: &Path) -> Result<ProjectBuildConf
         .unwrap_or("My Ren'Py Game")
         .to_string();
 
-    let game_title = extract_define_rhs(&options_content, "config.name")
+    let game_title = extract_define_rhs(options_content, "config.name")
         .map(|s| unquote_py_str(&s))
         .unwrap_or_else(|| folder_fallback.clone());
-    let build_name = extract_define_rhs(&options_content, "build.name")
+    let build_name = extract_define_rhs(options_content, "build.name")
         .map(|s| unquote_py_str(&s))
         .unwrap_or_else(|| slugify_build_name(&folder_fallback));
-    let version = extract_define_rhs(&options_content, "config.version")
-        .or_else(|| extract_define_rhs(&options_content, "build.version"))
+    let version = extract_define_rhs(options_content, "config.version")
+        .or_else(|| extract_define_rhs(options_content, "build.version"))
         .map(|s| unquote_py_str(&s))
         .unwrap_or_else(|| "1.0".to_string());
-    let save_directory = extract_define_rhs(&options_content, "config.save_directory")
+    let save_directory = extract_define_rhs(options_content, "config.save_directory")
         .map(|s| unquote_py_str(&s))
         .unwrap_or_else(|| format!("{}-saves", slugify_build_name(&build_name)));
-    let about_text = extract_define_rhs(&options_content, "gui.about")
+    let about_text = extract_define_rhs(options_content, "gui.about")
         .map(|s| unquote_py_str(&s))
         .unwrap_or_default();
 
     let parse_bool = |key: &str, default_val: bool| -> bool {
-        match extract_define_rhs(&options_content, key).as_deref().map(str::trim) {
+        match extract_define_rhs(options_content, key).as_deref().map(str::trim) {
             Some("True") => true,
             Some("False") => false,
             _ => default_val,
@@ -835,14 +996,17 @@ pub fn read_project_build_config(project_root: &Path) -> Result<ProjectBuildConf
     let has_sound = parse_bool("config.has_sound", true);
     let has_music = parse_bool("config.has_music", true);
     let has_voice = parse_bool("config.has_voice", false);
-    let archive_images = has_active_archive_rule(&options_content, &[".png", ".jpg", ".webp"]);
-    let archive_audio = has_active_archive_rule(&options_content, &[".ogg", ".opus", ".mp3", ".wav"]);
-    let archive_scripts = has_active_archive_rule(&options_content, &[".rpyc", ".rpy"]);
-    let (resolution_width, resolution_height) = extract_gui_init_size(&gui_content);
+    let archive_images = has_active_archive_rule(options_content, &[".png", ".jpg", ".webp"]);
+    let archive_audio = has_active_archive_rule(options_content, &[".ogg", ".opus", ".mp3", ".wav"]);
+    let archive_scripts = has_active_archive_rule(options_content, &[".rpyc", ".rpy"]);
+    let (resolution_width, resolution_height) = extract_gui_init_size(gui_content);
 
     let mut validation_warnings = Vec::new();
     if !has_options_rpy {
         validation_warnings.push("game/options.rpy 파일이 없습니다. 저장하면 새로 생성됩니다.".to_string());
+    }
+    for name in non_utf8 {
+        validation_warnings.push(non_utf8_message(name));
     }
     if let Err(err) = validate_build_name(&build_name) {
         validation_warnings.push(err);
@@ -881,60 +1045,22 @@ pub fn read_project_build_config(project_root: &Path) -> Result<ProjectBuildConf
 
 pub(crate) fn upsert_define(content: &str, key: &str, new_rhs: &str) -> String {
     let nl = if content.contains("\r\n") { "\r\n" } else { "\n" };
-    let raw_lines: Vec<&str> = content.split('\n').collect();
-    let mut out: Vec<String> = Vec::with_capacity(raw_lines.len() + 2);
-    let mut replaced = false;
-    let mut i = 0;
-
-    while i < raw_lines.len() {
-        let line = raw_lines[i].trim_end_matches('\r');
-        let trimmed = line.trim();
-        let matched_rhs = if !replaced && !trimmed.starts_with('#') {
-            match_define_rhs(trimmed, key)
-        } else {
-            None
-        };
-        if let Some(rhs_raw) = matched_rhs {
-            let rhs_clean = crate::parser::strip_inline_comment(rhs_raw).trim();
-            let indent_len = line.len() - line.trim_start().len();
-            out.push(format!("{}define {key} = {new_rhs}", &line[..indent_len]));
-            replaced = true;
-
-            // Skip continuation lines if old value was multiline triple-quoted string
-            let marker = if rhs_clean.contains("\"\"\"") {
-                Some("\"\"\"")
-            } else if rhs_clean.contains("'''") {
-                Some("'''")
-            } else {
-                None
-            };
-            if let Some(q) = marker {
-                if rhs_clean.matches(q).count() < 2 {
-                    i += 1;
-                    while i < raw_lines.len() {
-                        let cont = raw_lines[i].trim_end_matches('\r');
-                        if cont.contains(q) {
-                            break;
-                        }
-                        i += 1;
-                    }
-                }
-            }
-        } else {
-            out.push(line.to_string());
-        }
-        i += 1;
+    let rhs = new_rhs.replace("\r\n", "\n").replace('\n', nl);
+    if let Some(v) = find_define(content, key) {
+        // Only the value is replaced: indentation, trailing comment and line endings stay.
+        return format!("{}{rhs}{}", &content[..v.start], &content[v.end..]);
     }
 
-    if !replaced {
-        if let Some(last) = out.last() {
-            if !last.trim().is_empty() {
-                out.push(String::new());
-            }
-        }
-        out.push(format!("define {key} = {new_rhs}"));
+    let mut out = content.to_string();
+    let last_line = content.rsplit('\n').next().unwrap_or("");
+    if !last_line.trim().is_empty() {
+        out.push_str(nl);
     }
-    out.join(nl)
+    if !out.is_empty() {
+        out.push_str(nl);
+    }
+    out.push_str(&format!("define {key} = {rhs}"));
+    out
 }
 
 fn upsert_archive_rules(content: &str, cfg: &ProjectBuildConfig) -> String {
@@ -1021,63 +1147,96 @@ pub fn update_project_build_config(
 ) -> Result<ProjectBuildConfig, String> {
     validate_build_name(&cfg.build_name)?;
     let (root, game_dir) = resolve_game_dir(project_root)?;
-    let options_path = game_dir.join("options.rpy");
 
-    let mut content = if options_path.is_file() {
-        read_text_lossy(&options_path)?
-    } else {
-        "## Ren'Py Studio로 생성된 options.rpy\n\n".to_string()
+    // Check both files before writing either one.
+    let options_path = resolve_write_target(&root, &game_dir.join("options.rpy"))?;
+    let gui_path = resolve_write_target(&root, &game_dir.join("gui.rpy"))?;
+    let options_file = options_path
+        .is_file()
+        .then(|| read_text_for_rewrite(&options_path, "options.rpy"))
+        .transpose()?;
+    let gui_file = gui_path
+        .is_file()
+        .then(|| read_text_for_rewrite(&gui_path, "gui.rpy"))
+        .transpose()?;
+
+    let current = read_project_build_config(&root)?;
+    let mut content = match &options_file {
+        Some(f) => f.content.clone(),
+        None => "## Ren'Py Studio로 생성된 options.rpy\n\n".to_string(),
     };
 
-    content = upsert_define(
-        &content,
+    // Unchanged fields keep their original code; missing ones are filled in.
+    let mut set = |key: &str, changed: bool, rhs: String| {
+        if changed || find_define(&content, key).is_none() {
+            content = upsert_define(&content, key, &rhs);
+        }
+    };
+    let quoted = |v: &str| format!("\"{}\"", escape_renpy_string(v.trim()));
+    let differs = |a: &str, b: &str| a.replace("\r\n", "\n").trim() != b.replace("\r\n", "\n").trim();
+
+    set(
         "config.name",
-        &format!("_(\"{}\")", escape_renpy_string(cfg.game_title.trim())),
+        differs(&cfg.game_title, &current.game_title),
+        format!("_({})", quoted(&cfg.game_title)),
     );
-    content = upsert_define(
-        &content,
+    set(
         "build.name",
-        &format!("\"{}\"", cfg.build_name.trim()),
+        differs(&cfg.build_name, &current.build_name),
+        quoted(&cfg.build_name),
     );
-    content = upsert_define(
-        &content,
-        "config.version",
-        &format!("\"{}\"", escape_renpy_string(cfg.version.trim())),
-    );
-    content = upsert_define(
-        &content,
-        "build.version",
-        &format!("\"{}\"", escape_renpy_string(cfg.version.trim())),
-    );
+    let version_changed = differs(&cfg.version, &current.version);
+    set("config.version", version_changed, quoted(&cfg.version));
+    set("build.version", version_changed, quoted(&cfg.version));
     if !cfg.save_directory.trim().is_empty() {
-        content = upsert_define(
-            &content,
+        set(
             "config.save_directory",
-            &format!("\"{}\"", escape_renpy_string(cfg.save_directory.trim())),
+            differs(&cfg.save_directory, &current.save_directory),
+            quoted(&cfg.save_directory),
         );
     }
-    content = upsert_define(
-        &content,
+    let about = escape_triple_quoted(cfg.about_text.trim());
+    let about_is_paragraphs = options_file
+        .as_ref()
+        .and_then(|f| extract_define_rhs(&f.content, "gui.about"))
+        .is_some_and(|rhs| rhs.starts_with("_p("));
+    set(
         "gui.about",
-        &format!("_(\"\"\"{}\"\"\")", escape_triple_quoted(cfg.about_text.trim())),
+        differs(&cfg.about_text, &current.about_text),
+        if about_is_paragraphs {
+            format!("_p(\"\"\"\n{about}\n\"\"\")")
+        } else {
+            format!("_(\"\"\"{about}\"\"\")")
+        },
     );
-    content = upsert_define(&content, "config.has_sound", py_bool(cfg.has_sound));
-    content = upsert_define(&content, "config.has_music", py_bool(cfg.has_music));
-    content = upsert_define(&content, "config.has_voice", py_bool(cfg.has_voice));
-    content = upsert_archive_rules(&content, cfg);
-
-    fs::write(&options_path, content).map_err(|e| format!("options.rpy 저장 실패: {e}"))?;
-
-    let gui_path = game_dir.join("gui.rpy");
-    if gui_path.is_file()
-        && (320..=7680).contains(&cfg.resolution_width)
-        && (240..=4320).contains(&cfg.resolution_height)
+    set("config.has_sound", cfg.has_sound != current.has_sound, py_bool(cfg.has_sound).to_string());
+    set("config.has_music", cfg.has_music != current.has_music, py_bool(cfg.has_music).to_string());
+    set("config.has_voice", cfg.has_voice != current.has_voice, py_bool(cfg.has_voice).to_string());
+    if cfg.archive_images != current.archive_images
+        || cfg.archive_audio != current.archive_audio
+        || cfg.archive_scripts != current.archive_scripts
     {
-        let gui_content = read_text_lossy(&gui_path)?;
+        content = upsert_archive_rules(&content, cfg);
+    }
+
+    if options_file.as_ref().is_none_or(|f| f.content != content) {
+        let has_bom = options_file.as_ref().is_some_and(|f| f.has_bom);
+        write_rewritten_text(&options_path, &content, has_bom)
+            .map_err(|e| format!("options.rpy 저장 실패: {e}"))?;
+    }
+
+    let resolution_changed = cfg.resolution_width != current.resolution_width
+        || cfg.resolution_height != current.resolution_height;
+    if let Some(gui) = gui_file.filter(|_| {
+        resolution_changed
+            && (320..=7680).contains(&cfg.resolution_width)
+            && (240..=4320).contains(&cfg.resolution_height)
+    }) {
         let (patched, changed) =
-            patch_gui_init_size(&gui_content, cfg.resolution_width, cfg.resolution_height);
+            patch_gui_init_size(&gui.content, cfg.resolution_width, cfg.resolution_height);
         if changed {
-            fs::write(&gui_path, patched).map_err(|e| format!("gui.rpy 저장 실패: {e}"))?;
+            write_rewritten_text(&gui_path, &patched, gui.has_bom)
+                .map_err(|e| format!("gui.rpy 저장 실패: {e}"))?;
         }
     }
 

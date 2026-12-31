@@ -73,35 +73,53 @@ pub fn normalize_spec(s: &str) -> String {
         .join(" ")
 }
 
+/// Drops an oversampling suffix such as `@2` or `@1.5` from an extension-less file name.
+fn strip_oversample(stem: &str) -> &str {
+    let is_factor = |f: &str| {
+        let digits = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+        match f.split_once('.') {
+            Some((whole, frac)) => digits(whole) && digits(frac),
+            None => digits(f),
+        }
+    };
+    match stem.rsplit_once('@') {
+        Some((name, factor)) if is_factor(factor) => name,
+        _ => stem,
+    }
+}
+
 /// Derive Ren'Py automatic image spec from a path relative to `game/`.
-/// Example: `images/bg classroom.png` -> `("bg classroom", "bg", ["classroom"])`
-/// Example: `images/eileen/happy.png` -> `("eileen happy", "eileen", ["happy"])`
+/// Ren'Py names an image after its lowercased file name only: folders, `_` and `-` have no meaning.
+/// Example: `images/rooms/bg classroom.png` -> `("bg classroom", "bg", ["classroom"])`
+/// Example: `images/eileen_happy@2.png` -> `("eileen_happy", "eileen_happy", [])`
 pub fn derive_image_spec(rel_path: &str) -> (String, String, Vec<String>) {
-    let stripped = if rel_path.len() >= 7 && rel_path[..7].eq_ignore_ascii_case("images/") {
-        &rel_path[7..]
-    } else {
-        rel_path
-    };
-    let no_ext = match stripped.rfind('.') {
-        Some(idx) => &stripped[..idx],
-        None => stripped,
-    };
-    let normalized = no_ext
-        .nfc()
-        .collect::<String>()
-        .to_lowercase()
-        .replace(['/', '_', '-'], " ");
-    let parts: Vec<String> = normalized
-        .split_whitespace()
-        .map(|s| s.to_string())
-        .collect();
-    if parts.is_empty() {
+    let base = rel_path.rsplit(['/', '\\']).next().unwrap_or(rel_path);
+    let no_ext = base.rfind('.').map_or(base, |idx| &base[..idx]);
+    let spec = normalize_spec(strip_oversample(no_ext));
+    let mut parts = spec.split(' ').map(|s| s.to_string());
+    let tag = parts.next().unwrap_or_default();
+    if tag.is_empty() {
         return ("image".to_string(), "image".to_string(), Vec::new());
     }
-    let spec = parts.join(" ");
-    let tag = parts[0].clone();
-    let attrs = parts[1..].to_vec();
+    let attrs = parts.collect();
     (spec, tag, attrs)
+}
+
+/// Finds the file an `image x = "..."` definition names. Colours, absolute/UNC paths, `..` and missing files
+/// give None, and nothing outside `game/` is ever touched.
+fn resolve_defined_image(game_dir: &Path, value: &str) -> Option<(String, PathBuf)> {
+    let slashed = value.trim().replace('\\', "/");
+    if slashed.starts_with('/') {
+        return None;
+    }
+    let rel = sanitize_rel_path(&slashed).ok()?;
+    let canonical_game = fs::canonicalize(game_dir).ok()?;
+    // Ren'Py also searches images/ (config.search_prefixes).
+    [rel.clone(), format!("images/{rel}")].into_iter().find_map(|candidate| {
+        let full = game_dir.join(&candidate);
+        let inside = full.is_file() && fs::canonicalize(&full).is_ok_and(|c| c.starts_with(&canonical_game));
+        inside.then_some((candidate, full))
+    })
 }
 
 pub fn content_hash_bytes(bytes: &[u8]) -> String {
@@ -272,27 +290,24 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
                     }
                     BlockKind::DefineImage { tag, attrs, expr } => {
                         let expr_trim = expr.trim();
-                        if expr_trim.len() >= 2 {
-                            if let Some((inner, consumed)) = parse_quoted_string(expr_trim) {
-                                if expr_trim[consumed..].trim().is_empty() {
-                                    let img_full = game_dir.join(&inner);
-                                    let full_spec = if attrs.is_empty() {
-                                        tag.clone()
-                                    } else {
-                                        format!("{tag} {}", attrs.join(" "))
-                                    };
-                                    let rel_norm = inner.replace('\\', "/");
-                                    images.push(ImageAsset {
-                                        rel_path: rel_norm.clone(),
-                                        abs_path: img_full.to_string_lossy().to_string(),
-                                        spec: normalize_spec(&full_spec),
-                                        tag: normalize_spec(tag),
-                                        attrs: attrs.iter().map(|a| normalize_spec(a)).collect(),
-                                        explicit_def: true,
-                                        is_gui: rel_norm.to_lowercase().starts_with("gui/"),
-                                    });
-                                }
-                            }
+                        let defined = parse_quoted_string(expr_trim)
+                            .filter(|(_, consumed)| expr_trim[*consumed..].trim().is_empty())
+                            .and_then(|(value, _)| resolve_defined_image(&game_dir, &value));
+                        if let Some((rel_norm, img_full)) = defined {
+                            let full_spec = if attrs.is_empty() {
+                                tag.clone()
+                            } else {
+                                format!("{tag} {}", attrs.join(" "))
+                            };
+                            images.push(ImageAsset {
+                                is_gui: rel_norm.to_lowercase().starts_with("gui/"),
+                                rel_path: rel_norm,
+                                abs_path: img_full.to_string_lossy().to_string(),
+                                spec: normalize_spec(&full_spec),
+                                tag: normalize_spec(tag),
+                                attrs: attrs.iter().map(|a| normalize_spec(a)).collect(),
+                                explicit_def: true,
+                            });
                         }
                     }
                     _ => {}
@@ -339,7 +354,9 @@ pub fn scan_project(root_path: &Path) -> Result<ProjectIndex, String> {
     }
 
     scripts.sort_by_key(|s| (s.rel_path.starts_with("tl/"), s.rel_path.clone()));
-    images.sort_by_key(|i| (i.is_gui, i.spec.clone()));
+    images.sort_by_key(|i| (i.is_gui, i.spec.clone(), i.rel_path.clone(), !i.explicit_def));
+    // A definition that repeats the automatic name of the same file is one asset, not two.
+    images.dedup_by(|b, a| a.spec == b.spec && a.rel_path == b.rel_path);
 
     Ok(ProjectIndex {
         root_path: project_root.to_string_lossy().to_string(),
@@ -378,20 +395,15 @@ pub fn resolve_image_asset<'a>(index: &'a ProjectIndex, spec: &str) -> Option<&'
     // 2. Match by normalized tag + subset of tokens (prefer non-GUI)
     let tokens: Vec<&str> = norm.split_whitespace().collect();
     let tag = tokens[0];
-    if let Some(found) = index
-        .images
-        .iter()
-        .find(|img| !img.is_gui && img.tag == tag && tokens[1..].iter().all(|t| img.attrs.iter().any(|a| a == t)))
-        .or_else(|| index.images.iter().find(|img| img.tag == tag && tokens[1..].iter().all(|t| img.attrs.iter().any(|a| a == t))))
-    {
-        return Some(found);
-    }
-    // 3. Fallback to first non-GUI image sharing the same tag
-    index
-        .images
-        .iter()
-        .find(|img| !img.is_gui && img.tag == tag)
-        .or_else(|| index.images.iter().find(|img| img.tag == tag))
+    // gui/ files only count when a script names them: "gui/button/idle.png" is not the image `idle`.
+    let named = || index.images.iter().filter(|img| img.tag == tag && (!img.is_gui || img.explicit_def));
+    let has_attrs = |img: &ImageAsset| tokens[1..].iter().all(|t| img.attrs.iter().any(|a| a == t));
+    named()
+        .find(|img| !img.is_gui && has_attrs(img))
+        .or_else(|| named().find(|img| has_attrs(img)))
+        // 3. Fallback to first non-GUI image sharing the same tag
+        .or_else(|| named().find(|img| !img.is_gui))
+        .or_else(|| named().next())
 }
 
 /// Validates and normalizes a relative path inside `game/` (rejecting traversal and invalid Windows chars).

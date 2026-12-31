@@ -37,6 +37,12 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "resources": ["../sample-project/**/*"]
+    "resources": [
+      "../sample-project/project.json",
+      "../sample-project/**/*.rpy",
+      "../sample-project/**/*.png",
+      "../sample-project/**/*.jpg",
+      "../sample-project/**/*.opus"
+    ]
   }
 }

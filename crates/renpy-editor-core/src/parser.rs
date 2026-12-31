@@ -50,54 +50,90 @@ fn join_lines(lines: &[String], newline: &str, ends_with_newline: bool) -> Strin
     out
 }
 
+/// Escapes with a meaning in Ren'Py text (`\%` `\{` `\[` `\ ` `\uXXXX`) stay verbatim in the decoded value,
+/// so the form shows them as typed in the script and they can be written back unchanged.
+fn is_kept_escape(rest: &str) -> bool {
+    let mut chars = rest.chars();
+    match chars.next() {
+        Some('%' | '{' | '[' | ' ') => true,
+        Some('u') => chars.next().is_some_and(|c| c.is_ascii_hexdigit()),
+        _ => false,
+    }
+}
+
+fn backslash_run(s: &str) -> usize {
+    s.bytes().take_while(|b| *b == b'\\').count()
+}
+
 /// Parses a double- or single-quoted string starting at `s[0]`, returning (unescaped, bytes_consumed).
 pub(crate) fn parse_quoted_string(s: &str) -> Option<(String, usize)> {
-    let mut chars = s.char_indices();
-    let (_, quote) = chars.next()?;
+    let quote = s.chars().next()?;
     if quote != '"' && quote != '\'' {
         return None;
     }
     let mut out = String::new();
-    let mut escaped = false;
-    for (idx, ch) in chars {
-        if escaped {
-            match ch {
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
-                'r' => out.push('\r'),
-                '"' => out.push('"'),
-                '\'' => out.push('\''),
-                '\\' => out.push('\\'),
-                other => {
-                    out.push('\\');
-                    out.push(other);
-                }
+    let mut i = 1usize;
+    while let Some(ch) = s[i..].chars().next() {
+        if ch == '\\' {
+            let run = backslash_run(&s[i..]);
+            i += run;
+            if is_kept_escape(&s[i..]) {
+                out.push_str(&"\\".repeat(run));
+                continue;
             }
-            escaped = false;
-        } else if ch == '\\' {
-            escaped = true;
-        } else if ch == quote {
-            return Some((out, idx + ch.len_utf8()));
-        } else {
-            out.push(ch);
+            out.push_str(&"\\".repeat(run / 2));
+            if run % 2 == 1 {
+                let esc = s[i..].chars().next()?;
+                out.push(match esc {
+                    'n' => '\n',
+                    't' => '\t',
+                    'r' => '\r',
+                    other => other,
+                });
+                i += esc.len_utf8();
+            }
+            continue;
         }
+        i += ch.len_utf8();
+        if ch == quote {
+            return Some((out, i));
+        }
+        out.push(ch);
     }
     None
 }
 
 pub fn escape_renpy_string(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
+    let mut i = 0usize;
+    while let Some(ch) = s[i..].chars().next() {
+        if ch == '\\' {
+            let run = backslash_run(&s[i..]);
+            i += run;
+            let count = if is_kept_escape(&s[i..]) { run } else { run * 2 };
+            out.push_str(&"\\".repeat(count));
+            continue;
+        }
         match ch {
-            '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
             other => out.push(other),
         }
+        i += ch.len_utf8();
     }
     out
+}
+
+/// Quotes `value`, reusing the original literal verbatim when its value did not change.
+fn quote_literal(value: &str, original: &str) -> String {
+    if let Some((old, consumed)) = parse_quoted_string(original) {
+        if old == value {
+            return original[..consumed].to_string();
+        }
+    }
+    format!("\"{}\"", escape_renpy_string(value))
 }
 
 /// Finds the last occurrence of an ASCII needle outside single/double quotes.
@@ -182,10 +218,13 @@ pub(crate) fn strip_inline_comment(s: &str) -> &str {
 }
 
 fn extract_keyword_string(args: &str, key: &str) -> Option<String> {
-    let needle = format!("{key}=");
-    let pos = args.find(&needle).or_else(|| args.find(&format!("{key} =")))?;
-    let after = args[pos..].split_once('=')?.1.trim_start();
-    parse_quoted_string(after).map(|(v, _)| v)
+    split_top_level_args(args)
+        .into_iter()
+        .filter_map(split_top_level_kwarg)
+        .find(|(name, _)| *name == key)
+        .filter(|(_, val)| is_quoted_literal(val))
+        .and_then(|(_, val)| parse_quoted_string(val))
+        .map(|(v, _)| v)
 }
 
 fn parse_define_character(trimmed: &str) -> Option<BlockKind> {
@@ -529,20 +568,25 @@ fn parse_menu_block(lines: &[&str], start_idx: usize, menu_indent: usize) -> (Sc
                     let mut c_end = j;
                     let mut jump_target = None;
                     let mut call_target = None;
+                    let mut body_indent: Option<usize> = None;
                     let mut k = j + 1;
                     while k <= end_idx {
                         let kt = strip_inline_comment(lines[k].trim()).trim();
                         if !kt.is_empty() && !kt.starts_with('#') {
-                            if leading_spaces(lines[k]) <= ind {
+                            let k_ind = leading_spaces(lines[k]);
+                            if k_ind <= ind {
                                 break;
                             }
-                            if let Some(t) = kt.strip_prefix("jump ") {
-                                if jump_target.is_none() {
-                                    jump_target = Some(t.trim().to_string());
-                                }
-                            } else if let Some(t) = kt.strip_prefix("call ") {
-                                if call_target.is_none() {
-                                    call_target = extract_call_target(t);
+                            // Only direct children of the choice are editable; nested jumps belong to their own block.
+                            if k_ind == *body_indent.get_or_insert(k_ind) {
+                                if let Some(t) = kt.strip_prefix("jump ") {
+                                    if jump_target.is_none() {
+                                        jump_target = Some(t.trim().to_string());
+                                    }
+                                } else if let Some(t) = kt.strip_prefix("call ") {
+                                    if call_target.is_none() {
+                                        call_target = extract_call_target(t);
+                                    }
                                 }
                             }
                             c_end = k;
@@ -672,6 +716,120 @@ pub fn parse_script(source: &str) -> Vec<ScriptBlock> {
     blocks
 }
 
+/// Length of a Ren'Py word (identifier) at the start of `s`, 0 if there is none.
+fn word_length(s: &str) -> usize {
+    let is_word = |c: char| {
+        c.is_ascii_alphanumeric()
+            || c == '_'
+            || (('\u{a0}'..='\u{fffd}').contains(&c) && !c.is_whitespace() && c != '\u{feff}')
+    };
+    if s.starts_with(|c: char| c.is_ascii_digit()) {
+        return 0;
+    }
+    s.find(|c: char| !is_word(c)).unwrap_or(s.len())
+}
+
+/// Splits `name`, `.local` or `global.local` from what follows it; None if `s` has no valid label name.
+fn split_label_name(s: &str) -> Option<(&str, &str)> {
+    let mut len = 0usize;
+    if !s.starts_with('.') {
+        len = word_length(s);
+        if len == 0 {
+            return None;
+        }
+    }
+    if let Some(local) = s[len..].strip_prefix('.') {
+        let local_len = word_length(local);
+        if local_len == 0 {
+            return None;
+        }
+        len += 1 + local_len;
+    }
+    Some(s.split_at(len))
+}
+
+fn skip_paren_group(s: &str) -> Option<&str> {
+    let t = s.trim_start();
+    if !t.starts_with('(') {
+        return Some(s);
+    }
+    find_matching_paren(t, 0).map(|close| &t[close + 1..])
+}
+
+/// True for `<word> ...` where `word` is followed by whitespace.
+fn has_leading_word(s: &str, word: &str) -> bool {
+    s.strip_prefix(word).is_some_and(|rest| rest.starts_with(char::is_whitespace))
+}
+
+fn is_valid_label_name(name: &str) -> bool {
+    split_label_name(name.trim())
+        .and_then(|(_, rest)| skip_paren_group(rest))
+        .is_some_and(|rest| rest.trim().is_empty())
+}
+
+fn is_valid_jump_target(target: &str) -> bool {
+    let t = target.trim();
+    has_leading_word(t, "expression") || matches!(split_label_name(t), Some((_, "")))
+}
+
+fn is_valid_call_target(target: &str) -> bool {
+    let t = target.trim();
+    if has_leading_word(t, "expression") || has_leading_word(t, "screen") {
+        return true;
+    }
+    let Some((_, after_name)) = split_label_name(t) else {
+        return false;
+    };
+    let Some(rest) = skip_paren_group(after_name) else {
+        return false;
+    };
+    let from = rest.trim();
+    if from.is_empty() {
+        return true;
+    }
+    let spaced = rest.starts_with(char::is_whitespace) || rest != after_name;
+    spaced && has_leading_word(from, "from") && matches!(split_label_name(from[4..].trim()), Some((_, "")))
+}
+
+fn validate_kind(kind: &BlockKind) -> Result<(), String> {
+    let check_jump = |target: &str| {
+        if is_valid_jump_target(target) {
+            Ok(())
+        } else {
+            Err(format!("jump 대상 라벨 이름이 올바르지 않습니다: '{target}'"))
+        }
+    };
+    let check_call = |target: &str| {
+        if is_valid_call_target(target) {
+            Ok(())
+        } else {
+            Err(format!("call 대상 라벨 이름이 올바르지 않습니다: '{target}'"))
+        }
+    };
+    match kind {
+        BlockKind::Label { name } if !is_valid_label_name(name) => Err(format!(
+            "라벨 이름으로 쓸 수 없습니다: '{name}' (공백과 특수 문자는 사용할 수 없습니다)"
+        )),
+        BlockKind::Jump { target } => check_jump(target),
+        BlockKind::Call { target } => check_call(target),
+        BlockKind::Menu { choices, .. } => {
+            if choices.is_empty() {
+                return Err("메뉴에는 선택지가 최소 1개 필요합니다. 메뉴를 없애려면 블록을 삭제하세요.".to_string());
+            }
+            for ch in choices {
+                if let Some(t) = ch.jump_target.as_deref().filter(|t| !t.trim().is_empty()) {
+                    check_jump(t)?;
+                }
+                if let Some(t) = ch.call_target.as_deref().filter(|t| !t.trim().is_empty()) {
+                    check_call(t)?;
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn format_block(kind: &BlockKind, indent: usize) -> String {
     let pad = " ".repeat(indent);
     match kind {
@@ -701,7 +859,7 @@ pub fn format_block(kind: &BlockKind, indent: usize) -> String {
                 format!("{pad}image {tag} {} = {expr}", attrs.join(" "))
             }
         }
-        BlockKind::Label { name } => format!("{pad}label {name}:"),
+        BlockKind::Label { name } => format!("{pad}label {}:", name.trim()),
         BlockKind::Scene {
             image_spec,
             transition,
@@ -848,6 +1006,325 @@ pub fn insert_lines_after(source: &str, after_line: usize, text: &str) -> String
     join_lines(&owned, newline, ends_with_newline || !owned.is_empty())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StatementKind {
+    /// Plain statement that opens no block.
+    None,
+    Label,
+    Story,
+    Choice,
+    Menu,
+    /// python/screen/ATL-like block, where story statements are illegal.
+    Other,
+}
+
+/// One logical statement: 0-based physical line range, joined across open quotes and brackets.
+#[derive(Debug, Clone)]
+struct StatementLine {
+    start: usize,
+    end: usize,
+    indent: usize,
+    code: String,
+    kind: StatementKind,
+    in_other: bool,
+    /// Continues over a plain "..." quote, which is often just a quote still missing its end.
+    loose_quote: bool,
+    /// `start` of the enclosing statement.
+    parent: Option<usize>,
+}
+
+fn scan_logical_line(lines: &[&str], start: usize) -> (usize, String, bool) {
+    let mut quote: Option<String> = None;
+    let mut depth = 0usize;
+    let mut code = String::new();
+    let mut loose_quote = false;
+    for (li, line) in lines.iter().enumerate().skip(start) {
+        let mut i = 0usize;
+        let mut continued = false;
+        while let Some(ch) = line[i..].chars().next() {
+            if ch == '\\' {
+                code.push(ch);
+                i += 1;
+                match line[i..].chars().next() {
+                    Some(next) => {
+                        code.push(next);
+                        i += next.len_utf8();
+                    }
+                    None => continued = true,
+                }
+                continue;
+            }
+            if let Some(q) = &quote {
+                if line[i..].starts_with(q.as_str()) {
+                    code.push_str(q);
+                    i += q.len();
+                    quote = None;
+                    continue;
+                }
+            } else if ch == '#' {
+                break;
+            } else if ch == '"' || ch == '\'' {
+                let triple = ch.to_string().repeat(3);
+                let q = if line[i..].starts_with(&triple) { triple } else { ch.to_string() };
+                code.push_str(&q);
+                i += q.len();
+                quote = Some(q);
+                continue;
+            } else if matches!(ch, '(' | '[' | '{') {
+                depth += 1;
+            } else if matches!(ch, ')' | ']' | '}') {
+                depth = depth.saturating_sub(1);
+            }
+            code.push(ch);
+            i += ch.len_utf8();
+        }
+        if quote.is_none() && depth == 0 && !continued {
+            return (li, code.trim().to_string(), loose_quote);
+        }
+        loose_quote |= quote.as_ref().is_some_and(|q| q.len() == 1);
+        code.push(' ');
+    }
+    // Never closed: a line still being typed must not swallow the rest of the file.
+    (start, strip_inline_comment(lines[start].trim()).trim().to_string(), false)
+}
+
+/// `word` at the start of `code`, not followed by another identifier character.
+fn starts_with_word(code: &str, word: &str) -> bool {
+    code.strip_prefix(word)
+        .is_some_and(|rest| rest.starts_with(|c: char| c.is_whitespace() || c == '(' || c == ':'))
+}
+
+fn is_if_or_elif(code: &str) -> bool {
+    starts_with_word(code, "if") || starts_with_word(code, "elif")
+}
+
+fn is_else_branch(code: &str) -> bool {
+    starts_with_word(code, "elif") || code.strip_prefix("else").is_some_and(|r| r.trim_start().starts_with(':'))
+}
+
+fn classify_statement(code: &str, parent_is_menu: bool, in_other: bool) -> StatementKind {
+    let Some(head) = code.strip_suffix(':') else {
+        return StatementKind::None;
+    };
+    if in_other {
+        return StatementKind::Other;
+    }
+    if code.starts_with("label ") {
+        return StatementKind::Label;
+    }
+    if parent_is_menu && code.starts_with(['"', '\'']) {
+        return StatementKind::Choice;
+    }
+    if starts_with_word(code, "menu") {
+        return StatementKind::Menu;
+    }
+    if is_if_or_elif(code) || starts_with_word(code, "while") || starts_with_word(code, "for") || head.trim() == "else" {
+        return StatementKind::Story;
+    }
+    let words: Vec<&str> = head.split_whitespace().collect();
+    match words.as_slice() {
+        ["init"] => StatementKind::Story,
+        ["init", level] if level.parse::<i64>().is_ok() => StatementKind::Story,
+        ["translate", _, id] if *id != "strings" && *id != "python" => StatementKind::Story,
+        _ => StatementKind::Other,
+    }
+}
+
+fn scan_statements(lines: &[&str]) -> Vec<StatementLine> {
+    let mut out: Vec<StatementLine> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut i = 0usize;
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            i += 1;
+            continue;
+        }
+        let (end, code, loose_quote) = scan_logical_line(lines, i);
+        let indent = leading_spaces(lines[i]);
+        while open.last().is_some_and(|&idx| out[idx].indent >= indent) {
+            open.pop();
+        }
+        let parent = open.last().map(|&idx| &out[idx]);
+        let in_other = parent.is_some_and(|p| p.in_other || p.kind == StatementKind::Other);
+        let kind = classify_statement(&code, parent.is_some_and(|p| p.kind == StatementKind::Menu), in_other);
+        let parent = parent.map(|p| p.start);
+        open.push(out.len());
+        out.push(StatementLine { start: i, end, indent, code, kind, in_other, loose_quote, parent });
+        i = end + 1;
+    }
+    out
+}
+
+fn stmt_at(stmts: &[StatementLine], start: Option<usize>) -> Option<&StatementLine> {
+    let start = start?;
+    stmts.binary_search_by_key(&start, |s| s.start).ok().map(|idx| &stmts[idx])
+}
+
+/// Last physical line (0-based) of a statement including everything nested below it.
+fn statement_block_end(stmts: &[StatementLine], idx: usize) -> usize {
+    stmts[idx + 1..]
+        .iter()
+        .take_while(|s| s.indent > stmts[idx].indent)
+        .last()
+        .map_or(stmts[idx].end, |s| s.end)
+}
+
+/// Removing a statement takes its continuation lines and nested body along; labels leave their body in place.
+fn expand_to_block(stmts: &[StatementLine], start: usize, end: usize) -> usize {
+    let mut out = end;
+    for (i, s) in stmts.iter().enumerate().filter(|(_, s)| s.start >= start && s.start <= end) {
+        if !s.loose_quote {
+            out = out.max(s.end);
+        }
+        if !matches!(s.kind, StatementKind::None | StatementKind::Label) {
+            out = out.max(statement_block_end(stmts, i));
+        }
+    }
+    out
+}
+
+/// Works out what taking `start..=end` (0-based) out leaves behind: extra body lines and a `pass` filler.
+fn plan_removal(
+    lines: &[&str],
+    stmts: &[StatementLine],
+    start: usize,
+    end: usize,
+) -> Result<(usize, Option<String>), String> {
+    let remove_end = expand_to_block(stmts, start, end);
+    let from = stmts.partition_point(|s| s.start < start);
+    let to = stmts.partition_point(|s| s.start <= remove_end);
+    let (before, removed) = (&stmts[..from], &stmts[from..to]);
+    let Some(first) = removed.first() else {
+        return Ok((remove_end, None));
+    };
+    let next = stmts.get(to);
+
+    if let Some(next) = next.filter(|n| is_else_branch(&n.code) && removed.iter().any(|s| s.indent <= n.indent)) {
+        let owner = before.iter().rev().find(|s| s.indent <= next.indent);
+        if !owner.is_some_and(|o| o.indent == next.indent && is_if_or_elif(&o.code)) {
+            return Err("뒤에 이어지는 elif/else가 짝을 잃으므로 이 블록만 삭제하거나 옮길 수 없습니다. elif/else부터 정리하세요.".to_string());
+        }
+    }
+    if let Some(label) = next.and_then(|n| stmt_at(removed, n.parent)) {
+        // Only a label leaves its body behind; an earlier label may adopt it.
+        let owner = before.iter().rev().find(|s| s.indent <= label.indent);
+        if !owner.is_some_and(|o| o.kind == StatementKind::Label) {
+            return Err("이 라벨을 삭제하거나 옮기면 아래 문장이 라벨 밖에 남습니다. 문장부터 정리하세요.".to_string());
+        }
+    }
+    if first.kind == StatementKind::Choice
+        && !stmts.iter().any(|s| {
+            s.kind == StatementKind::Choice
+                && s.parent == first.parent
+                && !(s.start >= start && s.start <= remove_end)
+        })
+    {
+        return Err("메뉴에는 선택지가 최소 1개 필요합니다. 메뉴를 없애려면 메뉴 블록을 삭제하세요.".to_string());
+    }
+    let emptied = before.last().is_some_and(|prev| {
+        !matches!(prev.kind, StatementKind::None | StatementKind::Menu)
+            && first.indent > prev.indent
+            && next.is_none_or(|n| n.indent <= prev.indent)
+    });
+    Ok((remove_end, emptied.then(|| format!("{}pass", leading_ws(lines[first.start])))))
+}
+
+/// A position inside a multi-line statement moves to its end. `pos` counts lines before the insert point.
+fn after_whole_statement(stmts: &[StatementLine], pos: usize) -> usize {
+    stmts
+        .iter()
+        .find(|s| s.start < pos && pos <= s.end)
+        .map_or(pos, |s| s.end + 1)
+}
+
+/// Indent that keeps the script valid for a statement placed after line `pos`, closest to the one asked for.
+/// `stmts` may omit the statement being moved.
+fn resolve_target_indent(
+    stmts: &[StatementLine],
+    pos: usize,
+    indent: usize,
+    kind: StatementKind,
+    in_other: bool,
+) -> Result<usize, String> {
+    let next_idx = stmts.partition_point(|s| s.start < pos);
+    let prev = next_idx.checked_sub(1).map(|i| &stmts[i]);
+    let next = stmts.get(next_idx);
+
+    if kind == StatementKind::Label {
+        // A label may split a label body, but not an if/menu/python block.
+        if let Some(next) = next.filter(|n| n.indent > indent) {
+            let in_block = stmt_at(stmts, next.parent).is_some_and(|p| p.kind != StatementKind::Label);
+            if is_else_branch(&next.code) || in_block {
+                return Err("라벨은 if·선택지 같은 블록 안에 넣을 수 없습니다. 블록 밖의 줄을 선택하세요.".to_string());
+            }
+        }
+        return Ok(indent);
+    }
+
+    let is_legal = |parent: Option<&StatementLine>| {
+        let parent_other = parent.is_some_and(|p| p.kind == StatementKind::Other || p.in_other);
+        if in_other || parent_other {
+            return in_other && parent_other;
+        }
+        parent.is_some_and(|p| p.kind == StatementKind::Menu) == (kind == StatementKind::Choice)
+    };
+    let mut candidates: Vec<usize> = Vec::new();
+    if let Some(prev) = prev {
+        let body_indent = next.map(|n| n.indent).filter(|&i| i > prev.indent);
+        if prev.kind != StatementKind::None && is_legal(Some(prev)) {
+            candidates.push(body_indent.unwrap_or(prev.indent + 4));
+        }
+        if prev.kind == StatementKind::None || (prev.kind == StatementKind::Label && body_indent.is_none()) {
+            let floor = next
+                .map_or(0, |n| n.indent + usize::from(is_else_branch(&n.code)))
+                .min(prev.indent);
+            let mut cur = Some(prev);
+            while let Some(s) = cur.filter(|s| s.indent >= floor) {
+                let parent = stmt_at(stmts, s.parent);
+                if is_legal(parent) {
+                    candidates.push(s.indent);
+                }
+                cur = parent;
+            }
+        }
+    } else if is_legal(None) {
+        candidates.push(0);
+    }
+    candidates
+        .iter()
+        .filter(|&&c| c <= indent)
+        .max()
+        .or(candidates.iter().min())
+        .copied()
+        .ok_or_else(|| {
+            "이 위치에는 넣을 수 없습니다. 메뉴의 선택지 사이나 python·screen·애니메이션 블록 안이 아닌 줄을 선택하세요.".to_string()
+        })
+}
+
+fn shift_indent(line: &str, from: usize, to: usize) -> String {
+    if from == to || line.trim().is_empty() {
+        return line.to_string();
+    }
+    let width = (leading_spaces(line) + to).saturating_sub(from);
+    format!("{}{}", " ".repeat(width), line.trim_start())
+}
+
+/// End (0-based) of the row the block list shows at or after line `from`: menus and python/screen blocks are one row.
+fn next_row_end(lines: &[&str], stmts: &[StatementLine], from: usize) -> Option<usize> {
+    let row = (from..lines.len()).find(|&i| !lines[i].trim().is_empty())?;
+    let Some(idx) = stmts.iter().position(|s| s.start == row) else {
+        return Some(row);
+    };
+    let s = &stmts[idx];
+    let grouped = s.kind == StatementKind::Menu
+        || (s.kind == StatementKind::Other
+            && ["python", "init", "screen", "transform", "style"]
+                .iter()
+                .any(|w| starts_with_word(&s.code, w)));
+    Some(if grouped { statement_block_end(stmts, idx) } else { row })
+}
+
 pub fn delete_lines(source: &str, start_line: usize, end_line: usize) -> Result<String, String> {
     let (lines, newline, ends_with_newline) = split_lines_preserve(source);
     if start_line == 0 || end_line < start_line || end_line > lines.len() {
@@ -856,8 +1333,9 @@ pub fn delete_lines(source: &str, start_line: usize, end_line: usize) -> Result<
             lines.len()
         ));
     }
+    let (remove_end, filler) = plan_removal(&lines, &scan_statements(&lines), start_line - 1, end_line - 1)?;
     let mut owned: Vec<String> = lines.iter().map(|s| (*s).to_string()).collect();
-    owned.drain((start_line - 1)..end_line);
+    owned.splice((start_line - 1)..=remove_end, filler);
     Ok(join_lines(&owned, newline, ends_with_newline))
 }
 
@@ -871,19 +1349,51 @@ pub fn move_block(
     if src_start == 0 || src_end < src_start || src_end > lines.len() {
         return Err(format!("Invalid move source range {src_start}..={src_end}"));
     }
-    if target_after_line >= src_start && target_after_line < src_end {
+    let mut target = target_after_line.min(lines.len());
+    if target + 1 >= src_start && target <= src_end {
         return Ok(source.to_string());
     }
-    let mut owned: Vec<String> = lines.iter().map(|s| (*s).to_string()).collect();
-    let removed: Vec<String> = owned.drain((src_start - 1)..src_end).collect();
-    let len_removed = removed.len();
-    let insert_pos = if target_after_line >= src_end {
-        target_after_line.saturating_sub(len_removed)
-    } else {
-        target_after_line
+    let stmts = scan_statements(&lines);
+    let start = src_start - 1;
+    let remove_end = expand_to_block(&stmts, start, src_end - 1);
+    if target >= src_start && target <= remove_end + 1 {
+        // One row down from a header is its own body: carry the whole block past the next row instead.
+        match next_row_end(&lines, &stmts, remove_end + 1) {
+            Some(after) if next_row_end(&lines, &stmts, src_end) == Some(target - 1) => target = after + 1,
+            _ => return Ok(source.to_string()),
+        }
     }
-    .min(owned.len());
-    owned.splice(insert_pos..insert_pos, removed);
+    let (moved, rest): (Vec<StatementLine>, Vec<StatementLine>) =
+        stmts.iter().cloned().partition(|s| s.start >= start && s.start <= remove_end);
+    if !moved.is_empty() {
+        target = after_whole_statement(&rest, target);
+    }
+    let (mut from_indent, mut to_indent) = (0, 0);
+    let mut filler = None;
+    // Passing only comments or blank lines leaves the structure as it is.
+    let crossed = rest
+        .iter()
+        .any(|s| (target <= s.start && s.start < start) || (remove_end < s.start && s.start < target));
+    if let Some(first) = moved.first().filter(|_| crossed) {
+        filler = plan_removal(&lines, &stmts, start, src_end - 1)?.1;
+        if is_else_branch(&first.code) {
+            return Err("elif/else는 짝이 되는 if와 떨어질 수 없어 따로 옮길 수 없습니다.".to_string());
+        }
+        from_indent = first.indent;
+        to_indent = resolve_target_indent(&rest, target, first.indent, first.kind, first.in_other)?;
+    }
+    let block: Vec<String> = lines[start..=remove_end]
+        .iter()
+        .map(|l| shift_indent(l, from_indent, to_indent))
+        .collect();
+    let insert_pos = if target > remove_end {
+        target - block.len() + usize::from(filler.is_some())
+    } else {
+        target
+    };
+    let mut owned: Vec<String> = lines.iter().map(|s| (*s).to_string()).collect();
+    owned.splice(start..=remove_end, filler);
+    owned.splice(insert_pos..insert_pos, block);
     Ok(join_lines(&owned, newline, ends_with_newline))
 }
 
@@ -1048,7 +1558,7 @@ fn split_top_level_kwarg(arg: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn extract_call_target(rest: &str) -> Option<String> {
+pub(crate) fn extract_call_target(rest: &str) -> Option<String> {
     let trimmed = rest.trim_start();
     if trimmed.is_empty()
         || trimmed.starts_with("screen ")
@@ -1069,8 +1579,7 @@ fn extract_call_target(rest: &str) -> Option<String> {
 
 fn is_quoted_literal(val: &str) -> bool {
     let t = val.trim();
-    (t.starts_with('"') && t.ends_with('"') && t.len() >= 2)
-        || (t.starts_with('\'') && t.ends_with('\'') && t.len() >= 2)
+    parse_quoted_string(t).is_some_and(|(_, consumed)| consumed == t.len())
 }
 
 fn tokenize_renpy_code(code: &str) -> Vec<String> {
@@ -1147,9 +1656,17 @@ fn patch_call_line(orig_line: &str, new_target: &str) -> Option<String> {
         .unwrap_or(rest_trim.len());
     let mut suffix = &rest_trim[name_end..];
     let target_trim = new_target.trim();
-    if target_trim.contains('(') && suffix.starts_with('(') {
+    let is_screen = has_leading_word(target_trim, "screen");
+    let is_expr = is_screen || has_leading_word(target_trim, "expression");
+    if (target_trim.contains('(') || is_expr) && suffix.starts_with('(') {
         if let Some(close_idx) = find_matching_paren(suffix, 0) {
             suffix = &suffix[close_idx + 1..];
+        }
+    }
+    // The new target brings its own `from` clause (or cannot have one).
+    if is_screen || target_trim.contains(" from ") || target_trim.contains(")from ") {
+        if let Some(idx) = rfind_outside_quotes(suffix, b"from ") {
+            suffix = suffix[..idx].trim_end();
         }
     }
     Some(format!("{pad}call {target_trim}{suffix}{trailing}"))
@@ -1192,7 +1709,7 @@ fn patch_audio_line(orig_line: &str, kind: &BlockKind) -> Option<String> {
             return None;
         }
         let file_val = file.as_deref().unwrap_or("");
-        out_tokens.push(format!("\"{}\"", escape_renpy_string(file_val)));
+        out_tokens.push(quote_literal(file_val, &tokens[2]));
         idx = 3;
     }
 
@@ -1271,8 +1788,8 @@ fn patch_choice_header_line(
     let new_norm = new_cond.map(str::trim).filter(|s| !s.is_empty());
     if new_norm == orig_norm {
         return Some(format!(
-            "{h_pad}\"{}\"{after_quote}{h_trailing}",
-            escape_renpy_string(new_text)
+            "{h_pad}{}{after_quote}{h_trailing}",
+            quote_literal(new_text, code_trimmed)
         ));
     }
     let trimmed_after = after_quote.trim_start();
@@ -1287,8 +1804,8 @@ fn patch_choice_header_line(
         .map(|c| format!(" if {c}"))
         .unwrap_or_default();
     Some(format!(
-        "{h_pad}\"{}\"{args_prefix}{cond_part}:{h_trailing}",
-        escape_renpy_string(new_text)
+        "{h_pad}{}{args_prefix}{cond_part}:{h_trailing}",
+        quote_literal(new_text, code_trimmed)
     ))
 }
 
@@ -1314,7 +1831,13 @@ fn patch_define_character_line(
     let first_trim = raw_args[0].trim();
     let had_tr_wrap = first_trim.starts_with("_(") && first_trim.ends_with(')');
     let mut out_args = Vec::new();
-    if display_name.is_empty() {
+    let name_literal = if had_tr_wrap { first_trim[2..].trim_start() } else { first_trim };
+    let old_name = parse_quoted_string(name_literal)
+        .map(|(v, _)| v)
+        .or_else(|| (first_trim == "None").then(String::new));
+    if old_name.as_deref() == Some(display_name) {
+        out_args.push(first_trim.to_string());
+    } else if display_name.is_empty() {
         out_args.push("None".to_string());
     } else if had_tr_wrap {
         out_args.push(format!("_(\"{}\")", escape_renpy_string(display_name)));
@@ -1336,7 +1859,7 @@ fn patch_define_character_line(
             if key == "color" {
                 color_seen = true;
                 if let Some(c) = color_norm {
-                    out_args.push(format!("color=\"{}\"", escape_renpy_string(c)));
+                    out_args.push(format!("color={}", quote_literal(c, val)));
                 } else if !is_quoted_literal(val) {
                     out_args.push(trimmed.to_string());
                 }
@@ -1345,7 +1868,7 @@ fn patch_define_character_line(
             if key == "image" {
                 img_seen = true;
                 if let Some(img) = img_norm {
-                    out_args.push(format!("image=\"{}\"", escape_renpy_string(img)));
+                    out_args.push(format!("image={}", quote_literal(img, val)));
                 } else if !is_quoted_literal(val) {
                     out_args.push(trimmed.to_string());
                 }
@@ -1386,60 +1909,46 @@ fn update_choice_directive(
         return;
     }
     let prefix = format!("{keyword} ");
-    let match_idx = body.iter().position(|line| {
-        let kt = strip_inline_comment(line.trim()).trim();
-        if !kt.starts_with(&prefix) {
-            return false;
-        }
-        if keyword == "call" && (kt.starts_with("call screen ") || kt.starts_with("call expression ")) {
-            return false;
-        }
-        true
+    let code_of = |line: &str| strip_inline_comment(line.trim()).trim().to_string();
+    let stmt_indices: Vec<usize> = (0..body.len()).filter(|&i| !code_of(&body[i]).is_empty()).collect();
+    // Statements nested deeper (if/else, menus) are not this choice's own jump or call.
+    let direct: Vec<usize> = stmt_indices
+        .iter()
+        .copied()
+        .filter(|&i| leading_spaces(&body[i]) == leading_spaces(&body[stmt_indices[0]]))
+        .collect();
+    let match_idx = direct.iter().copied().find(|&i| {
+        let kt = code_of(&body[i]);
+        kt.starts_with(&prefix)
+            && !(keyword == "call" && (kt.starts_with("call screen ") || kt.starts_with("call expression ")))
     });
-
-    if let Some(idx) = match_idx {
-        if let Some(target) = new_norm {
-            if keyword == "call" {
-                if let Some(patched) = patch_call_line(&body[idx], target) {
-                    body[idx] = patched;
-                    return;
-                }
-            }
-            let line_pad = leading_ws(&body[idx]).to_string();
-            let line_trailing = extract_trailing_comment(&body[idx]).to_string();
-            body[idx] = format!("{line_pad}{keyword} {target}{line_trailing}");
-        } else {
+    let Some(target) = new_norm else {
+        if let Some(idx) = match_idx {
             body.remove(idx);
         }
-    } else if let Some(target) = new_norm {
-        let stmt_indices: Vec<usize> = body
-            .iter()
-            .enumerate()
-            .filter_map(|(i, line)| {
-                let kt = strip_inline_comment(line.trim()).trim();
-                if kt.is_empty() || kt.starts_with('#') {
-                    None
-                } else {
-                    Some(i)
-                }
-            })
-            .collect();
-        if stmt_indices.len() == 1 {
-            let only_idx = stmt_indices[0];
-            if strip_inline_comment(body[only_idx].trim()).trim() == "pass" {
-                let line_pad = leading_ws(&body[only_idx]).to_string();
-                let line_trailing = extract_trailing_comment(&body[only_idx]).to_string();
-                body[only_idx] = format!("{line_pad}{keyword} {target}{line_trailing}");
-                return;
-            }
-        }
-        if let Some(&last_stmt_idx) = stmt_indices.last() {
-            let insert_pad = leading_ws(&body[last_stmt_idx]).to_string();
-            body.insert(last_stmt_idx + 1, format!("{insert_pad}{keyword} {target}"));
-        } else {
-            body.push(format!("{body_pad}{keyword} {target}"));
-        }
+        return;
+    };
+    let replaced_line =
+        |line: &str| format!("{}{keyword} {target}{}", leading_ws(line), extract_trailing_comment(line));
+    if let Some(idx) = match_idx {
+        let patched = if keyword == "call" { patch_call_line(&body[idx], target) } else { None };
+        body[idx] = patched.unwrap_or_else(|| replaced_line(&body[idx]));
+        return;
     }
+    let (Some(&last_direct), Some(&last_stmt)) = (direct.last(), stmt_indices.last()) else {
+        body.push(format!("{body_pad}{keyword} {target}"));
+        return;
+    };
+    let last_code = code_of(&body[last_direct]);
+    let ends_with_return = last_code == "return" || has_leading_word(&last_code, "return") || last_code.starts_with("return(");
+    if (stmt_indices.len() == 1 && last_code == "pass") || (keyword == "jump" && ends_with_return) {
+        body[last_direct] = replaced_line(&body[last_direct]);
+        return;
+    }
+    // A call goes before the statement that leaves the choice; anything after it would never run.
+    let insert_at = if ends_with_return || last_code.starts_with("jump ") { last_direct } else { last_stmt + 1 };
+    let line = format!("{}{keyword} {target}", leading_ws(&body[direct[0]]));
+    body.insert(insert_at, line);
 }
 
 fn patch_menu_block(
@@ -1622,8 +2131,8 @@ fn patch_replace_kind(
                         let name_end = rest_trim
                             .find(['(', ' ', '\t', ':'])
                             .unwrap_or(rest_trim.len());
-                        let suffix = &rest_trim[name_end..];
-                        return format!("{pad}label {name}{suffix}{trailing}");
+                        let suffix = if name.contains('(') { ":" } else { &rest_trim[name_end..] };
+                        return format!("{pad}label {}{suffix}{trailing}", name.trim());
                     }
                 }
             }
@@ -1645,6 +2154,20 @@ fn patch_replace_kind(
             BlockKind::Call { target } => {
                 if let Some(patched) = patch_call_line(orig_line, target) {
                     return patched;
+                }
+            }
+            BlockKind::Dialogue { speaker, attrs, text, transition } => {
+                if let Some(BlockKind::Dialogue { text: old, .. }) = parse_dialogue(code_trimmed) {
+                    if old == *text {
+                        let literal = quote_literal(text, &code_trimmed[code_trimmed.find(['"', '\'']).unwrap_or(0)..]);
+                        let empty = BlockKind::Dialogue {
+                            speaker: speaker.clone(),
+                            attrs: attrs.clone(),
+                            text: String::new(),
+                            transition: transition.clone(),
+                        };
+                        return format!("{}{trailing}", format_block(&empty, indent).replacen("\"\"", &literal, 1));
+                    }
                 }
             }
             BlockKind::Audio { .. } => {
@@ -1683,6 +2206,7 @@ pub fn apply_edit_patch(source: &str, patch: &BlockEditPatch) -> Result<String, 
             indent,
             kind,
         } => {
+            validate_kind(kind)?;
             let (lines, _newline, _ewn) = split_lines_preserve(source);
             if *start_line == 0 || *end_line < *start_line || *end_line > lines.len() {
                 return Err(format!(
@@ -1699,8 +2223,13 @@ pub fn apply_edit_patch(source: &str, patch: &BlockEditPatch) -> Result<String, 
             indent,
             kind,
         } => {
-            let formatted = format_block(kind, *indent);
-            Ok(insert_lines_after(source, *after_line, &formatted))
+            validate_kind(kind)?;
+            let (lines, _newline, _ewn) = split_lines_preserve(source);
+            let stmts = scan_statements(&lines);
+            let pos = after_whole_statement(&stmts, (*after_line).min(lines.len()));
+            let stmt_kind = if matches!(kind, BlockKind::Label { .. }) { StatementKind::Label } else { StatementKind::None };
+            let target_indent = resolve_target_indent(&stmts, pos, *indent, stmt_kind, false)?;
+            Ok(insert_lines_after(source, pos, &format_block(kind, target_indent)))
         }
         BlockEditPatch::Delete {
             start_line,
