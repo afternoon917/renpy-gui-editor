@@ -14,12 +14,16 @@ import { StatusBar } from "./components/RunConsole";
 import { SettingsModal } from "./components/SettingsModal";
 import { Toolbar } from "./components/Toolbar";
 import { ContextMenu } from "./components/ui/ContextMenu";
-import { cyclePaneRegion, installFocusModalityTracker, isImeComposing, isTextInputElement } from "./lib/a11y";
+import { useAutoPreview } from "./components/useAutoPreview";
+import { cyclePaneRegion, installFocusModalityTracker, isImeComposing, isTextUndoTarget } from "./lib/a11y";
 import * as api from "./lib/api";
+import { isCloseApproved, setCloseApproved, shouldBlockBrowserKey, uiScaleKeyAction } from "./lib/browserKeys";
 import { confirmAction, confirmUnsaved } from "./lib/confirmDialog";
+import { isAnyModalOpen } from "./lib/modalState";
 import { applyMotionLevel, playMotion } from "./lib/motion";
+import { openCodeSearch, toggleEditorPane, toggleMaximizeActivePane } from "./lib/paneCommands";
 import { applyUiScale, formatScalePct, UI_SCALE_KEY_STEP, UI_SCALE_WHEEL_STEP } from "./lib/uiScale";
-import { useEditorStore } from "./store/editorStore";
+import { discardScriptRecovery, flushScriptRecovery, useEditorStore } from "./store/editorStore";
 import { useLayoutStore } from "./store/layoutStore";
 import { useUiOverlayStore } from "./store/uiOverlayStore";
 
@@ -46,6 +50,7 @@ export function App() {
   const announcement = useUiOverlayStore((s) => s.announcement);
   const openPalette = useUiOverlayStore((s) => s.openPalette);
   const mainRef = useRef<HTMLElement | null>(null);
+  useAutoPreview();
   const prevWorkspaceRef = useRef(activeWorkspace);
 
   useEffect(() => {
@@ -87,6 +92,7 @@ export function App() {
         if (!proceed) return false;
       }
       const es = useEditorStore.getState();
+      let discardScript = false;
       if (es.dirty) {
         const fname = es.activeFile ?? "스크립트";
         const choice = await confirmUnsaved({
@@ -101,10 +107,34 @@ export function App() {
           const ok = await es.saveActiveFile();
           if (!ok) return false;
         }
+        discardScript = choice === "discard";
       }
-      return leaveDraft();
+      if (!(await leaveDraft())) return false;
+      // Only once the close is certain: a cancelled close keeps the buffer and its recovery copy.
+      if (discardScript) discardScriptRecovery();
+      return true;
     };
 
+    // Also on desktop: a WebView reload would otherwise drop unsaved work without asking.
+    // The native close flow asks through canClose, so it must not be asked (or blocked) again here.
+    const guard=(e:BeforeUnloadEvent)=>{
+      if(isCloseApproved())return
+      const benchDirty=useBench.getState().dirty
+      const scriptDirty=useEditorStore.getState().dirty
+      const inspDirty=useUiOverlayStore.getState().inspectorDirty
+      if(benchDirty){void recover()}
+      if(scriptDirty)flushScriptRecovery()
+      if(benchDirty||scriptDirty||inspDirty){e.preventDefault();e.returnValue=true}
+    }
+    const flush=()=>{
+      // A window closing after "저장 안 함" is hidden too and must not write the copy back.
+      if(!document.hidden||isCloseApproved())return
+      flushScriptRecovery()
+      if(useBench.getState().dirty)void recover()
+    }
+    window.addEventListener("beforeunload",guard)
+    document.addEventListener("visibilitychange",flush)
+    let stopClose=()=>{}
     if(api.isTauri()&&!/Android/i.test(navigator.userAgent)){
       let active=true
       let checking=false
@@ -113,24 +143,16 @@ export function App() {
         if(checking){e.preventDefault();return}
         checking=true
         try{
-          if(!await canClose())e.preventDefault()
+          const ok=await canClose()
+          setCloseApproved(ok)
+          if(!ok)e.preventDefault()
         }finally{
           checking=false
         }
       }))
-      return ()=>{active=false;void listener.then(stop=>stop())}
+      stopClose=()=>{active=false;void listener.then(stop=>stop())}
     }
-    const guard=(e:BeforeUnloadEvent)=>{
-      const benchDirty=useBench.getState().dirty
-      const scriptDirty=useEditorStore.getState().dirty
-      const inspDirty=useUiOverlayStore.getState().inspectorDirty
-      if(benchDirty){void recover()}
-      if(benchDirty||scriptDirty||inspDirty){e.preventDefault();e.returnValue=true}
-    }
-    const flush=()=>{if(document.hidden&&useBench.getState().dirty)void recover()}
-    window.addEventListener("beforeunload",guard)
-    document.addEventListener("visibilitychange",flush)
-    return ()=>{window.removeEventListener("beforeunload",guard);document.removeEventListener("visibilitychange",flush)}
+    return ()=>{stopClose();window.removeEventListener("beforeunload",guard);document.removeEventListener("visibilitychange",flush)}
   },[])
   // Keep native OS title bar synchronized
   useEffect(() => {
@@ -145,10 +167,10 @@ export function App() {
     }
   }, [projectIndex?.name, activeFile, dirty, activeWorkspace, work.current?.name, work.dirty]);
 
-  // Global Ctrl + Mouse Wheel UI Scale (yields to React Flow canvas zoom)
+  // Global Ctrl + Mouse Wheel UI Scale (yields to React Flow canvas zoom and viewers that zoom themselves)
   useEffect(() => {
     const onWheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
+      if (!(e.ctrlKey || e.metaKey) || e.defaultPrevented) return;
       if ((e.target as HTMLElement | null)?.closest(".react-flow")) return;
       e.preventDefault();
       const ls = useLayoutStore.getState();
@@ -179,19 +201,33 @@ export function App() {
     };
 
     const onGlobalContextMenu = (e: MouseEvent) => {
-      if ((e.target as Element | null)?.closest("dialog[open]")) return;
       if (e.defaultPrevented) return;
+      // The app menu would sit under a top-layer <dialog>, so its text fields keep the native one.
+      if ((e.target as Element | null)?.closest("dialog[open]") && isEditableTextControl(e.target)) return;
       e.preventDefault();
       if (!isEditableTextControl(e.target)) return;
 
       const el = e.target;
       const start = el.selectionStart ?? 0;
       const end = el.selectionEnd ?? 0;
-      const hasSel = end > start;
-      const selectedText = hasSel ? el.value.slice(start, end) : "";
+      // number/email inputs do not expose selection offsets, only the selected text.
+      const hasOffsets = el.selectionStart !== null;
+      const selectedText = hasOffsets
+        ? el.value.slice(start, end)
+        : document.activeElement === el
+          ? (window.getSelection()?.toString() ?? "")
+          : "";
+      const hasSel = selectedText.length > 0;
 
       const replaceSelection = (replacement: string) => {
         el.focus();
+        // Works on the live selection of every input type and keeps the native undo history.
+        try {
+          if (replacement ? document.execCommand("insertText", false, replacement) : document.execCommand("delete")) return;
+        } catch {
+          // fall through to the value setter
+        }
+        if (!hasOffsets) return;
         const s = el.selectionStart ?? start;
         const en = el.selectionEnd ?? end;
         try {
@@ -205,11 +241,7 @@ export function App() {
           el.setSelectionRange(s + replacement.length, s + replacement.length);
           el.dispatchEvent(new Event("input", { bubbles: true }));
         } catch {
-          try {
-            document.execCommand("insertText", false, replacement);
-          } catch {
-            // ignore
-          }
+          // ignore
         }
       };
 
@@ -280,6 +312,25 @@ export function App() {
     return () => window.removeEventListener("contextmenu", onGlobalContextMenu);
   }, []);
 
+  // Runs in the capture phase, before focus traps and draft guards, so nothing can let a reload,
+  // save-page or print through. Scale keys end here so a focused viewer does not zoom as well.
+  useEffect(() => {
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      const composing = isImeComposing(e);
+      if (shouldBlockBrowserKey(e, composing || isAnyModalOpen())) e.preventDefault();
+      const scale = composing ? null : uiScaleKeyAction(e);
+      if (!scale) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const ls = useLayoutStore.getState();
+      if (scale === "reset") ls.resetUiScale();
+      else ls.stepUiScale(scale === "up" ? UI_SCALE_KEY_STEP : -UI_SCALE_KEY_STEP);
+      useEditorStore.getState().setStatus(`UI 배율: ${formatScalePct(useLayoutStore.getState().uiScale)}`);
+    };
+    window.addEventListener("keydown", onKeyDownCapture, true);
+    return () => window.removeEventListener("keydown", onKeyDownCapture, true);
+  }, []);
+
   // Unified Windows-standard global keyboard accelerator router
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -288,28 +339,11 @@ export function App() {
       const es = useEditorStore.getState();
       const os = useUiOverlayStore.getState();
       const ls = useLayoutStore.getState();
-      const modalOpen = Boolean(
-        es.settingsOpen || es.lightboxImage || os.paletteMode || es.newProjectOpen || es.projectHubOpen || es.exportModalOpen,
-      );
-      const nativeDialogOpen = Boolean(document.querySelector("dialog[open]"));
-      const anyModalOpen = modalOpen || nativeDialogOpen;
       const key = e.key.toLowerCase();
       const mod = e.ctrlKey || e.metaKey;
 
-      // Allow UI scale accelerators even inside modals, but block all other global shortcuts behind modals/dialogs.
-      if (mod && !e.altKey && (e.key === "=" || e.key === "+" || e.key === "-" || e.key === "_" || e.key === "0")) {
-        e.preventDefault();
-        if (e.key === "0") {
-          ls.resetUiScale();
-          setStatus("UI 배율: 100%");
-        } else {
-          ls.stepUiScale(e.key === "=" || e.key === "+" ? UI_SCALE_KEY_STEP : -UI_SCALE_KEY_STEP);
-          setStatus(`UI 배율: ${formatScalePct(useLayoutStore.getState().uiScale)}`);
-        }
-        return;
-      }
-
-      if (anyModalOpen || e.defaultPrevented) return;
+      // F5 arrives already default-prevented by the browser-key guard above.
+      if (isAnyModalOpen() || (e.defaultPrevented && e.key !== "F5")) return;
 
       // Pane cycling (WinUI F6 / Shift+F6)
       if (e.key === "F6" && !os.contextMenu) {
@@ -341,7 +375,7 @@ export function App() {
           os.announce("창 최대화 해제");
           return;
         }
-        if (ls.maximizedPane) {
+        if (es.activeWorkspace === "editor" && ls.maximizedPane) {
           e.preventDefault();
           ls.setMaximizedPane(null);
           return;
@@ -354,32 +388,15 @@ export function App() {
       }
 
       if (mod && !e.altKey) {
-        // UI Scale: Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0
-        if (e.key === "=" || e.key === "+") {
-          e.preventDefault();
-          ls.stepUiScale(UI_SCALE_KEY_STEP);
-          setStatus(`UI 배율: ${formatScalePct(useLayoutStore.getState().uiScale)}`);
-          return;
-        }
-        if (e.key === "-" || e.key === "_") {
-          e.preventDefault();
-          ls.stepUiScale(-UI_SCALE_KEY_STEP);
-          setStatus(`UI 배율: ${formatScalePct(useLayoutStore.getState().uiScale)}`);
-          return;
-        }
-        if (e.key === "0") {
-          e.preventDefault();
-          ls.resetUiScale();
-          setStatus("UI 배율: 100%");
-          return;
-        }
         if (e.shiftKey && key === "m") {
           e.preventDefault();
-          if (es.activeWorkspace === "gui") {
-            ls.toggleMaximizeAssetPane(os.activeAssetPane);
-          } else {
-            ls.toggleMaximizePane(os.activePane);
-          }
+          toggleMaximizeActivePane();
+          return;
+        }
+        // The GUI CSS editor has no replace shortcut of its own; do not leave the workspace for it.
+        if (key === "h" && !e.shiftKey && es.activeWorkspace !== "gui") {
+          e.preventDefault();
+          openCodeSearch("code-replace");
           return;
         }
         if (e.shiftKey && key === "n") {
@@ -444,13 +461,14 @@ export function App() {
             ls.toggleAssetPane("asset_list");
             os.announce("에셋 목록 창 전환");
           } else {
-            ls.togglePane("sidebar");
+            toggleEditorPane("sidebar");
           }
           return;
         }
         if (key === "j" && !e.shiftKey) {
           e.preventDefault();
-          ls.togglePane("console");
+          if (es.runtimeCaps.is_mobile) return;
+          toggleEditorPane("console");
           return;
         }
         if (e.shiftKey && key === "l") {
@@ -484,7 +502,7 @@ export function App() {
         }
         if (
           (key === "z" || key === "y") &&
-          !isTextInputElement(e.target) &&
+          !isTextUndoTarget(e.target) &&
           (es.activeWorkspace === "editor" || es.activeWorkspace === "gui")
         ) {
           e.preventDefault();
@@ -501,13 +519,13 @@ export function App() {
             ls.toggleAssetPane("asset_inspector");
             os.announce("에셋 속성 창 전환");
           } else {
-            ls.togglePane("inspector");
+            toggleEditorPane("inspector");
           }
           return;
         }
         if (key === "p") {
           e.preventDefault();
-          ls.togglePane("preview");
+          toggleEditorPane("preview");
           return;
         }
       }

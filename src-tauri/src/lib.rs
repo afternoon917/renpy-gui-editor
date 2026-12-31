@@ -1,17 +1,21 @@
+mod export_paths;
 mod runner;
+mod settings_store;
+#[cfg(test)]
+mod test_util;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "android"))]
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use renpy_editor_core::{
     apply_edit_patch, apply_project_gui_design as core_apply_gui_design, build_flow_graph,
-    content_hash_bytes, create_asset_folder_in_project, decode_base64,
+    check_new_rel_path, content_hash_bytes, create_asset_folder_in_project, decode_base64,
     delete_managed_project as core_delete_managed_project, detect_line_ending, encode_base64,
-    evaluate_scene_state, export_project_zip_to_bytes, export_project_zip_to_file,
-    format_text_for_disk, import_asset_bytes_to_project, import_font_bytes_to_project,
+    evaluate_scene_state, export_project_zip_to_bytes_with_report,
+    export_project_zip_to_file_with_report, format_text_for_disk, import_asset_bytes_to_project, import_font_bytes_to_project,
     import_project_font as core_import_project_font, import_project_zip_bytes,
     list_managed_projects as core_list_managed_projects, move_asset_file_in_project, parse_script,
     read_project_build_config as core_read_build_config,
@@ -28,9 +32,19 @@ use runner::{
     RenpyRunner, SdkExportCapabilities, ZipExportResult,
 };
 #[cfg(not(target_os = "android"))]
-use runner::{inspect_sdk_capabilities, run_sdk_generate_gui};
+use runner::{inspect_sdk_capabilities, run_sdk_generate_gui, LogEvent};
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use settings_store::{load_settings, store_settings};
+use tauri::{AppHandle, Manager, RunEvent, State};
+#[cfg(not(target_os = "android"))]
+use tauri::Emitter;
+
+/// Heavy commands run off the main thread, so ones that pick or fill a project folder take this lock.
+static PROJECT_DIR_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_project_dirs() -> MutexGuard<'static, ()> {
+    PROJECT_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 struct AppState {
     settings: Mutex<EditorSettings>,
@@ -69,6 +83,9 @@ struct ZipBase64ExportResult {
     file_count: usize,
     size_bytes: u64,
     base64_zip: String,
+    warnings: Vec<String>,
+    sensitive_files: Vec<String>,
+    skipped_links: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,21 +101,17 @@ struct MovedAssetResult {
     index: ProjectIndex,
 }
 
-fn settings_path(app: &AppHandle) -> Option<PathBuf> {
-    let dir = app.path().app_data_dir().ok()?;
-    let _ = fs::create_dir_all(&dir);
-    Some(dir.join("settings.json"))
+fn settings_path(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("settings.json"))
+        .map_err(|e| format!("앱 데이터 경로를 확인할 수 없습니다: {e}"))
 }
 
 fn load_settings_from_disk(app: &AppHandle) -> EditorSettings {
-    if let Some(p) = settings_path(app) {
-        if let Ok(raw) = fs::read_to_string(&p) {
-            if let Ok(s) = serde_json::from_str::<EditorSettings>(&raw) {
-                return s;
-            }
-        }
-    }
-    EditorSettings::default()
+    settings_path(app)
+        .map(|p| load_settings(&p))
+        .unwrap_or_default()
 }
 
 fn allow_project_assets(app: &AppHandle, root: &str) {
@@ -149,13 +162,13 @@ fn get_runtime_capabilities(app: AppHandle) -> RuntimeCapabilities {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_managed_projects(app: AppHandle) -> Result<Vec<ManagedProjectInfo>, String> {
     let dir = managed_projects_dir(&app)?;
     core_list_managed_projects(&dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn import_project_zip(
     app: AppHandle,
     archive_name: String,
@@ -163,25 +176,28 @@ fn import_project_zip(
 ) -> Result<ProjectIndex, String> {
     let dir = managed_projects_dir(&app)?;
     let bytes = decode_base64(&base64_zip)?;
+    let _guard = lock_project_dirs();
     let index = import_project_zip_bytes(&dir, &archive_name, &bytes)?;
     allow_project_assets(&app, &index.root_path);
     Ok(index)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn export_project_zip_base64(
     project_root: String,
     include_rpyc: bool,
 ) -> Result<ZipBase64ExportResult, String> {
-    let (file_name, file_count, zip_bytes) =
-        export_project_zip_to_bytes(Path::new(&project_root), include_rpyc)?;
-    let size_bytes = zip_bytes.len() as u64;
+    let (report, zip_bytes) =
+        export_project_zip_to_bytes_with_report(Path::new(&project_root), include_rpyc)?;
     let base64_zip = encode_base64(&zip_bytes);
     Ok(ZipBase64ExportResult {
-        file_name,
-        file_count,
-        size_bytes,
+        file_name: report.file_name,
+        file_count: report.file_count,
+        size_bytes: report.size_bytes,
         base64_zip,
+        warnings: report.warnings,
+        sensitive_files: report.sensitive_files,
+        skipped_links: report.skipped_links,
     })
 }
 
@@ -191,7 +207,7 @@ fn delete_managed_project(app: AppHandle, project_root: String) -> Result<(), St
     core_delete_managed_project(&dir, Path::new(&project_root))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_project(app: AppHandle, path: String) -> Result<ProjectIndex, String> {
     let index = scan_project(Path::new(&path))?;
     allow_project_assets(&app, &index.root_path);
@@ -324,8 +340,9 @@ fn ensure_writable_sample_copy(app: &AppHandle, source_dir: &Path) -> PathBuf {
     src_canon
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn open_sample_project(app: AppHandle) -> Result<ProjectIndex, String> {
+    let _guard = lock_project_dirs();
     let bundled_dir = find_bundled_sample_dir(&app)
         .ok_or_else(|| "내장 샘플 프로젝트(sample-project)를 찾을 수 없습니다.".to_string())?;
     let sample_dir = ensure_writable_sample_copy(&app, &bundled_dir);
@@ -340,24 +357,22 @@ fn resolve_safe_script_path(game_dir: &Path, rel_path: &str) -> Result<(String, 
         &game_dir.canonicalize().map_err(|e| format!("게임 폴더 확인 실패: {e}"))?,
     );
     let full = game_canon.join(&clean_rel);
-    if full.exists() {
-        let full_canon = strip_windows_verbatim_prefix(
-            &full.canonicalize().map_err(|e| format!("파일 경로 확인 실패: {e}"))?,
-        );
-        if !full_canon.starts_with(&game_canon) {
-            return Err("프로젝트 game/ 폴더 외부 경로에는 접근할 수 없습니다.".to_string());
-        }
-        return Ok((clean_rel, full_canon));
+    // 아직 없는 폴더는 저장할 때 만들어지므로, 실제로 존재하는 가장 가까운 상위 경로까지 올라가 확인합니다.
+    // (끊어진 링크도 존재하는 항목으로 보고 거부합니다.)
+    let mut existing = full.as_path();
+    while fs::symlink_metadata(existing).is_err() {
+        existing = existing
+            .parent()
+            .ok_or_else(|| "파일 경로를 확인할 수 없습니다.".to_string())?;
     }
-    if let Some(parent) = full.parent() {
-        if parent.exists() {
-            let parent_canon = strip_windows_verbatim_prefix(
-                &parent.canonicalize().map_err(|e| format!("상위 폴더 확인 실패: {e}"))?,
-            );
-            if !parent_canon.starts_with(&game_canon) {
-                return Err("프로젝트 game/ 폴더 외부 경로에는 저장할 수 없습니다.".to_string());
-            }
-        }
+    let existing_canon = strip_windows_verbatim_prefix(
+        &existing.canonicalize().map_err(|e| format!("파일 경로 확인 실패: {e}"))?,
+    );
+    if !existing_canon.starts_with(&game_canon) {
+        return Err("프로젝트 game/ 폴더 외부 경로에는 접근할 수 없습니다.".to_string());
+    }
+    if existing == full {
+        return Ok((clean_rel, existing_canon));
     }
     Ok((clean_rel, full))
 }
@@ -399,7 +414,20 @@ fn save_script_file(
 ) -> Result<ScriptFilePayload, String> {
     let (_root, game_dir) = resolve_game_dir(Path::new(&project_root))?;
     let (clean_rel, full) = resolve_safe_script_path(&game_dir, &rel_path)?;
-    let existing_bytes = if full.exists() { fs::read(&full).ok() } else { None };
+    let existing_bytes = match fs::read(&full) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("'{clean_rel}' 파일을 읽을 수 없어 저장을 중단했습니다: {e}")),
+    };
+    // Without `force`, a file that was opened from disk and is gone now needs the user's decision.
+    if existing_bytes.is_none()
+        && !force.unwrap_or(false)
+        && expected_hash.as_deref().is_some_and(|s| !s.is_empty())
+    {
+        return Err(format!(
+            "EXTERNAL_MISSING:디스크에서 '{clean_rel}' 파일을 찾을 수 없습니다."
+        ));
+    }
     if let Some(bytes) = existing_bytes.as_deref() {
         if content.contains('\u{FFFD}') && std::str::from_utf8(bytes).is_err() {
             return Err("UTF-8이 아닌 원본 파일을 깨진 문자(\u{FFFD})가 포함된 상태로 덮어쓸 수 없습니다. 먼저 원본 파일을 UTF-8로 변환해 주세요.".to_string());
@@ -467,10 +495,11 @@ fn create_script_file(
     if !sanitized.to_lowercase().ends_with(".rpy") {
         sanitized.push_str(".rpy");
     }
-    let full = game_dir.join(&sanitized);
+    let (sanitized, full) = resolve_safe_script_path(&game_dir, &sanitized)?;
     if full.exists() {
         return Err(format!("이미 존재하는 파일입니다: {sanitized}"));
     }
+    check_new_rel_path(&sanitized)?;
     if let Some(parent) = full.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("디렉터리를 생성할 수 없습니다: {e}"))?;
@@ -491,6 +520,36 @@ fn create_script_file(
     })
 }
 
+const ALLOWED_IMPORT_EXTS: [&str; 11] = [
+    "png", "jpg", "jpeg", "webp", "avif", "svg", "ogg", "opus", "mp3", "wav", "flac",
+];
+
+/// Checks every source before anything is copied, so one bad file cannot leave a partial import.
+fn validate_import_sources(source_paths: &[String]) -> Result<Vec<(&Path, &str)>, String> {
+    source_paths
+        .iter()
+        .map(|raw_src| {
+            let src = Path::new(raw_src);
+            if !src.is_file() {
+                return Err(format!("파일을 찾을 수 없습니다: {raw_src}"));
+            }
+            let ext = src
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_lowercase())
+                .unwrap_or_default();
+            if !ALLOWED_IMPORT_EXTS.contains(&ext.as_str()) {
+                return Err(format!("지원하지 않는 에셋 형식입니다: {raw_src}"));
+            }
+            let file_name = src
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or_else(|| format!("파일 이름을 읽을 수 없습니다: {raw_src}"))?;
+            Ok((src, file_name))
+        })
+        .collect()
+}
+
 #[tauri::command]
 fn import_asset_files(
     app: AppHandle,
@@ -509,30 +568,12 @@ fn import_asset_files(
     } else {
         game_dir.join(&clean_sub)
     };
+    let sources = validate_import_sources(&source_paths)?;
     fs::create_dir_all(&dest_dir)
         .map_err(|e| format!("대상 폴더를 생성할 수 없습니다: {e}"))?;
 
-    let allowed_exts = [
-        "png", "jpg", "jpeg", "webp", "avif", "svg", "ogg", "opus", "mp3", "wav", "flac",
-    ];
     let mut added = Vec::new();
-    for raw_src in source_paths {
-        let src = Path::new(&raw_src);
-        if !src.is_file() {
-            return Err(format!("파일을 찾을 수 없습니다: {raw_src}"));
-        }
-        let ext = src
-            .extension()
-            .and_then(|s| s.to_str())
-            .map(|s| s.to_lowercase())
-            .unwrap_or_default();
-        if !allowed_exts.contains(&ext.as_str()) {
-            return Err(format!("지원하지 않는 에셋 형식입니다: {raw_src}"));
-        }
-        let file_name = src
-            .file_name()
-            .and_then(|s| s.to_str())
-            .ok_or_else(|| format!("파일 이름을 읽을 수 없습니다: {raw_src}"))?;
+    for (src, file_name) in sources {
         let dest = unique_dest_path(&dest_dir, file_name);
         fs::copy(src, &dest).map_err(|e| format!("파일 복사 실패 ({file_name}): {e}"))?;
         let rel = dest
@@ -623,7 +664,7 @@ fn apply_block_edit(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn compute_scene_state(
     project_root: String,
     content: String,
@@ -633,7 +674,7 @@ fn compute_scene_state(
     Ok(evaluate_scene_state(&index, &content, cursor_line))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn build_project_graph(project_root: String) -> Result<FlowGraph, String> {
     let index = scan_project(Path::new(&project_root))?;
     Ok(build_flow_graph(&index))
@@ -651,11 +692,7 @@ fn save_settings(
     state: State<'_, AppState>,
     settings: EditorSettings,
 ) -> Result<EditorSettings, String> {
-    if let Some(p) = settings_path(&app) {
-        let json = serde_json::to_string_pretty(&settings)
-            .map_err(|e| format!("설정 직렬화 실패: {e}"))?;
-        let _ = fs::write(p, json);
-    }
+    store_settings(&settings_path(&app)?, &settings)?;
     let mut guard = state.settings.lock().map_err(|_| "설정 락 획득 실패")?;
     *guard = settings.clone();
     Ok(settings)
@@ -730,7 +767,7 @@ fn stop_renpy_project(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn create_new_project(
     app: AppHandle,
     #[cfg_attr(target_os = "android", allow(unused_variables))] state: State<'_, AppState>,
@@ -741,8 +778,11 @@ fn create_new_project(
         let dir = managed_projects_dir(&app)?;
         options.parent_dir = dir.to_string_lossy().to_string();
     }
-    let sample_dir = find_bundled_sample_dir(&app);
-    let index = scaffold_new_project(&options, sample_dir.as_deref())?;
+    let index = {
+        let _guard = lock_project_dirs();
+        let sample_dir = find_bundled_sample_dir(&app);
+        scaffold_new_project(&options, sample_dir.as_deref())?
+    };
     #[cfg(not(target_os = "android"))]
     if use_sdk_generate_gui {
         let settings = state
@@ -750,7 +790,17 @@ fn create_new_project(
             .lock()
             .map_err(|_| "설정 락 획득 실패")?
             .clone();
-        let _ = run_sdk_generate_gui(&app, &settings, Path::new(&index.root_path), &options);
+        if let Err(e) =
+            run_sdk_generate_gui(&app, &settings, Path::new(&index.root_path), &options)
+        {
+            let _ = app.emit(
+                "renpy-log",
+                LogEvent {
+                    stream: "stderr".into(),
+                    line: format!("[새 프로젝트] {e}"),
+                },
+            );
+        }
     }
     allow_project_assets(&app, &index.root_path);
     Ok(index)
@@ -823,23 +873,26 @@ fn export_renpy_game(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn export_project_zip(
     project_root: String,
     dest_zip_path: String,
     include_rpyc: bool,
 ) -> Result<ZipExportResult, String> {
     let dest = clean_path_str(&dest_zip_path);
-    let (file_count, size_bytes) =
-        export_project_zip_to_file(Path::new(&project_root), &dest, include_rpyc)?;
+    let report =
+        export_project_zip_to_file_with_report(Path::new(&project_root), &dest, include_rpyc)?;
     Ok(ZipExportResult {
         output_path: dest.to_string_lossy().to_string(),
-        file_count,
-        size_bytes,
+        file_count: report.file_count,
+        size_bytes: report.size_bytes,
+        warnings: report.warnings,
+        sensitive_files: report.sensitive_files,
+        skipped_links: report.skipped_links,
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_export_artifacts(dest_dir: String) -> Result<Vec<ExportArtifactEntry>, String> {
     let dir = clean_path_str(&dest_dir);
     Ok(list_dir_artifacts(&dir))
@@ -996,6 +1049,92 @@ pub fn run() {
             import_project_font,
             write_binary_file,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            // 앱을 닫으면 실행 중인 게임·빌드 프로세스도 함께 종료합니다.
+            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = state.runner.kill_current();
+                }
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use test_util::temp_dir;
+
+    #[test]
+    fn safe_script_path_allows_new_nested_folders() {
+        let tmp = temp_dir("safe_path");
+        let game = tmp.join("game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("script.rpy"), "").unwrap();
+        let canon = strip_windows_verbatim_prefix(&game.canonicalize().unwrap());
+        let (rel, full) = resolve_safe_script_path(&game, "a/b/new.rpy").unwrap();
+        assert_eq!((rel.as_str(), full), ("a/b/new.rpy", canon.join("a/b/new.rpy")));
+        assert_eq!(resolve_safe_script_path(&game, "script.rpy").unwrap().1, canon.join("script.rpy"));
+        assert!(resolve_safe_script_path(&game, "../x.rpy").is_err());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn safe_script_path_rejects_links_leaving_game() {
+        use std::os::unix::fs::symlink;
+        let tmp = temp_dir("safe_link");
+        let (game, outside) = (tmp.join("game"), tmp.join("outside"));
+        fs::create_dir_all(game.join("real")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, game.join("link")).unwrap();
+        symlink(tmp.join("missing"), game.join("dangling")).unwrap();
+        symlink(game.join("real"), game.join("inner")).unwrap();
+        assert!(resolve_safe_script_path(&game, "link/x.rpy").is_err());
+        // 바로 위 폴더가 아직 없어도 상위 링크가 game/ 밖을 가리키면 거부합니다.
+        assert!(resolve_safe_script_path(&game, "link/new/deep/x.rpy").is_err());
+        assert!(resolve_safe_script_path(&game, "dangling/x.rpy").is_err());
+        assert!(resolve_safe_script_path(&game, "inner/new/x.rpy").is_ok());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn saving_a_deleted_script_asks_before_recreating_it() {
+        let tmp = temp_dir("save_missing");
+        fs::create_dir_all(tmp.join("game")).unwrap();
+        let root = tmp.to_string_lossy().to_string();
+        let save = |hash: Option<&str>, force: bool| {
+            let hash = hash.map(str::to_string);
+            save_script_file(root.clone(), "a/new.rpy".into(), "label x:\n".into(), None, None, hash, Some(force))
+        };
+        let err = save(Some("deadbeef"), false).unwrap_err();
+        assert!(err.starts_with("EXTERNAL_MISSING:"), "{err}");
+        assert!(!tmp.join("game/a").exists());
+        save(Some("deadbeef"), true).unwrap();
+        assert!(tmp.join("game/a/new.rpy").is_file());
+        fs::remove_dir_all(tmp.join("game/a")).unwrap();
+        // A file that never came from disk is simply written.
+        save(None, false).unwrap();
+        fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn import_sources_are_all_validated_first() {
+        let tmp = temp_dir("import_src");
+        let paths: Vec<String> = ["a.png", "b.OGG", "c.gif"]
+            .iter()
+            .map(|n| {
+                let p = tmp.join(n);
+                fs::write(&p, b"x").unwrap();
+                p.to_string_lossy().to_string()
+            })
+            .collect();
+        let ok = validate_import_sources(&paths[..2]).unwrap();
+        assert_eq!(ok.iter().map(|(_, n)| *n).collect::<Vec<_>>(), ["a.png", "b.OGG"]);
+        assert!(validate_import_sources(&paths).unwrap_err().contains("c.gif"));
+        let missing = [paths[0].clone(), tmp.join("none.png").to_string_lossy().to_string()];
+        assert!(validate_import_sources(&missing).is_err());
+        fs::remove_dir_all(&tmp).unwrap();
+    }
 }

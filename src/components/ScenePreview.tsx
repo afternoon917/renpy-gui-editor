@@ -2,6 +2,7 @@ import {openDesign} from "../store/workbench";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
 import { assetUrl } from "../lib/api";
+import { shownDialogueLine } from "../lib/scriptLines";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -106,7 +107,11 @@ export function ScenePreview() {
     if (found) openImageLightbox(found);
   };
 
+  // The box keeps showing the last line of dialogue while the cursor sits on show/play/hide.
+  const dialogueLine = sceneState ? (shownDialogueLine(blocks, sceneState.cursor_line) ?? sceneState.cursor_line) : 1;
+
   const editCurrentLineInInspector = (line: number) => {
+    setAutoPlaying(false);
     setCursorLine(line);
     ensurePaneVisible("inspector");
     window.setTimeout(() => requestFocus("inspector"), 20);
@@ -401,7 +406,7 @@ export function ScenePreview() {
                     src={spriteUrl}
                     alt={ch.spec}
                     draggable={false}
-                    className="h-full w-auto max-w-[260px] object-contain drop-shadow-[0_10px_18px_rgba(0,0,0,0.55)] group-hover:outline group-hover:outline-2 group-hover:outline-cyan-300"
+                    className="h-full w-auto max-w-none shrink-0 object-contain object-bottom drop-shadow-[0_10px_18px_rgba(0,0,0,0.55)] group-hover:outline group-hover:outline-2 group-hover:outline-cyan-300"
                   />
                 ) : (
                   <div className="mb-16 px-2.5 py-1 ui-tip text-[10.5px]">{ch.spec}</div>
@@ -459,10 +464,10 @@ export function ScenePreview() {
           {/* Dialogue Box */}
           {sceneState?.dialogue_text && (
             <div
-              onClick={() => setCursorLine(sceneState.cursor_line)}
+              onClick={() => setCursorLine(dialogueLine)}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                editCurrentLineInInspector(sceneState.cursor_line);
+                editCurrentLineInInspector(dialogueLine);
               }}
               onContextMenu={(e) => {
                 e.preventDefault();
@@ -475,9 +480,9 @@ export function ScenePreview() {
                     {
                       id: "dlg-edit",
                       label: "속성에서 대사 편집",
-                      shortcut: "Enter / 더블클릭",
+                      shortcut: "더블클릭",
                       icon: "wrench",
-                      onSelect: () => editCurrentLineInInspector(sceneState.cursor_line),
+                      onSelect: () => editCurrentLineInInspector(dialogueLine),
                     },
                     {
                       id: "dlg-gui",
@@ -488,10 +493,10 @@ export function ScenePreview() {
                     },
                     {
                       id: "dlg-code",
-                      label: `코드 줄로 포커스 (L${sceneState.cursor_line})`,
+                      label: `코드 줄로 포커스 (L${dialogueLine})`,
                       icon: "page_code",
                       onSelect: () => {
-                        setCursorLine(sceneState.cursor_line);
+                        setCursorLine(dialogueLine);
                         requestFocus("code");
                       },
                     },
@@ -499,7 +504,7 @@ export function ScenePreview() {
                 });
               }}
               className="absolute inset-x-2.5 bottom-2 z-20 cursor-pointer"
-              title="클릭: 대사 선택 · Enter/더블클릭: 속성 편집"
+              title="클릭: 대사 선택 · 더블클릭: 속성 편집"
             >
               {sceneState.speaker_name && (
                 <div

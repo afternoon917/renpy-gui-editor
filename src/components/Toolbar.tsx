@@ -11,6 +11,7 @@ import {
   PANE_META,
 } from "../lib/dockLayout";
 import { ASSET_BUILTIN_PRESETS, BUILTIN_PRESETS } from "../lib/dockPresets";
+import { toggleEditorPane, toggleMaximizeActivePane } from "../lib/paneCommands";
 import { useEditorStore, type WorkspaceTab } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
@@ -59,15 +60,12 @@ export function Toolbar() {
     customPresets,
     maximizedPane,
     applyPreset,
-    togglePane,
-    toggleMaximizePane,
     resetLayout,
     assetDockTree,
     assetActivePresetId,
     assetMaximizedPane,
     applyAssetPreset,
     toggleAssetPane,
-    toggleMaximizeAssetPane,
     resetAssetLayout,
   } = useLayoutStore();
   const activePane = useUiOverlayStore((s) => s.activePane);
@@ -301,7 +299,7 @@ export function Toolbar() {
                   : `현재 창 최대화 (${ASSET_PANE_META[activeAssetPane].shortTitle})`,
                 shortcut: "Ctrl+Shift+M",
                 icon: "application_side_expand" as const,
-                onSelect: () => toggleMaximizeAssetPane(activeAssetPane),
+                onSelect: toggleMaximizeActivePane,
               },
               {
                 id: "asset-layout-settings",
@@ -358,7 +356,7 @@ export function Toolbar() {
                 id: `pane-toggle-${paneId}`,
                 label: `창 표시: ${PANE_META[paneId].title}`,
                 checked: hasPane(dockTree, paneId),
-                onSelect: () => togglePane(paneId),
+                onSelect: () => toggleEditorPane(paneId),
               })),
               { type: "separator" as const },
               {
@@ -366,7 +364,7 @@ export function Toolbar() {
                 label: maximizedPane ? "최대화 창 복원" : `현재 창 최대화 (${PANE_META[activePane].shortTitle})`,
                 shortcut: "Ctrl+Shift+M",
                 icon: "application_side_expand" as const,
-                onSelect: () => toggleMaximizePane(activePane),
+                onSelect: toggleMaximizeActivePane,
               },
               {
                 id: "save-preset-dlg",
@@ -497,9 +495,9 @@ export function Toolbar() {
                   { id: "tb-asset-code", label: "GUI 코드 표시", checked: hasPane(assetDockTree, "asset_code"), onSelect: () => toggleAssetPane("asset_code") },
                 ]
               : [
-                  { id: "tb-sidebar", label: "탐색기 창 표시", shortcut: "Ctrl+B", checked: sidebarOpen, onSelect: () => togglePane("sidebar") },
-                  { id: "tb-preview", label: "장면 미리보기 표시", shortcut: "Ctrl+Alt+P", checked: previewOpen, onSelect: () => togglePane("preview") },
-                  { id: "tb-inspector", label: "속성 표시", shortcut: "Ctrl+Alt+B", checked: inspectorOpen, onSelect: () => togglePane("inspector") },
+                  { id: "tb-sidebar", label: "탐색기 창 표시", shortcut: "Ctrl+B", checked: sidebarOpen, onSelect: () => toggleEditorPane("sidebar") },
+                  { id: "tb-preview", label: "장면 미리보기 표시", shortcut: "Ctrl+Alt+P", checked: previewOpen, onSelect: () => toggleEditorPane("preview") },
+                  { id: "tb-inspector", label: "속성 표시", shortcut: "Ctrl+Alt+B", checked: inspectorOpen, onSelect: () => toggleEditorPane("inspector") },
                 ]),
             { type: "separator" },
             { id: "tb-layout", label: "작업 공간 배치 설정…", icon: "layout", onSelect: () => openSettings("layout") },

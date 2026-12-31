@@ -90,13 +90,13 @@ describe("assetFolders", () => {
   it("computes Ren'Py image tag impact when moving files between folders", () => {
     const noChange = previewMoveImpact("image", "images/bg club.jpg", "images/bg");
     expect(noChange.nextRel).toBe("images/bg/bg club.jpg");
-    // In Ren'Py, deriveImageSpec strips folder prefix or includes subfolder attrs
-    expect(typeof noChange.oldSpec).toBe("string");
-    expect(typeof noChange.newSpec).toBe("string");
+    // Ren'Py names images after the file name, so folders never matter.
+    expect(noChange.oldSpec).toBe("bg club");
+    expect(noChange.newSpec).toBe("bg club");
 
     const ch1 = previewMoveImpact("image", "images/bg club.jpg", "images/ch1");
     expect(ch1.nextRel).toBe("images/ch1/bg club.jpg");
-    expect(ch1.specChanged).toBe(true);
+    expect(ch1.specChanged).toBe(false);
 
     const aud = previewMoveImpact("audio", "illurock.opus", "audio/bgm");
     expect(aud.nextRel).toBe("audio/bgm/illurock.opus");

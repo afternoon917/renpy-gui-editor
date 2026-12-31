@@ -49,6 +49,33 @@ Windows용 **하이브리드 Ren'Py 스크립트 GUI 에디터**입니다. **Tau
 3. 앱을 열면 Ren'Py 공식 기본 예제 프로젝트(**The Question**, 한국어 번역 `tl/korean/` 포함)가 자동으로 로드됩니다.
 4. 실제 게임 창으로 테스트하려면 우측 상단 **엔진 설정**에서 `renpy-rust-loader` 폴더(또는 Ren'Py SDK 폴더 / `renpy.exe`) 경로를 지정한 뒤 **실행**을 누르세요.
 
+## Android 태블릿 APK
+
+> **주의:** 앱을 제거하면 앱 안에 보관된 프로젝트가 **모두 삭제**됩니다. 제거하거나 다시 설치하기 전에 반드시 ZIP으로 백업하세요.
+
+- 아티팩트 이름이 `renpy-gui-editor-android-arm64-sideload-test-key`이면 빌드마다 바뀌는 임시 키로 서명한 테스트용입니다. 서명이 달라 기존 앱 위에 업데이트로 설치할 수 없습니다.
+- 업데이트 설치가 되는 APK(`renpy-gui-editor-android-arm64`)를 만들려면 아래처럼 고정 서명 키를 등록합니다.
+
+### Android APK 서명 설정
+
+1. 키를 한 번만 만들고 안전한 곳에 따로 보관합니다. 키를 잃어버리면 더 이상 업데이트를 배포할 수 없습니다.
+
+   ```bash
+   keytool -genkeypair -v -keystore release.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias renpy_studio
+   base64 -w0 release.jks    # macOS: base64 -i release.jks
+   ```
+
+2. GitHub 저장소의 **Settings → Secrets and variables → Actions**에 시크릿 4개를 등록합니다.
+
+   | 시크릿 | 값 |
+   | --- | --- |
+   | `ANDROID_KEYSTORE_BASE64` | 위 `base64` 명령의 출력 |
+   | `ANDROID_KEYSTORE_PASSWORD` | 키 저장소 비밀번호 |
+   | `ANDROID_KEY_ALIAS` | 키 별칭 (예: `renpy_studio`) |
+   | `ANDROID_KEY_PASSWORD` | 키 비밀번호 (PKCS12는 키 저장소 비밀번호와 같음) |
+
+키 파일(`*.jks`, `*.keystore`)은 저장소에 커밋하지 마세요. 임시 키 APK에서 고정 키 APK로 처음 옮길 때는 한 번 제거 후 설치해야 하므로 먼저 프로젝트를 백업하세요.
+
 ## 로컬 개발 명령
 
 ```bash

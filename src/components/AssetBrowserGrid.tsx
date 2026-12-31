@@ -192,7 +192,22 @@ export function AssetBrowserGrid({
           ))}
         </nav>
 
-        <div className="flex flex-wrap items-center gap-1.5 ml-auto shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 ml-auto min-w-0 justify-end">
+          {playingPath !== null && (
+            <button
+              type="button"
+              className="win98-btn-compact is-active !min-h-[24px] !px-2 text-[11px]"
+              onClick={() => {
+                audioRef.current?.pause();
+                setPlayingPath(null);
+              }}
+              title={`미리듣기 정지: ${playingPath}`}
+            >
+              <SilkIcon name="control_stop_blue" size={12} />
+              <span>미리듣기 정지</span>
+            </button>
+          )}
+
           {selectedFolder !== null && (
             <button
               type="button"
@@ -344,7 +359,7 @@ export function AssetBrowserGrid({
                 const hasDraft = draftPaths.has(img.rel_path);
                 return (
                   <article
-                    key={img.rel_path}
+                    key={`${img.rel_path}\n${img.spec}`}
                     draggable
                     onDragStart={(e) => handleDragStart(e, img)}
                     className={`aw-asset-card ${selected ? "is-selected" : ""}`}

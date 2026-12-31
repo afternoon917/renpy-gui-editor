@@ -96,11 +96,16 @@ export const useUiOverlayStore = create<UiOverlayState>((set, get) => ({
     const prev = get().contextMenu?.triggerEl;
     set({ contextMenu: null });
     if (restoreFocus && prev && prev.isConnected) {
+      const region = prev.closest("[data-pane-region]");
       window.setTimeout(() => {
         const ae = document.activeElement;
-        if (prev.isConnected && (!ae || ae === document.body || ae === document.documentElement)) {
-          prev.focus();
-        }
+        if (ae && ae !== document.body && ae !== document.documentElement) return;
+        // The chosen item opened a modal, which places focus itself.
+        const modal = document.querySelector('dialog[open], [aria-modal="true"]');
+        if (modal && !modal.contains(prev)) return;
+        if (prev.isConnected) prev.focus();
+        // The item rebuilt its row (duplicate, delete): stay in the same pane.
+        else if (region?.isConnected) region.querySelector<HTMLElement>("[data-pane-focus]")?.focus();
       }, 0);
     }
   },

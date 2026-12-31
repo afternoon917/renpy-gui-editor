@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, useFocusTrap } from "../lib/a11y";
 import { checkEngine } from "../lib/api";
+import { useBackdropDismiss } from "../lib/backdropDismiss";
 import { confirmAction } from "../lib/confirmDialog";
 import {
   ALL_ASSET_DOCK_PANES,
@@ -135,10 +136,25 @@ export function SettingsModal() {
 
   const handoff = useModalHandoff(settingsOpen);
 
+  const requestClose = async () => {
+    if (JSON.stringify(draft) !== JSON.stringify(settings)) {
+      const ok = await confirmAction({
+        title: "저장하지 않은 엔진 설정",
+        message: "엔진 연결 설정의 변경 사항을 저장하지 않고 창을 닫을까요?",
+        confirmLabel: "버리고 닫기",
+        cancelLabel: "계속 편집",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setSettingsOpen(false);
+  };
+  const backdrop = useBackdropDismiss(() => void requestClose());
+
   useFocusTrap(dialogRef, settingsOpen, {
     initialFocusRef: initialFocusTargetRef,
     restoreFocus: true,
-    onEscape: () => setSettingsOpen(false),
+    onEscape: () => void requestClose(),
   });
 
   if (!settingsOpen) return null;
@@ -215,7 +231,7 @@ export function SettingsModal() {
     <div
       data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[85] bg-black/45 flex items-center justify-center p-4"
-      onClick={() => setSettingsOpen(false)}
+      {...backdrop}
     >
       <div
         ref={dialogRef}
@@ -238,7 +254,7 @@ export function SettingsModal() {
             <span>{titleText}</span>
           </div>
           <div className="title-bar-controls">
-            <button type="button" aria-label="Close" onClick={() => setSettingsOpen(false)} />
+            <button type="button" aria-label="Close" onClick={() => void requestClose()} />
           </div>
         </div>
 
@@ -391,7 +407,7 @@ export function SettingsModal() {
                 ))}
               </details>
               <div className="flex justify-end pt-1">
-                <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => setSettingsOpen(false)}>
+                <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => void requestClose()}>
                   닫기
                 </button>
               </div>
@@ -612,7 +628,7 @@ export function SettingsModal() {
                     >
                       <SilkIcon name="arrow_refresh" size={12} /> 기본 레이아웃 복원
                     </button>
-                    <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => setSettingsOpen(false)}>
+                    <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => void requestClose()}>
                       닫기
                     </button>
                   </div>
@@ -710,7 +726,7 @@ export function SettingsModal() {
                     >
                       <SilkIcon name="arrow_refresh" size={12} /> 기본 에셋 배치 복원
                     </button>
-                    <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => setSettingsOpen(false)}>
+                    <button type="button" className="win98-btn-compact win98-btn-primary" onClick={() => void requestClose()}>
                       닫기
                     </button>
                   </div>

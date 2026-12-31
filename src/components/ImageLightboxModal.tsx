@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing, useFocusTrap } from "../lib/a11y";
 import { assetUrl } from "../lib/api";
+import { findImageUsages } from "../lib/imageUsage";
+import { insertKindAtCursor } from "../lib/insertAtCursor";
+import { computeInsertPosition } from "../lib/insertPosition";
+import type { BlockKind } from "../lib/types";
 import { useModalHandoff } from "../lib/useModalHandoff";
 import { useEditorStore } from "../store/editorStore";
 import { SilkIcon } from "./SilkIcon";
@@ -14,8 +18,8 @@ export function ImageLightboxModal() {
     projectIndex,
     allScriptContents,
     cursorLine,
-    blocks,
-    applyEdit,
+    content,
+    activeFile,
     openFile,
     setStatus,
   } = useEditorStore();
@@ -27,11 +31,14 @@ export function ImageLightboxModal() {
   const [zoom, setZoom] = useState<"fit" | number>("fit");
   const [checker, setChecker] = useState(true);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
+  const [insertError, setInsertError] = useState("");
 
   useEffect(() => {
     setZoom("fit");
     setNaturalSize(null);
   }, [lightboxImage?.rel_path]);
+
+  useEffect(() => setInsertError(""), [lightboxImage]);
 
   useEffect(() => {
     const el = viewportRef.current;
@@ -58,7 +65,9 @@ export function ImageLightboxModal() {
     return projectIndex.images.filter((i) => i.is_gui === lightboxImage.is_gui);
   }, [lightboxImage, projectIndex]);
 
-  const galleryIdx = lightboxImage ? gallery.findIndex((i) => i.rel_path === lightboxImage.rel_path) : -1;
+  const galleryIdx = lightboxImage
+    ? gallery.findIndex((i) => i.rel_path === lightboxImage.rel_path && i.spec === lightboxImage.spec)
+    : -1;
 
   const goPrev = () => {
     if (gallery.length <= 1 || galleryIdx < 0) return;
@@ -70,26 +79,26 @@ export function ImageLightboxModal() {
     openImageLightbox(gallery[(galleryIdx + 1) % gallery.length]);
   };
 
-  const usages = useMemo(() => {
-    if (!lightboxImage) return [];
-    const spec = lightboxImage.spec.toLowerCase();
-    const out: { file: string; line: number; text: string }[] = [];
-    for (const [file, text] of Object.entries(allScriptContents)) {
-      if (file.startsWith("tl/")) continue;
-      const lines = text.split("\n");
-      lines.forEach((raw, idx) => {
-        if (raw.toLowerCase().includes(spec)) {
-          out.push({ file, line: idx + 1, text: raw.trim() });
-        }
-      });
-    }
-    return out;
-  }, [lightboxImage, allScriptContents]);
+  const usages = useMemo(
+    () => (lightboxImage ? findImageUsages(allScriptContents, lightboxImage, projectIndex?.images) : []),
+    [lightboxImage, allScriptContents, projectIndex?.images],
+  );
+
+  const insertPos = useMemo(
+    () => (lightboxImage && activeFile ? computeInsertPosition(content, cursorLine) : null),
+    [lightboxImage, activeFile, content, cursorLine],
+  );
 
   if (!lightboxImage) return null;
 
   const url = assetUrl(lightboxImage.abs_path, projectIndex?.game_path);
-  const activeIndent = blocks.find((b) => cursorLine >= b.start_line && cursorLine <= b.end_line)?.indent ?? 4;
+
+  const insert = async (kind: BlockKind) => {
+    setInsertError("");
+    const res = await insertKindAtCursor(kind);
+    if (res.ok) closeImageLightbox();
+    else setInsertError(res.message);
+  };
 
   const copyTag = async () => {
     try {
@@ -101,7 +110,8 @@ export function ImageLightboxModal() {
   };
 
   const onDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (isImeComposing(e)) return;
+    // Ctrl/Alt 조합(UI 배율 등)은 앱 단축키에 맡긴다.
+    if (isImeComposing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       goPrev();
@@ -227,22 +237,11 @@ export function ImageLightboxModal() {
               <button type="button" className="win98-btn-compact" onClick={() => void copyTag()}>
                 <SilkIcon name="page_copy" size={12} /> 태그 복사
               </button>
-              <span className="ml-2 ui-muted">L{cursorLine} 아래 삽입</span>
+              <span className="ml-2 ui-muted">{insertPos ? `L${insertPos.afterLine} 아래 삽입` : "삽입할 수 없는 위치"}</span>
               <button
                 type="button"
                 className="win98-btn-compact"
-                onClick={() => {
-                  void applyEdit(
-                    {
-                      op: "insert_kind_after",
-                      after_line: cursorLine,
-                      indent: activeIndent,
-                      kind: { type: "scene", image_spec: lightboxImage.spec, transition: "fade" },
-                    },
-                    cursorLine + 1,
-                  );
-                  closeImageLightbox();
-                }}
+                onClick={() => void insert({ type: "scene", image_spec: lightboxImage.spec, transition: "fade" })}
               >
                 <SilkIcon name="image" size={12} /> scene
               </button>
@@ -252,23 +251,17 @@ export function ImageLightboxModal() {
                   title={`show · 캐릭터 배치 ${pos}`}
                   type="button"
                   className="win98-btn-compact"
-                  onClick={() => {
-                    void applyEdit(
-                      {
-                        op: "insert_kind_after",
-                        after_line: cursorLine,
-                        indent: activeIndent,
-                        kind: { type: "show", image_spec: lightboxImage.spec, position: pos, transition: "dissolve" },
-                      },
-                      cursorLine + 1,
-                    );
-                    closeImageLightbox();
-                  }}
+                  onClick={() => void insert({ type: "show", image_spec: lightboxImage.spec, position: pos, transition: "dissolve" })}
                 >
                   {pos === "left" ? "좌" : pos === "center" ? "중" : "우"}
                 </button>
               ))}
             </div>
+            {insertError && (
+              <div role="alert" className="w-full text-[11px] text-[var(--ui-danger)]">
+                {insertError}
+              </div>
+            )}
           </div>
 
           {/* Main preview + side metadata/usages */}
@@ -277,7 +270,7 @@ export function ImageLightboxModal() {
               ref={viewportRef}
               onDoubleClick={() => setZoom((z) => (z === "fit" ? 100 : "fit"))}
               title="휠: 확대/축소 · 더블클릭: 맞춤/100% · ←/→: 이전/다음 이미지"
-              className={`md:col-span-8 win98-inset min-h-[320px] max-h-[60vh] overflow-auto flex items-center justify-center p-2 ${
+              className={`md:col-span-8 win98-inset min-h-[320px] max-h-[60vh] overflow-auto flex p-2 ${
                 checker ? "checkerboard-bg" : "bg-[#141720]"
               }`}
             >
@@ -296,10 +289,10 @@ export function ImageLightboxModal() {
                         ? { width: `${Math.round(naturalSize.w * (zoom / 100))}px`, height: "auto", maxWidth: "none" }
                         : { width: `${zoom}%`, maxWidth: "none" }
                   }
-                  className="select-none"
+                  className="select-none m-auto shrink-0"
                 />
               ) : (
-                <span className="text-xs ui-muted">미리보기를 불러올 수 없습니다.</span>
+                <span className="m-auto text-xs ui-muted">미리보기를 불러올 수 없습니다.</span>
               )}
             </div>
 

@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { computeRovingIndex, isImeComposing } from "../../lib/a11y";
+import { computeRovingIndex, isImeComposing, onFocusLeft } from "../../lib/a11y";
+import { onModalOpened } from "../../lib/modalState";
 import { getCssZoomFactor } from "../../lib/uiScale";
 import type { ContextMenuItem } from "../../store/uiOverlayStore";
 import { SilkIcon } from "../SilkIcon";
@@ -77,11 +78,17 @@ export function DesktopMenuBar({ menus, ariaLabel = "주 메뉴 바" }: DesktopM
       els?.[targetIdx]?.focus();
     }, 0);
 
-    const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (menuRef.current?.contains(target)) return;
-      if (Object.values(triggerRefs.current).some((el) => el?.contains(target))) return;
+    // A shortcut opened a modal: give focus back first so the modal can restore it on close.
+    const stopModalWatch = onModalOpened(() => {
+      triggerRefs.current[openId]?.focus();
       setOpenId(null);
+    });
+    const isInside = (target: Node) =>
+      Boolean(menuRef.current?.contains(target)) ||
+      Object.values(triggerRefs.current).some((el) => el?.contains(target));
+    const stopFocusWatch = onFocusLeft(isInside, () => setOpenId(null));
+    const onPointerDown = (e: PointerEvent) => {
+      if (!isInside(e.target as Node)) setOpenId(null);
     };
     const onResize = () => setOpenId(null);
     const onBlur = () => setOpenId(null);
@@ -91,6 +98,8 @@ export function DesktopMenuBar({ menus, ariaLabel = "주 메뉴 바" }: DesktopM
     window.addEventListener("blur", onBlur);
     return () => {
       window.clearTimeout(timer);
+      stopModalWatch();
+      stopFocusWatch();
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("blur", onBlur);
@@ -247,7 +256,7 @@ export function DesktopMenuBar({ menus, ariaLabel = "주 메뉴 바" }: DesktopM
               e.stopPropagation();
             }}
             style={{ left: coords.x, top: coords.y }}
-            className="ui-menu fixed z-[100] min-w-[216px] max-w-[320px] max-h-[82vh] overflow-y-auto py-1"
+            className="ui-menu fixed z-[100] min-w-[216px] max-w-[320px] max-h-[calc(82dvh/var(--ui-css-zoom,1))] overflow-y-auto py-1"
           >
             {openMenu.items.map((item, idx) => {
               if (!isActionItem(item)) {

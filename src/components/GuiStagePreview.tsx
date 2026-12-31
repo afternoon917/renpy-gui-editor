@@ -8,7 +8,9 @@ import {
   computeContrastRatio,
   getEffectiveSlotBorders,
   GUI_SLOT_META,
+  isSafeGuiImageUrl,
   sanitizeSvgCode,
+  SLOT_BORDER_KEYS,
 } from "../lib/guiDesign";
 import { renderOverlayCanvas, motifBackground, base64ToBytes, cropMockupToSlotImage, renderAllGuiSkinPngs } from "../lib/guiSkinRenderer";
 import { useEditorStore } from "../store/editorStore";
@@ -68,7 +70,7 @@ export function patternBgCss(pattern: GuiPatternKind, accentColor: string): stri
 export function getSlotVisualUrl(spec: GuiThemeSpec, slotId: GuiSlotId): string | null {
   const ov = spec.slotOverrides[slotId];
   if (!ov || ov.mode === "css") return null;
-  if (ov.mode === "image" && ov.imageDataUrl) return ov.imageDataUrl;
+  if (ov.mode === "image" && isSafeGuiImageUrl(ov.imageDataUrl)) return ov.imageDataUrl;
   if (ov.mode === "svg" && ov.svgCode) {
     const meta = GUI_SLOT_META.find((m) => m.id === slotId);
     const sz = meta?.getDefaultSize(spec) ?? { width: 600, height: 120 };
@@ -77,6 +79,9 @@ export function getSlotVisualUrl(spec: GuiThemeSpec, slotId: GuiSlotId): string 
   }
   return null;
 }
+
+// 움직이지 않은 결과(position(…, 0, 0))와 비교해 효과가 없는 조작은 기록하지 않습니다.
+const isSameSpec = (a: GuiThemeSpec, b: GuiThemeSpec) => JSON.stringify(a) === JSON.stringify(b);
 
 export function computeSurfaceStyle(
   spec: GuiThemeSpec,
@@ -123,7 +128,7 @@ export function computeSurfaceStyle(
     ...(isCorner && pat
       ? { background: `${pat}, ${bgLayer}` }
       : {
-          backgroundImage: pat && !isDouble ? `${pat}, ${bgLayer}` : baseBg.startsWith("linear-gradient") ? baseBg : undefined,
+          backgroundImage: pat && !isDouble ? `${pat}, ${bgLayer}` : baseBg.startsWith("linear-gradient") ? baseBg : "none",
           backgroundColor: !baseBg.startsWith("linear-gradient") ? baseBg : undefined,
           backgroundSize: motif ? "100% 100%, auto" : isDots ? "12px 12px, auto" : undefined,
         }),
@@ -133,7 +138,18 @@ export function computeSurfaceStyle(
   };
 }
 
+/** 창 최대화·배치 변경으로 다시 마운트되어도 유지할 보기 상태 */
+export interface GuiStageViewState {
+  bgMode: GuiBgMode;
+  zoom: number;
+  pan: { x: number; y: number };
+  mockupUrl: string | null;
+  mockupOpacity: number;
+  showAssetGuides: boolean;
+}
+
 interface GuiStagePreviewProps {
+  viewMemory: { current: GuiStageViewState | null };
   dragEnabled:boolean;
   section:InspectorSection;
   spec: GuiThemeSpec;
@@ -148,31 +164,35 @@ interface GuiStagePreviewProps {
 }
 
 export function GuiStagePreview({
-  spec:base,dragEnabled,section,
+  spec:base,dragEnabled,section,viewMemory,
   screen,
   onScreenChange,
   onUpdateSpec,
   onSelectPart, showToast, setShowToast, slicingSlot, onSelectSliceSlot:setSlicingSlot,
 }: GuiStagePreviewProps) {
   const { projectIndex, sceneState, setStatus } = useEditorStore();
-  const [bgMode, setBgMode] = useState<GuiBgMode>("scene");
+  const [bgMode, setBgMode] = useState<GuiBgMode>(viewMemory.current?.bgMode ?? "scene");
   const [draft,preview]=useState<GuiThemeSpec|null>(null)
   const spec=draft??base
-  const [zoom,setZoom]=useState(1)
-  const [pan,setPan]=useState({x:0,y:0})
+  const [zoom,setZoom]=useState(viewMemory.current?.zoom ?? 1)
+  const [pan,setPan]=useState(viewMemory.current?.pan ?? {x:0,y:0})
   const panStart=useRef<{x:number;y:number}|null>(null)
   const [selected,select]=useState<DragKind>("textbox")
   const adjust=useRef<GuiThemeSpec|null>(null)
   const [hoverChoiceIdx, setHoverChoiceIdx] = useState<number | null>(null);
-  const [mockupUrl, setMockupUrl] = useState<string | null>(null);
-  const [mockupOpacity, setMockupOpacity] = useState(0.42);
+  const [mockupUrl, setMockupUrl] = useState<string | null>(viewMemory.current?.mockupUrl ?? null);
+  const [mockupOpacity, setMockupOpacity] = useState(viewMemory.current?.mockupOpacity ?? 0.42);
 
   const [focusChoice, setFocusChoice] = useState(false);
   const [dragInfo, setDragInfo] = useState<string | null>(null);
   const [assets, setAssets] = useState<GeneratedGuiAsset[]>([]);
   const [renderingAssets, setRenderingAssets] = useState(false);
 
-  const [showAssetGuides, setShowAssetGuides] = useState(true);
+  const [assetErrors, setAssetErrors] = useState<string[]>([]);
+  const [showAssetGuides, setShowAssetGuides] = useState(viewMemory.current?.showAssetGuides ?? true);
+  useEffect(() => {
+    viewMemory.current = { bgMode, zoom, pan, mockupUrl, mockupOpacity, showAssetGuides };
+  }, [viewMemory, bgMode, zoom, pan, mockupUrl, mockupOpacity, showAssetGuides]);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageWidthPx, setStageWidthPx] = useState(720);
@@ -224,9 +244,12 @@ export function GuiStagePreview({
     let alive = true;
     setRenderingAssets(true);
     const t = window.setTimeout(() => {
-      void renderAllGuiSkinPngs(latestSpecRef.current)
+      const errors: string[] = [];
+      void renderAllGuiSkinPngs(latestSpecRef.current, (_, message) => errors.push(message))
         .then((list) => {
-          if (alive) setAssets(list);
+          if (!alive) return;
+          setAssets(list);
+          setAssetErrors(errors);
         })
         .catch(() => {})
         .finally(() => {
@@ -247,16 +270,23 @@ export function GuiStagePreview({
     const kind=selectedPart[section]
     if(kind)select(kind)
   },[section,dragEnabled])
-  useEffect(()=>{cancel();setZoom(1);setPan({x:0,y:0})
-
-  },[screen,dragEnabled])
+  const viewKey=screen+dragEnabled
+  const lastViewKey=useRef(viewKey)
+  useEffect(()=>{
+    cancel()
+    if(lastViewKey.current===viewKey)return
+    lastViewKey.current=viewKey
+    setZoom(1);setPan({x:0,y:0})
+  },[viewKey])
   useEffect(()=>{
     const esc=(e:KeyboardEvent)=>{
-      if(isImeComposing(e))return
-      if(e.key==="Escape")cancel()
+      if(e.key!=="Escape"||isImeComposing(e)||!(dragStateRef.current||panStart.current))return
+      // 끄는 중의 Esc는 끌기만 취소하고, 창 최대화 해제 등 전역 단축키로 넘기지 않습니다.
+      e.preventDefault();e.stopImmediatePropagation()
+      cancel()
     }
-    window.addEventListener("keydown",esc)
-    return ()=>window.removeEventListener("keydown",esc)
+    window.addEventListener("keydown",esc,true)
+    return ()=>window.removeEventListener("keydown",esc,true)
   },[])
   const beginDrag=(kind:DragKind)=>(e:React.PointerEvent<HTMLElement>)=>{
     if(e.button!==0)return
@@ -285,8 +315,8 @@ export function GuiStagePreview({
     preview(next);adjust.current=next;setDragInfo(info)
   }
   const endDrag=()=>{
-    const next=adjust.current
-    if(next&&dragEnabled&&dragStateRef.current?.orig===base)onUpdateSpec(()=>next)
+    const next=adjust.current,ds=dragStateRef.current
+    if(next&&dragEnabled&&ds?.orig===base&&!isSameSpec(next,position(base,ds.kind,0,0).next))onUpdateSpec(()=>next)
     cancel()
   }
   const handleMockupFile = (file: File | undefined) => {
@@ -471,6 +501,14 @@ export function GuiStagePreview({
             </label>
           </div>
 
+          {assetErrors.length > 0 && (
+            <div role="alert" className="text-[11px] text-[var(--ui-danger)]">
+              {assetErrors.map((message) => (
+                <div key={message}>{message} (기본 스타일로 대신 표시 중)</div>
+              ))}
+            </div>
+          )}
+
           {activeSliceAsset && activeSliceAsset.slotId && activeSliceAsset.borders && (
             <div inert={!dragEnabled}><GuiNineSliceEditor
               label={activeSliceAsset.label}
@@ -478,7 +516,7 @@ export function GuiStagePreview({
               imageUrl={activeSliceAsset.dataUrl}
               imageWidth={activeSliceAsset.width}
               imageHeight={activeSliceAsset.height}
-              borders={activeSliceAsset.borders}
+              borders={getEffectiveSlotBorders(spec, activeSliceAsset.slotId)}
               onChange={(next, continuing) => {
                 const sid = activeSliceAsset.slotId!;
                 onUpdateSpec((prev) => ({
@@ -496,11 +534,12 @@ export function GuiStagePreview({
               onResetAuto={() => {
                 const sid = activeSliceAsset.slotId!;
                 onUpdateSpec((prev) => {
-                  const cur = prev.slotOverrides[sid];
-                  if (!cur) return prev;
-                  const nextOv = { ...cur };
-                  delete nextOv.borders;
-                  return { ...prev, slotOverrides: { ...prev.slotOverrides, [sid]: nextOv } };
+                  const next = { ...prev, slotOverrides: { ...prev.slotOverrides }, sourceDefines: { ...prev.sourceDefines } };
+                  const cur = next.slotOverrides[sid];
+                  if (cur) next.slotOverrides[sid] = { ...cur, borders: undefined };
+                  // gui.rpy에서 읽은 분할선도 버려야 자동 계산 값이 됩니다.
+                  delete next.sourceDefines[SLOT_BORDER_KEYS[sid] ?? ""];
+                  return next;
                 });
               }}
             /></div>
@@ -704,7 +743,7 @@ export function GuiStagePreview({
                 e.preventDefault();e.stopPropagation()
                 const step=e.shiftKey?10:1
                 const result=position(base,selected,e.key==="ArrowLeft"?-step:e.key==="ArrowRight"?step:0,e.key==="ArrowUp"?-step:e.key==="ArrowDown"?step:0)
-                onUpdateSpec(()=>result.next)
+                if(!isSameSpec(result.next,position(base,selected,0,0).next))onUpdateSpec(()=>result.next)
               }}
               style={{aspectRatio: W / H, touchAction: dragEnabled||zoom>1 ? "none" : "auto", transform:"translate("+pan.x+"px,"+pan.y+"px) scale("+zoom+")",cursor:zoom>1?"grab":undefined}}
               className="relative w-full overflow-hidden shadow-[0_10px_28px_rgba(15,23,42,0.28)] border border-[var(--ui-border-strong)] select-none"
@@ -782,7 +821,7 @@ export function GuiStagePreview({
                     {/* Top resize handle for textbox height */}
                     {dragEnabled && (
                       <div
-                        data-drag="textbox-height" onPointerDown={beginDrag("textbox-height")}
+                        data-drag="textbox-height" onPointerDown={beginDrag("textbox-height")} onClick={(e) => e.stopPropagation()}
                         title="위/아래로 드래그: 대사창 높이 조절 (Shift: 10px 스냅)"
                         className="absolute -top-1.5 inset-x-6 h-3 cursor-ns-resize flex items-center justify-center group z-40"
                       >
@@ -817,7 +856,7 @@ export function GuiStagePreview({
 
                       {dragEnabled && (
                         <span
-                          data-drag="dialogue-width" onPointerDown={beginDrag("dialogue-width")}
+                          data-drag="dialogue-width" onPointerDown={beginDrag("dialogue-width")} onClick={(e) => e.stopPropagation()}
                           title="좌/우 드래그: 대사 영역 너비 조절"
                           className="absolute right-0 inset-y-2 w-2 cursor-ew-resize bg-emerald-400/60 hover:bg-emerald-300 rounded-sm"
                         />
@@ -923,7 +962,7 @@ export function GuiStagePreview({
                         {label}
                         {dragEnabled && idx === 0 && (
                           <span
-                            data-drag="choice-width" onPointerDown={beginDrag("choice-width")}
+                            data-drag="choice-width" onPointerDown={beginDrag("choice-width")} onClick={(e) => e.stopPropagation()}
                             title="좌/우 드래그: 선택지 폭 조절"
                             className="absolute -right-1 inset-y-1 w-2 cursor-ew-resize bg-cyan-400/80 rounded-sm"
                           />
@@ -1000,7 +1039,7 @@ export function GuiStagePreview({
                       gap: spec.overlays.navigationSpacing * scale,
                       fontSize: Math.max(10, spec.typography.interfaceSize * scale),
                     }}
-                    className="absolute top-[16%] flex flex-col z-20 cursor-ew-resize"
+                    className={`absolute top-[16%] flex flex-col z-20 ${dragEnabled ? "cursor-ew-resize" : ""}`}
                   >
                     <div style={{ color: spec.palette.accent, fontWeight: 700, fontSize: Math.max(13, spec.typography.labelSize * scale) }}>
                       저장하기

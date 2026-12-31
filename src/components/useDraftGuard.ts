@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { useEditorStore } from "../store/editorStore";
-import { isImeComposing, isTextInputElement } from "../lib/a11y";
+import { isImeComposing, isTextUndoTarget } from "../lib/a11y";
+import { isCloseApproved, isReloadKey, uiScaleKeyAction } from "../lib/browserKeys";
 
 /** Hold navigation while the inspector owns an uncommitted edit. */
 export function useDraftGuard(
@@ -36,11 +37,12 @@ export function useDraftGuard(
     const outside = (event: Event) => {
       const target = event.target;
       if (!(target instanceof Element) || panel.current?.contains(target) || target.closest('[role="menu"]') || target.closest("dialog[open]")) return;
+      // Scrolling and Ctrl+wheel scale are harmless; only the timeline scrubber's wheel moves the cursor.
+      if (event instanceof WheelEvent && (event.ctrlKey || event.metaKey || !target.closest('#pane-timeline [role="slider"]'))) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.type === "pointerdown") return;
       if (event.type === "wheel") {
-        if (!target.closest("#pane-timeline")) return;
         ask(() => {});
         return;
       }
@@ -69,6 +71,7 @@ export function useDraftGuard(
       }
       if (document.querySelector("dialog[open]")) return;
       if (isImeComposing(e)) return;
+      if (uiScaleKeyAction(e) || (isReloadKey(e) && e.key !== "F5")) return;
       if (e.target instanceof Element && e.target.closest('[role="menu"]')) return;
       const mod = e.ctrlKey || e.metaKey;
       const lower = e.key.toLowerCase();
@@ -79,7 +82,7 @@ export function useDraftGuard(
         !["F5", "F6"].includes(e.key) &&
         (!mod ||
           (isUndoRedo
-            ? isTextInputElement(e.target)
+            ? isTextUndoTarget(e.target)
             : ["a", "c", "v", "x", "enter", "arrowleft", "arrowright", "arrowup", "arrowdown", "home", "end", "backspace", "delete"].includes(lower)))
       ) {
         return;
@@ -93,7 +96,18 @@ export function useDraftGuard(
         else window.dispatchEvent(new KeyboardEvent("keydown", e));
       }, isSave ? "save" : "other");
     };
+    // Tabbing out into the code editor would let typing (IME composition cannot be cancelled)
+    // shift the edited block and discard the draft, so settle the draft first.
+    const focusIn = (e: FocusEvent) => {
+      const { target, relatedTarget: from } = e;
+      if (!(target instanceof HTMLElement) || !target.closest(".cm-content") || panel.current?.contains(target)) return;
+      if (!(from instanceof HTMLElement) || !panel.current?.contains(from)) return;
+      if (!dialog.current || document.querySelector("dialog[open]")) return;
+      from.focus();
+      ask(() => target.focus());
+    };
     const unload = (event: BeforeUnloadEvent) => {
+      if (isCloseApproved()) return;
       event.preventDefault();
       event.returnValue = true;
     };
@@ -101,11 +115,13 @@ export function useDraftGuard(
     events.forEach(name => window.addEventListener(name, outside, true));
     window.addEventListener("wheel", outside, { capture: true, passive: false });
     window.addEventListener("keydown", key, true);
+    window.addEventListener("focusin", focusIn);
     window.addEventListener("beforeunload", unload);
     return () => {
       events.forEach(name => window.removeEventListener(name, outside, true));
       window.removeEventListener("wheel", outside, { capture: true });
       window.removeEventListener("keydown", key, true);
+      window.removeEventListener("focusin", focusIn);
       window.removeEventListener("beforeunload", unload);
     };
   }, [dirty, panel]);

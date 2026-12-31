@@ -326,6 +326,15 @@ export interface ZipExportResult {
   output_path: string;
   file_count: number;
   size_bytes: number;
+  /** 다운로드만 요청했고 실제 저장 여부는 확인하지 못함 (Android) */
+  unverified?: boolean;
+  /** 읽지 못해 ZIP에 넣지 못한 에셋 */
+  skipped_files?: string[];
+  /** ZIP에 포함된 서명 키·비밀번호 파일 */
+  sensitive_files?: string[];
+  /** ZIP에서 제외한 링크 */
+  skipped_links?: string[];
+  warnings?: string[];
 }
 
 export type GuiPatternKind =
@@ -390,7 +399,15 @@ export interface GuiButtonSurfaceSpec {
   pattern: GuiPatternKind;
 }
 
+/** gui.rpy에서 읽은 값. auto는 읽은 직후의 시안이 만들던 값으로, 지금 만드는 값과 같으면 사용자가 바꾸지 않은 것입니다. */
+export interface GuiSourceDefine {
+  rhs: string;
+  auto: string;
+}
+
 export interface GuiThemeSpec {
+  /** 프로젝트의 gui.rpy에서 읽은 시안에만 있습니다 (프리셋·테마 파일에는 없음). */
+  sourceDefines?: Record<string, GuiSourceDefine>;
   version: 1;
   name: string;
   presetId: string;
@@ -583,4 +600,7 @@ export interface ZipBase64ExportResult {
   file_count: number;
   size_bytes: number;
   base64_zip: string;
+  sensitive_files?: string[];
+  skipped_links?: string[];
+  warnings?: string[];
 }

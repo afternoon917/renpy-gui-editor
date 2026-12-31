@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { computeRovingIndex, isImeComposing } from "../../lib/a11y";
+import { computeRovingIndex, isImeComposing, onFocusLeft } from "../../lib/a11y";
+import { onModalOpened } from "../../lib/modalState";
 import { getCssZoomFactor } from "../../lib/uiScale";
 import { type ContextMenuItem, useUiOverlayStore } from "../../store/uiOverlayStore";
 import { SilkIcon } from "../SilkIcon";
@@ -42,6 +43,15 @@ export function ContextMenu() {
       btn?.focus();
     }, 0);
 
+    // A shortcut opened a modal: give focus back first so the modal can restore it on close.
+    const stopModalWatch = onModalOpened(() => {
+      contextMenu.triggerEl?.focus();
+      closeContextMenu(false);
+    });
+    const stopFocusWatch = onFocusLeft(
+      (target) => Boolean(menuRef.current?.contains(target)),
+      () => closeContextMenu(false),
+    );
     const onPointerDown = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         closeContextMenu(false);
@@ -55,6 +65,8 @@ export function ContextMenu() {
     window.addEventListener("blur", onBlur);
     return () => {
       window.clearTimeout(timer);
+      stopModalWatch();
+      stopFocusWatch();
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("blur", onBlur);
@@ -123,7 +135,7 @@ export function ContextMenu() {
       }}
       style={{ left: coords.x, top: coords.y }}
       data-menu-kind="context"
-      className="ui-menu fixed z-[100] min-w-[190px] max-w-[300px] max-h-[82vh] overflow-y-auto py-1"
+      className="ui-menu fixed z-[100] min-w-[190px] max-w-[300px] max-h-[calc(82dvh/var(--ui-css-zoom,1))] overflow-y-auto py-1"
     >
       {contextMenu.items.map((item, idx) => {
         if (!isActionItem(item)) {
@@ -145,7 +157,7 @@ export function ContextMenu() {
             }}
             onClick={() => {
               if (item.disabled) return;
-              closeContextMenu(false);
+              closeContextMenu(true);
               item.onSelect();
             }}
             className={`ui-menu-item w-full text-left flex items-center gap-2 px-2.5 py-1 text-[11px] ${

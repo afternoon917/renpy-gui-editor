@@ -4,6 +4,7 @@ import { useBench, setMediaHistory, updateDraft } from "../store/workbench";
 import type { ImageEdit } from "../lib/imageEdit";
 import type { AudioEditSpec } from "../lib/assetEdit";
 import { assetUrl, isTauri } from "../lib/api";
+import { insertKindAtCursor } from "../lib/insertAtCursor";
 import { useEditorStore } from "../store/editorStore";
 import type { BlockKind } from "../lib/types";
 import { useAssetDockSlots } from "./dock/AssetDockSlots";
@@ -253,18 +254,8 @@ export function EditorBody({
         const current = useEditorStore.getState();
         if (current.activeFile !== active || current.projectIndex?.root_path !== project)
           throw new Error("열린 파일이 변경되었습니다.");
-        const line = current.cursorLine;
-        const block = current.blocks.find((b) => line >= b.start_line && line <= b.end_line);
-        const ok = await current.applyEdit(
-          {
-            op: "insert_kind_after",
-            after_line: line,
-            indent: block?.indent ?? 4,
-            kind: out.kind(saved || asset.rel_path),
-          },
-          line + 1,
-        );
-        if (!ok) throw new Error("스크립트 삽입 실패");
+        const inserted = await insertKindAtCursor(out.kind(saved || asset.rel_path));
+        if (!inserted.ok) throw new Error(inserted.message);
       }
       if (mode !== "save") useEditorStore.getState().setWorkspace("editor");
     } catch (e) {

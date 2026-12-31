@@ -6,8 +6,25 @@ import type {
   GuiPatternKind,
   GuiShadowSpec,
   GuiSlotId,
+  GuiSlotOverride,
+  GuiSourceDefine,
   GuiThemeSpec,
 } from "./types";
+import { extractDefine } from "./projectHelpers";
+
+/** 모든 기본 프리셋과 고정 에셋 크기의 기준 화면 */
+const BASE_WIDTH = 1280;
+const BASE_HEIGHT = 720;
+
+/** 기준 화면에 대한 배율. 세로 화면에서 글자와 여백이 폭을 넘지 않게 좁은 쪽을 따릅니다. */
+export function guiScale({ width, height }: GuiThemeSpec["resolution"]): number {
+  return Math.min(width / BASE_WIDTH, height / BASE_HEIGHT);
+}
+
+/** 1280x720 기준 픽셀 값을 시안 해상도에 맞춥니다. */
+export function guiPx(spec: GuiThemeSpec, value: number): number {
+  return Math.round(value * guiScale(spec.resolution));
+}
 
 export interface GuiSlotMeta {
   id: GuiSlotId;
@@ -35,7 +52,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
     relPath: "gui/namebox.png",
     isNineSlice: true,
     description: "화자 이름 배경 (9-Slice Frame)",
-    getDefaultSize: () => ({ width: 300, height: 48 }),
+    getDefaultSize: (s) => ({ width: guiPx(s, 300), height: guiPx(s, 48) }),
     aliases: ["namebox", "name_box", "nameplate", "speaker_box"],
   },
   {
@@ -44,7 +61,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
     relPath: "gui/button/choice_idle_background.png",
     isNineSlice: true,
     description: "메뉴 선택지 기본 상태 (9-Slice Frame)",
-    getDefaultSize: (s) => ({ width: s.choice.width, height: 52 }),
+    getDefaultSize: (s) => ({ width: s.choice.width, height: guiPx(s, 52) }),
     aliases: ["choice_idle_background", "choice_idle", "choice_bg", "choice"],
   },
   {
@@ -53,7 +70,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
     relPath: "gui/button/choice_hover_background.png",
     isNineSlice: true,
     description: "메뉴 선택지 마우스 호버 상태 (9-Slice Frame)",
-    getDefaultSize: (s) => ({ width: s.choice.width, height: 52 }),
+    getDefaultSize: (s) => ({ width: s.choice.width, height: guiPx(s, 52) }),
     aliases: ["choice_hover_background", "choice_hover", "choice_selected"],
   },
   {
@@ -62,7 +79,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
     relPath: "gui/frame.png",
     isNineSlice: true,
     description: "확인 팝업 및 일반 창 프레임 (9-Slice Frame)",
-    getDefaultSize: () => ({ width: 600, height: 250 }),
+    getDefaultSize: (s) => ({ width: guiPx(s, 600), height: guiPx(s, 250) }),
     aliases: ["frame", "confirm_frame", "popup_frame", "window_frame"],
   },
   {
@@ -71,7 +88,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
     relPath: "gui/notify.png",
     isNineSlice: true,
     description: "상단 알림 메시지 배경 (9-Slice Frame)",
-    getDefaultSize: () => ({ width: 922, height: 48 }),
+    getDefaultSize: (s) => ({ width: guiPx(s, 922), height: guiPx(s, 48) }),
     aliases: ["notify", "toast", "notification"],
   },
   {
@@ -98,7 +115,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
     relPath: "gui/button/slot_idle_background.png",
     isNineSlice: true,
     description: "저장 슬롯 버튼 기본 상태 (9-Slice Frame)",
-    getDefaultSize: () => ({ width: 276, height: 206 }),
+    getDefaultSize: (s) => ({ width: guiPx(s, 276), height: guiPx(s, 206) }),
     aliases: ["slot_idle_background", "slot_idle", "save_slot"],
   },
   {
@@ -107,7 +124,7 @@ export const GUI_SLOT_META: GuiSlotMeta[] = [
     relPath: "gui/button/slot_hover_background.png",
     isNineSlice: true,
     description: "저장 슬롯 버튼 호버 상태 (9-Slice Frame)",
-    getDefaultSize: () => ({ width: 276, height: 206 }),
+    getDefaultSize: (s) => ({ width: guiPx(s, 276), height: guiPx(s, 206) }),
     aliases: ["slot_hover_background", "slot_hover", "save_slot_hover"],
   },
 ];
@@ -1274,9 +1291,57 @@ export function getGuiPreset(id: string): GuiThemeSpec {
   return cloneGuiSpec([...BUILTIN_GUI_PRESETS, ...LEGACY_GUI_PRESETS].find(p => p.presetId === id) ?? BUILTIN_GUI_PRESETS[0]);
 }
 
+/**
+ * 시안을 다른 해상도로 옮깁니다. 치수는 화면 배율로 한 번만 환산하고, 높이와 배율이 같으면 그대로 둡니다.
+ * 사용자 이미지의 분할선은 이미지 자체의 픽셀 기준이므로 환산하지 않습니다.
+ */
+export function scaleGuiSpec(spec: GuiThemeSpec, resolution: GuiThemeSpec["resolution"]): GuiThemeSpec {
+  const next = cloneGuiSpec(spec);
+  next.resolution = { ...resolution };
+  const ratio = guiScale(resolution) / guiScale(spec.resolution);
+  const down = resolution.height / spec.resolution.height;
+  if (!Number.isFinite(ratio) || ratio <= 0 || (ratio === 1 && down === 1)) return next;
+  const px = (v: number) => Math.round(v * ratio);
+  const line = (v: number) => (v > 0 ? Math.max(1, px(v)) : 0);
+  const shadow = (sh: GuiShadowSpec) => {
+    sh.x = px(sh.x);
+    sh.y = px(sh.y);
+    sh.blur = px(sh.blur);
+  };
+  const t = next.typography;
+  for (const k of ["textSize", "nameSize", "interfaceSize", "labelSize", "notifySize", "titleSize"] as const) t[k] = px(t[k]);
+  for (const k of ["height", "marginX", "marginBottom", "paddingTop", "paddingRight", "paddingBottom", "paddingLeft"] as const) {
+    next.textbox[k] = px(next.textbox[k]);
+  }
+  for (const k of ["xOffset", "yOffset", "paddingX", "paddingY"] as const) next.namebox[k] = px(next.namebox[k]);
+  for (const k of ["spacing", "paddingX", "paddingY"] as const) next.choice[k] = px(next.choice[k]);
+  next.choice.width = Math.min(resolution.width, px(next.choice.width));
+  next.frame.padding = px(next.frame.padding);
+  next.quickMenu.fontSize = px(next.quickMenu.fontSize);
+  next.quickMenu.borderRadius = px(next.quickMenu.borderRadius);
+  next.overlays.navigationXpos = px(next.overlays.navigationXpos);
+  next.overlays.navigationSpacing = px(next.overlays.navigationSpacing);
+  for (const box of [next.textbox, next.namebox, next.choice.idle, next.choice.hover, next.frame, next.notify]) {
+    box.borderWidth = line(box.borderWidth);
+    box.borderRadius = px(box.borderRadius);
+  }
+  for (const sh of [t.textShadow, next.textbox.shadow, next.namebox.shadow, next.choice.idle.shadow, next.choice.hover.shadow, next.frame.shadow]) {
+    shadow(sh);
+  }
+  // 직접 정한 화면 좌표: 화면 비율이 달라도 같은 상대 위치에 둡니다.
+  const across = resolution.width / spec.resolution.width;
+  if (next.choice.x !== undefined) next.choice.x = Math.round(next.choice.x * across);
+  if (next.choice.y !== undefined) next.choice.y = Math.round(next.choice.y * down);
+  if (next.notify.x !== undefined) next.notify.x = Math.round(next.notify.x * across);
+  next.notify.y = Math.round((next.notify.y ?? 45) * down);
+  for (const ov of Object.values(next.slotOverrides)) {
+    if (ov?.borders && ov.mode !== "image") ov.borders = ov.borders.map(px) as [number, number, number, number];
+  }
+  return next;
+}
+
 export function switchGuiPreset(current: GuiThemeSpec, id: string): GuiThemeSpec {
-  const next = getGuiPreset(id);
-  next.resolution = {...current.resolution};
+  const next = scaleGuiSpec(getGuiPreset(id), current.resolution);
   next.slotOverrides = JSON.parse(JSON.stringify(current.slotOverrides)) as GuiThemeSpec["slotOverrides"];
   const {textFont, nameFont, interfaceFont} = current.typography;
   Object.assign(next.typography, {textFont, nameFont, interfaceFont});
@@ -1295,55 +1360,74 @@ export interface RgbaColor {
   a: number;
 }
 
-const NAMED_COLORS: Record<string, string> = {
-  white: "#ffffff",
-  black: "#000000",
-  transparent: "#00000000",
-  red: "#ff0000",
-  green: "#008000",
-  blue: "#0000ff",
-  cyan: "#00ffff",
-  magenta: "#ff00ff",
-  yellow: "#ffff00",
-  orange: "#ffa500",
-  pink: "#ffc0cb",
-  gray: "#808080",
-  grey: "#808080",
-};
+const NAMED_COLORS = new Map(
+  (
+    "aliceblue:f0f8ff antiquewhite:faebd7 aqua:00ffff aquamarine:7fffd4 azure:f0ffff beige:f5f5dc bisque:ffe4c4 " +
+    "black:000000 blanchedalmond:ffebcd blue:0000ff blueviolet:8a2be2 brown:a52a2a burlywood:deb887 cadetblue:5f9ea0 " +
+    "chartreuse:7fff00 chocolate:d2691e coral:ff7f50 cornflowerblue:6495ed cornsilk:fff8dc crimson:dc143c cyan:00ffff " +
+    "darkblue:00008b darkcyan:008b8b darkgoldenrod:b8860b darkgray:a9a9a9 darkgreen:006400 darkgrey:a9a9a9 " +
+    "darkkhaki:bdb76b darkmagenta:8b008b darkolivegreen:556b2f darkorange:ff8c00 darkorchid:9932cc darkred:8b0000 " +
+    "darksalmon:e9967a darkseagreen:8fbc8f darkslateblue:483d8b darkslategray:2f4f4f darkslategrey:2f4f4f " +
+    "darkturquoise:00ced1 darkviolet:9400d3 deeppink:ff1493 deepskyblue:00bfff dimgray:696969 dimgrey:696969 " +
+    "dodgerblue:1e90ff firebrick:b22222 floralwhite:fffaf0 forestgreen:228b22 fuchsia:ff00ff gainsboro:dcdcdc " +
+    "ghostwhite:f8f8ff gold:ffd700 goldenrod:daa520 gray:808080 green:008000 greenyellow:adff2f grey:808080 " +
+    "honeydew:f0fff0 hotpink:ff69b4 indianred:cd5c5c indigo:4b0082 ivory:fffff0 khaki:f0e68c lavender:e6e6fa " +
+    "lavenderblush:fff0f5 lawngreen:7cfc00 lemonchiffon:fffacd lightblue:add8e6 lightcoral:f08080 lightcyan:e0ffff " +
+    "lightgoldenrodyellow:fafad2 lightgray:d3d3d3 lightgreen:90ee90 lightgrey:d3d3d3 lightpink:ffb6c1 " +
+    "lightsalmon:ffa07a lightseagreen:20b2aa lightskyblue:87cefa lightslategray:778899 lightslategrey:778899 " +
+    "lightsteelblue:b0c4de lightyellow:ffffe0 lime:00ff00 limegreen:32cd32 linen:faf0e6 magenta:ff00ff maroon:800000 " +
+    "mediumaquamarine:66cdaa mediumblue:0000cd mediumorchid:ba55d3 mediumpurple:9370db mediumseagreen:3cb371 " +
+    "mediumslateblue:7b68ee mediumspringgreen:00fa9a mediumturquoise:48d1cc mediumvioletred:c71585 " +
+    "midnightblue:191970 mintcream:f5fffa mistyrose:ffe4e1 moccasin:ffe4b5 navajowhite:ffdead navy:000080 " +
+    "oldlace:fdf5e6 olive:808000 olivedrab:6b8e23 orange:ffa500 orangered:ff4500 orchid:da70d6 palegoldenrod:eee8aa " +
+    "palegreen:98fb98 paleturquoise:afeeee palevioletred:db7093 papayawhip:ffefd5 peachpuff:ffdab9 peru:cd853f " +
+    "pink:ffc0cb plum:dda0dd powderblue:b0e0e6 purple:800080 rebeccapurple:663399 red:ff0000 rosybrown:bc8f8f " +
+    "royalblue:4169e1 saddlebrown:8b4513 salmon:fa8072 sandybrown:f4a460 seagreen:2e8b57 seashell:fff5ee " +
+    "sienna:a0522d silver:c0c0c0 skyblue:87ceeb slateblue:6a5acd slategray:708090 slategrey:708090 snow:fffafa " +
+    "springgreen:00ff7f steelblue:4682b4 tan:d2b48c teal:008080 thistle:d8bfd8 tomato:ff6347 turquoise:40e0d0 " +
+    "violet:ee82ee wheat:f5deb3 white:ffffff whitesmoke:f5f5f5 yellow:ffff00 yellowgreen:9acd32 transparent:00000000"
+  )
+    .split(" ")
+    .map((pair) => pair.split(":") as [string, string]),
+);
+
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+/** hex, CSS 색 이름, rgb()/rgba()를 해석합니다. 해석할 수 없으면 null. */
+function tryParseColor(raw: string): RgbaColor | null {
+  let s = raw.trim().toLowerCase();
+  const named = NAMED_COLORS.get(s);
+  if (named) s = `#${named}`;
+  if (HEX_COLOR_RE.test(s)) {
+    const h = s.length <= 5 ? s.slice(1).replace(/./g, "$&$&") : s.slice(1);
+    const at = (i: number) => parseInt(h.slice(i, i + 2), 16);
+    return { r: at(0), g: at(2), b: at(4), a: h.length === 8 ? at(6) / 255 : 1 };
+  }
+  const fn = s.match(/^rgba?\(([^()]*)\)$/);
+  if (!fn) return null;
+  const parts = fn[1].trim().split(/\s*[,/]\s*|\s+/);
+  if (parts.length < 3 || parts.length > 4) return null;
+  const nums = parts.map((p, i) => {
+    const m = p.match(/^([+-]?(?:\d+\.?\d*|\.\d+))(%?)$/);
+    if (!m) return NaN;
+    const max = i === 3 ? 1 : 255;
+    return Math.max(0, Math.min(max, m[2] ? (Number(m[1]) / 100) * max : Number(m[1])));
+  });
+  if (nums.some(Number.isNaN)) return null;
+  return { r: Math.round(nums[0]), g: Math.round(nums[1]), b: Math.round(nums[2]), a: nums[3] ?? 1 };
+}
 
 export function parseCssColorToRgba(raw: string | undefined, fallback: RgbaColor = { r: 15, g: 23, b: 42, a: 1 }): RgbaColor {
-  if (!raw) return { ...fallback };
-  const s = raw.trim().toLowerCase();
-  if (NAMED_COLORS[s]) return parseCssColorToRgba(NAMED_COLORS[s], fallback);
+  return (raw && tryParseColor(raw)) || { ...fallback };
+}
 
-  if (s.startsWith("#")) {
-    const h = s.slice(1);
-    if (h.length === 3 || h.length === 4) {
-      const r = parseInt(h[0] + h[0], 16);
-      const g = parseInt(h[1] + h[1], 16);
-      const b = parseInt(h[2] + h[2], 16);
-      const a = h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1;
-      if ([r, g, b].every((n) => !Number.isNaN(n))) return { r, g, b, a };
-    }
-    if (h.length === 6 || h.length === 8) {
-      const r = parseInt(h.slice(0, 2), 16);
-      const g = parseInt(h.slice(2, 4), 16);
-      const b = parseInt(h.slice(4, 6), 16);
-      const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
-      if ([r, g, b].every((n) => !Number.isNaN(n))) return { r, g, b, a };
-    }
-  }
-
-  const fnMatch = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/);
-  if (fnMatch) {
-    return {
-      r: Math.max(0, Math.min(255, Math.round(Number(fnMatch[1])))),
-      g: Math.max(0, Math.min(255, Math.round(Number(fnMatch[2])))),
-      b: Math.max(0, Math.min(255, Math.round(Number(fnMatch[3])))),
-      a: fnMatch[4] !== undefined ? Math.max(0, Math.min(1, Number(fnMatch[4]))) : 1,
-    };
-  }
-  return { ...fallback };
+/** Ren'Py가 읽을 수 있는 hex 색으로 바꿉니다. 이미 hex면 그대로 두고, 해석할 수 없으면 null. */
+export function normalizeCssColor(raw: string): string | null {
+  const s = raw.trim();
+  if (HEX_COLOR_RE.test(s)) return s;
+  const c = tryParseColor(s);
+  if (!c) return null;
+  return c.a >= 1 ? rgbaToHex6(c) : `${rgbaToHex6(c)}${hex2(c.a * 255)}`;
 }
 
 function hex2(n: number): string {
@@ -1575,16 +1659,24 @@ function parsePx(raw: string | undefined): number | null {
   return Number(m[1]);
 }
 
-function parseBackgroundValue(raw: string, fallback: GuiBackgroundSpec): GuiBackgroundSpec {
+function splitTopLevelSpaces(input: string): string[] {
+  return input.match(/(?:[^\s()]|\((?:[^()]|\([^()]*\))*\))+/g) ?? [];
+}
+
+// 해석할 수 없는 값은 모두 null을 돌려주고, 호출한 쪽에서 이전 값을 유지하며 진단을 남깁니다.
+function parseBackgroundValue(raw: string, prev: GuiBackgroundSpec): GuiBackgroundSpec | null {
   const val = raw.trim();
+  // 같은 색이면 원래 표기를 유지해 왕복에서 값이 달라지지 않게 합니다.
+  const keep = (c: RgbaColor, old: string) => (rgbaToHex6(c) === rgbaToHex6(old) ? old : rgbaToHex6(c));
   const gradMatch = val.match(/^linear-gradient\(([\s\S]+)\)$/i);
   if (gradMatch) {
     const args = splitTopLevelCommas(gradMatch[1]);
-    let angle = fallback.gradientAngle;
+    let angle = prev.gradientAngle;
     let colorIdx = 0;
     if (args[0] && /deg$/i.test(args[0])) {
       const parsed = Number(args[0].replace(/deg$/i, ""));
       angle = Number.isFinite(parsed) ? parsed : 180;
+      if (angle === Math.round(prev.gradientAngle)) angle = prev.gradientAngle;
       colorIdx = 1;
     } else if (args[0] && args[0].startsWith("to ")) {
       const dir = args[0].toLowerCase();
@@ -1596,56 +1688,87 @@ function parseBackgroundValue(raw: string, fallback: GuiBackgroundSpec): GuiBack
     }
     const c1Raw = (args[colorIdx] ?? "").replace(/\s+\d+(?:\.\d+)?%$/, "").trim();
     const c2Raw = (args[colorIdx + 1] ?? c1Raw).replace(/\s+\d+(?:\.\d+)?%$/, "").trim();
-    const c1 = parseCssColorToRgba(c1Raw, parseCssColorToRgba(fallback.color));
-    const c2 = parseCssColorToRgba(c2Raw, parseCssColorToRgba(fallback.gradientEnd));
+    const c1 = tryParseColor(c1Raw);
+    const c2 = tryParseColor(c2Raw);
+    if (!c1 || !c2) return null;
     return {
       mode: "gradient",
-      color: rgbaToHex6(c1),
-      gradientEnd: rgbaToHex6(c2),
+      color: keep(c1, prev.color),
+      gradientEnd: keep(c2, prev.gradientEnd),
       gradientAngle: angle,
       opacity: Math.round(((c1.a + c2.a) / 2) * 100) / 100,
     };
   }
-  const c = parseCssColorToRgba(val, { ...parseCssColorToRgba(fallback.color), a: fallback.opacity });
+  const c = tryParseColor(val);
+  if (!c) return null;
+  const color = keep(c, prev.color);
   return {
     mode: "solid",
-    color: rgbaToHex6(c),
-    gradientEnd: rgbaToHex6(c),
-    gradientAngle: fallback.gradientAngle,
+    color,
+    gradientEnd: color === prev.color ? prev.gradientEnd : color,
+    gradientAngle: prev.gradientAngle,
     opacity: Math.round(c.a * 100) / 100,
   };
 }
 
-function parseBorderShorthand(raw: string): { width: number; style: GuiBorderStyle; color: string } | null {
-  const s = raw.trim();
-  if (s.toLowerCase() === "none" || s === "0") {
-    return { width: 0, style: "none", color: "#000000" };
-  }
-  const m = s.match(/^(\d+(?:\.\d+)?)px\s+(solid|dashed|double|none)\s+(.+)$/i);
-  if (m) {
-    return {
-      width: Number(m[1]),
-      style: m[2].toLowerCase() as GuiBorderStyle,
-      color: m[3].trim(),
-    };
-  }
-  return null;
+interface BorderValue {
+  borderWidth: number;
+  borderStyle: GuiBorderStyle;
+  borderColor: string;
 }
 
-function parseShadowValue(raw: string): GuiShadowSpec {
-  const s = raw.trim();
-  if (!s || s.toLowerCase() === "none") return { ...NO_SHADOW, enabled: false };
-  const m = s.match(/^(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px\s+(-?\d+(?:\.\d+)?)px(?:\s+-?\d+(?:\.\d+)?px)?\s+(.+)$/i);
-  if (m) {
-    return {
-      enabled: true,
-      x: Number(m[1]),
-      y: Number(m[2]),
-      blur: Math.max(0, Number(m[3])),
-      color: m[4].trim(),
-    };
+function parseBorderShorthand(raw: string, prev: BorderValue): BorderValue | null {
+  const tokens = splitTopLevelSpaces(raw);
+  if (tokens.length === 1 && (tokens[0].toLowerCase() === "none" || parsePx(tokens[0]) === 0)) {
+    // 이미 보이지 않는 테두리면 두께·종류까지 그대로 두고, 색은 항상 유지합니다 (패턴 선 색으로도 쓰임).
+    if (prev.borderWidth <= 0 || prev.borderStyle === "none") return prev;
+    return { borderWidth: 0, borderStyle: "none", borderColor: prev.borderColor };
   }
-  return { ...NO_SHADOW, enabled: false };
+  let width: number | null = null;
+  let style: GuiBorderStyle | null = null;
+  let color: string | null = null;
+  for (const token of tokens) {
+    const px = parsePx(token);
+    const lower = token.toLowerCase();
+    if (px !== null && px >= 0 && width === null) width = px;
+    else if (BORDER_STYLE_OPTIONS.some((o) => o.id === lower) && style === null) style = lower as GuiBorderStyle;
+    else if (color === null && normalizeCssColor(token)) color = normalizeCssColor(token);
+    else return null;
+  }
+  if (width === null || style === null) return null;
+  if (width === Math.round(prev.borderWidth)) width = prev.borderWidth;
+  return { borderWidth: width, borderStyle: style, borderColor: color ?? prev.borderColor };
+}
+
+function parseShadowValue(raw: string, prev: GuiShadowSpec, warn: (message: string) => void): GuiShadowSpec {
+  if (raw.trim().toLowerCase() === "none") return { ...prev, enabled: false };
+  const layers = splitTopLevelCommas(raw);
+  const lengths: number[] = [];
+  let color: string | null = null;
+  for (const token of splitTopLevelSpaces(layers[0] ?? "")) {
+    const px = parsePx(token);
+    if (token.toLowerCase() === "inset") {
+      warn("안쪽 그림자(inset)는 지원하지 않아 이전 그림자를 유지합니다.");
+      return prev;
+    }
+    if (px !== null) lengths.push(px);
+    else if (color === null && normalizeCssColor(token)) color = normalizeCssColor(token);
+    else lengths.push(NaN);
+  }
+  if (lengths.length < 2 || lengths.length > 4 || lengths.some(Number.isNaN)) {
+    warn(`해석할 수 없는 그림자 값이라 이전 값을 유지합니다: ${raw}`);
+    return prev;
+  }
+  if (layers.length > 1) warn("그림자는 하나만 지원합니다. 첫 번째 그림자만 적용합니다.");
+  if (lengths[3]) warn("그림자 확산(spread) 값은 지원하지 않아 무시합니다.");
+  const same = (n: number, old: number) => (n === Math.round(old) ? old : n);
+  return {
+    enabled: true,
+    x: same(lengths[0], prev.x),
+    y: same(lengths[1], prev.y),
+    blur: same(Math.max(0, lengths[2] ?? 0), prev.blur),
+    color: color ?? prev.color,
+  };
 }
 
 function parsePatternValue(raw: string): GuiPatternKind | null {
@@ -1717,7 +1840,7 @@ export function parseGuiCss(
       offset += rawDecl.length + 1;
       if (colonIdx <= 0) continue;
       const prop = rawDecl.slice(0, colonIdx).trim().toLowerCase();
-      const value = rawDecl.slice(colonIdx + 1).trim();
+      const value = rawDecl.slice(colonIdx + 1).replace(/\s*!\s*important\s*$/i, "").trim();
       if (!prop || !value) continue;
       if (prop.startsWith("--gui-")) {
         vars[prop] = value;
@@ -1732,28 +1855,65 @@ export function parseGuiCss(
       return vars[name.toLowerCase()] ?? fb?.trim() ?? _;
     });
 
+  // 글자 크기 등의 상한은 720p 기준이므로 큰 해상도에서는 함께 늘립니다.
+  const limitScale = Math.max(1, spec.resolution.height / BASE_HEIGHT);
+  let line = 1;
+  let property = "";
+  const warn = (message: string) => {
+    diagnostics.push({ severity: "warning", line, property, message });
+  };
+  const color = (val: string, prev: string): string => {
+    const next = normalizeCssColor(val);
+    if (!next) warn(`해석할 수 없는 색이라 이전 값을 유지합니다: ${val}`);
+    return next ?? prev;
+  };
+  // serializeGuiCss는 정수로 반올림하므로, 같은 값이면 원래 값을 제한 없이 유지합니다.
+  const size = (val: string, prev: number, min = -Infinity, max = Infinity): number => {
+    const n = parsePx(val);
+    if (n === null || n === Math.round(prev)) return prev;
+    return Math.max(min, Math.min(max * limitScale, n));
+  };
+  const background = (val: string, prev: GuiBackgroundSpec): GuiBackgroundSpec => {
+    const next = parseBackgroundValue(val, prev);
+    if (!next) warn(`해석할 수 없는 배경이라 이전 값을 유지합니다: ${val}`);
+    return next ?? prev;
+  };
+  const border = (val: string, prev: BorderValue): BorderValue => {
+    const next = parseBorderShorthand(val, prev);
+    if (!next) warn(`해석할 수 없는 테두리라 이전 값을 유지합니다: ${val}`);
+    const { borderWidth, borderStyle, borderColor } = next ?? prev;
+    return { borderWidth, borderStyle, borderColor };
+  };
+  const shadow = (val: string, prev: GuiShadowSpec) => parseShadowValue(val, prev, warn);
+
   // Pass 1: apply :root variables to palette
   for (const rule of rules) {
     if (rule.selector !== ":root") continue;
-    for (const { prop, value } of rule.decls) {
-      const v = resolveVars(value);
-      if (prop === "--gui-accent") spec.palette.accent = v;
-      else if (prop === "--gui-hover") spec.palette.hover = v;
-      else if (prop === "--gui-idle") spec.palette.idle = v;
-      else if (prop === "--gui-idle-small") spec.palette.idleSmall = v;
-      else if (prop === "--gui-selected") spec.palette.selected = v;
-      else if (prop === "--gui-muted") spec.palette.muted = v;
-      else if (prop === "--gui-text") spec.palette.text = v;
-      else if (prop === "--gui-interface-text") spec.palette.interfaceText = v;
-      else if (prop === "--gui-main-menu-text") spec.palette.mainMenuText = v;
+    for (const decl of rule.decls) {
+      const prop = decl.prop;
+      const v = resolveVars(decl.value);
+      line = decl.line;
+      property = prop;
+      if (prop === "--gui-accent") spec.palette.accent = color(v, spec.palette.accent);
+      else if (prop === "--gui-hover") spec.palette.hover = color(v, spec.palette.hover);
+      else if (prop === "--gui-idle") spec.palette.idle = color(v, spec.palette.idle);
+      else if (prop === "--gui-idle-small") spec.palette.idleSmall = color(v, spec.palette.idleSmall);
+      else if (prop === "--gui-selected") spec.palette.selected = color(v, spec.palette.selected);
+      else if (prop === "--gui-muted") spec.palette.muted = color(v, spec.palette.muted);
+      else if (prop === "--gui-text") spec.palette.text = color(v, spec.palette.text);
+      else if (prop === "--gui-interface-text") spec.palette.interfaceText = color(v, spec.palette.interfaceText);
+      else if (prop === "--gui-main-menu-text") spec.palette.mainMenuText = color(v, spec.palette.mainMenuText);
     }
   }
 
   // Pass 2: apply selector rules
   for (const rule of rules) {
     if (rule.selector === ":root") continue;
-    for (const { prop, value: rawVal, line } of rule.decls) {
-      const val = resolveVars(rawVal);
+    for (const decl of rule.decls) {
+      const prop = decl.prop;
+      const val = resolveVars(decl.value);
+      line = decl.line;
+      property = prop;
 
       if (UNSUPPORTED_PROPS[prop]) {
         diagnostics.push({ severity: "info", line, property: prop, message: UNSUPPORTED_PROPS[prop] });
@@ -1762,100 +1922,106 @@ export function parseGuiCss(
 
       const sel = rule.selector;
       if (sel === ".textbox") {
-        if (prop === "height") { const n = parsePx(val); if (n !== null) spec.textbox.height = Math.max(80, Math.min(600, n)); }
-        else if (prop === "margin-inline") { const n = parsePx(val); if (n !== null) spec.textbox.marginX = Math.max(0, Math.min(400, n)); }
-        else if (prop === "margin-bottom") { const n = parsePx(val); if (n !== null) spec.textbox.marginBottom = Math.max(0, Math.min(240, n)); }
+        if (prop === "height") spec.textbox.height = size(val, spec.textbox.height, 80, 600);
+        else if (prop === "margin-inline") spec.textbox.marginX = size(val, spec.textbox.marginX, 0, 400);
+        else if (prop === "margin-bottom") spec.textbox.marginBottom = size(val, spec.textbox.marginBottom, 0, 240);
         else if (prop === "padding") {
-          const p = val.split(/\s+/).map(parsePx).filter((x): x is number => x !== null);
-          if (p.length === 1) { spec.textbox.paddingTop = spec.textbox.paddingRight = spec.textbox.paddingBottom = spec.textbox.paddingLeft = p[0]; }
-          else if (p.length === 2) { spec.textbox.paddingTop = spec.textbox.paddingBottom = p[0]; spec.textbox.paddingLeft = spec.textbox.paddingRight = p[1]; }
-          else if (p.length >= 4) { [spec.textbox.paddingTop, spec.textbox.paddingRight, spec.textbox.paddingBottom, spec.textbox.paddingLeft] = p; }
+          const p = val.split(/\s+/);
+          const box = spec.textbox;
+          box.paddingTop = size(p[0], box.paddingTop);
+          box.paddingRight = size(p[1] ?? p[0], box.paddingRight);
+          box.paddingBottom = size(p[2] ?? p[0], box.paddingBottom);
+          box.paddingLeft = size(p[3] ?? p[1] ?? p[0], box.paddingLeft);
         }
-        else if (prop === "background" || prop === "background-color") spec.textbox.background = parseBackgroundValue(val, spec.textbox.background);
-        else if (prop === "border") { const b = parseBorderShorthand(val); if (b) { spec.textbox.borderWidth = b.width; spec.textbox.borderStyle = b.style; spec.textbox.borderColor = b.color; } }
-        else if (prop === "border-width") { const n = parsePx(val); if (n !== null) spec.textbox.borderWidth = Math.max(0, Math.min(24, n)); }
+        else if (prop === "background" || prop === "background-color") spec.textbox.background = background(val, spec.textbox.background);
+        else if (prop === "border") Object.assign(spec.textbox, border(val, spec.textbox));
+        else if (prop === "border-width") spec.textbox.borderWidth = size(val, spec.textbox.borderWidth, 0, 24);
         else if (prop === "border-style" && ["solid", "dashed", "double", "none"].includes(val)) spec.textbox.borderStyle = val as GuiBorderStyle;
-        else if (prop === "border-color") spec.textbox.borderColor = val;
-        else if (prop === "border-radius") { const n = parsePx(val); if (n !== null) spec.textbox.borderRadius = Math.max(0, Math.min(80, n)); }
-        else if (prop === "box-shadow") spec.textbox.shadow = parseShadowValue(val);
+        else if (prop === "border-color") spec.textbox.borderColor = color(val, spec.textbox.borderColor);
+        else if (prop === "border-radius") spec.textbox.borderRadius = size(val, spec.textbox.borderRadius, 0, 80);
+        else if (prop === "box-shadow") spec.textbox.shadow = shadow(val, spec.textbox.shadow);
         else if (prop === "text-align" && ["left", "center", "right"].includes(val)) spec.textbox.textAlign = val as "left" | "center" | "right";
         else if (prop === "--renpy-pattern") { const pt = parsePatternValue(val); if (pt) spec.textbox.pattern = pt; }
       } else if (sel === ".namebox") {
-        if (prop === "left") { const n = parsePx(val); if (n !== null) spec.namebox.xOffset = n; }
-        else if (prop === "top") { const n = parsePx(val); if (n !== null) spec.namebox.yOffset = n; }
+        if (prop === "left") spec.namebox.xOffset = size(val, spec.namebox.xOffset);
+        else if (prop === "top") spec.namebox.yOffset = size(val, spec.namebox.yOffset);
         else if (prop === "padding") {
-          const p = val.split(/\s+/).map(parsePx).filter((x): x is number => x !== null);
-          if (p.length === 1) { spec.namebox.paddingY = spec.namebox.paddingX = p[0]; }
-          else if (p.length >= 2) { spec.namebox.paddingY = p[0]; spec.namebox.paddingX = p[1]; }
+          const p = val.split(/\s+/);
+          spec.namebox.paddingY = size(p[0], spec.namebox.paddingY);
+          spec.namebox.paddingX = size(p[1] ?? p[0], spec.namebox.paddingX);
         }
-        else if (prop === "background" || prop === "background-color") spec.namebox.background = parseBackgroundValue(val, spec.namebox.background);
-        else if (prop === "border") { const b = parseBorderShorthand(val); if (b) { spec.namebox.borderWidth = b.width; spec.namebox.borderStyle = b.style; spec.namebox.borderColor = b.color; } }
-        else if (prop === "border-width") { const n = parsePx(val); if (n !== null) spec.namebox.borderWidth = Math.max(0, Math.min(16, n)); }
+        else if (prop === "background" || prop === "background-color") spec.namebox.background = background(val, spec.namebox.background);
+        else if (prop === "border") Object.assign(spec.namebox, border(val, spec.namebox));
+        else if (prop === "border-width") spec.namebox.borderWidth = size(val, spec.namebox.borderWidth, 0, 16);
         else if (prop === "border-style" && ["solid", "dashed", "double", "none"].includes(val)) spec.namebox.borderStyle = val as GuiBorderStyle;
-        else if (prop === "border-color") spec.namebox.borderColor = val;
-        else if (prop === "border-radius") { const n = parsePx(val); if (n !== null) spec.namebox.borderRadius = Math.max(0, Math.min(48, n)); }
-        else if (prop === "box-shadow") spec.namebox.shadow = parseShadowValue(val);
-        else if (prop === "color") spec.namebox.color = val;
-        else if (prop === "font-size") { const n = parsePx(val); if (n !== null) spec.typography.nameSize = Math.max(12, Math.min(64, n)); }
+        else if (prop === "border-color") spec.namebox.borderColor = color(val, spec.namebox.borderColor);
+        else if (prop === "border-radius") spec.namebox.borderRadius = size(val, spec.namebox.borderRadius, 0, 48);
+        else if (prop === "box-shadow") spec.namebox.shadow = shadow(val, spec.namebox.shadow);
+        else if (prop === "color") spec.namebox.color = color(val, spec.namebox.color);
+        else if (prop === "font-size") spec.typography.nameSize = size(val, spec.typography.nameSize, 12, 64);
         else if (prop === "--renpy-pattern") { const pt = parsePatternValue(val); if (pt) spec.namebox.pattern = pt; }
       } else if (sel === ".dialogue") {
-        if (prop === "color") spec.palette.text = val;
-        else if (prop === "font-size") { const n = parsePx(val); if (n !== null) spec.typography.textSize = Math.max(12, Math.min(56, n)); }
+        if (prop === "color") spec.palette.text = color(val, spec.palette.text);
+        else if (prop === "font-size") spec.typography.textSize = size(val, spec.typography.textSize, 12, 56);
         else if (prop === "line-height") { const n = Number(val); if (!Number.isNaN(n) && n >= 0.9 && n <= 3) spec.typography.lineHeight = n; }
         else if (prop === "text-align" && ["left", "center", "right"].includes(val)) spec.textbox.textAlign = val as "left" | "center" | "right";
-        else if (prop === "text-shadow") spec.typography.textShadow = parseShadowValue(val);
+        else if (prop === "text-shadow") spec.typography.textShadow = shadow(val, spec.typography.textShadow);
       } else if (sel === ".choice-button") {
-        if (prop === "width") { const n = parsePx(val); if (n !== null) spec.choice.width = Math.max(240, Math.min(1800, n)); }
-        else if (prop === "gap") { const n = parsePx(val); if (n !== null) spec.choice.spacing = Math.max(0, Math.min(80, n)); }
+        if (prop === "width") spec.choice.width = size(val, spec.choice.width, 240, 1800);
+        else if (prop === "gap") spec.choice.spacing = size(val, spec.choice.spacing, 0, 80);
         else if (prop === "padding") {
-          const p = val.split(/\s+/).map(parsePx).filter((x): x is number => x !== null);
-          if (p.length === 1) { spec.choice.paddingY = spec.choice.paddingX = p[0]; }
-          else if (p.length >= 2) { spec.choice.paddingY = p[0]; spec.choice.paddingX = p[1]; }
+          const p = val.split(/\s+/);
+          spec.choice.paddingY = size(p[0], spec.choice.paddingY);
+          spec.choice.paddingX = size(p[1] ?? p[0], spec.choice.paddingX);
         }
         else if (prop === "text-align" && ["left", "center", "right"].includes(val)) spec.choice.textAlign = val as "left" | "center" | "right";
-        else if (prop === "background" || prop === "background-color") spec.choice.idle.background = parseBackgroundValue(val, spec.choice.idle.background);
-        else if (prop === "border") { const b = parseBorderShorthand(val); if (b) { spec.choice.idle.borderWidth = b.width; spec.choice.idle.borderStyle = b.style; spec.choice.idle.borderColor = b.color; } }
-        else if (prop === "border-radius") { const n = parsePx(val); if (n !== null) spec.choice.idle.borderRadius = Math.max(0, Math.min(60, n)); }
-        else if (prop === "box-shadow") spec.choice.idle.shadow = parseShadowValue(val);
-        else if (prop === "color") spec.choice.idle.textColor = val;
+        else if (prop === "background" || prop === "background-color") spec.choice.idle.background = background(val, spec.choice.idle.background);
+        else if (prop === "border") Object.assign(spec.choice.idle, border(val, spec.choice.idle));
+        else if (prop === "border-radius") spec.choice.idle.borderRadius = size(val, spec.choice.idle.borderRadius, 0, 60);
+        else if (prop === "box-shadow") spec.choice.idle.shadow = shadow(val, spec.choice.idle.shadow);
+        else if (prop === "color") spec.choice.idle.textColor = color(val, spec.choice.idle.textColor);
         else if (prop === "--renpy-pattern") { const pt = parsePatternValue(val); if (pt) spec.choice.idle.pattern = pt; }
       } else if (sel === ".choice-button:hover") {
-        if (prop === "background" || prop === "background-color") spec.choice.hover.background = parseBackgroundValue(val, spec.choice.hover.background);
-        else if (prop === "border") { const b = parseBorderShorthand(val); if (b) { spec.choice.hover.borderWidth = b.width; spec.choice.hover.borderStyle = b.style; spec.choice.hover.borderColor = b.color; } }
-        else if (prop === "border-radius") { const n = parsePx(val); if (n !== null) spec.choice.hover.borderRadius = Math.max(0, Math.min(60, n)); }
-        else if (prop === "box-shadow") spec.choice.hover.shadow = parseShadowValue(val);
-        else if (prop === "color") spec.choice.hover.textColor = val;
+        if (prop === "background" || prop === "background-color") spec.choice.hover.background = background(val, spec.choice.hover.background);
+        else if (prop === "border") Object.assign(spec.choice.hover, border(val, spec.choice.hover));
+        else if (prop === "border-radius") spec.choice.hover.borderRadius = size(val, spec.choice.hover.borderRadius, 0, 60);
+        else if (prop === "box-shadow") spec.choice.hover.shadow = shadow(val, spec.choice.hover.shadow);
+        else if (prop === "color") spec.choice.hover.textColor = color(val, spec.choice.hover.textColor);
         else if (prop === "--renpy-pattern") { const pt = parsePatternValue(val); if (pt) spec.choice.hover.pattern = pt; }
       } else if (sel === ".quick-menu") {
-        if (prop === "font-size") { const n = parsePx(val); if (n !== null) spec.quickMenu.fontSize = Math.max(10, Math.min(36, n)); }
-        else if (prop === "color") spec.quickMenu.idleColor = val;
-        else if (prop === "background" || prop === "background-color") spec.quickMenu.idleBg = val;
-        else if (prop === "border-radius") { const n = parsePx(val); if (n !== null) spec.quickMenu.borderRadius = Math.max(0, Math.min(24, n)); }
+        if (prop === "font-size") spec.quickMenu.fontSize = size(val, spec.quickMenu.fontSize, 10, 36);
+        else if (prop === "color") spec.quickMenu.idleColor = color(val, spec.quickMenu.idleColor);
+        else if (prop === "background" || prop === "background-color") spec.quickMenu.idleBg = color(val, spec.quickMenu.idleBg);
+        else if (prop === "border-radius") spec.quickMenu.borderRadius = size(val, spec.quickMenu.borderRadius, 0, 24);
       } else if (sel === ".quick-menu:hover") {
-        if (prop === "color") spec.quickMenu.hoverColor = val;
-        else if (prop === "background" || prop === "background-color") spec.quickMenu.hoverBg = val;
+        if (prop === "color") spec.quickMenu.hoverColor = color(val, spec.quickMenu.hoverColor);
+        else if (prop === "background" || prop === "background-color") spec.quickMenu.hoverBg = color(val, spec.quickMenu.hoverBg);
       } else if (sel === ".quick-menu.is-selected") {
-        if (prop === "color") spec.quickMenu.selectedColor = val;
+        if (prop === "color") spec.quickMenu.selectedColor = color(val, spec.quickMenu.selectedColor);
       } else if (sel === ".main-menu-overlay") {
-        if (prop === "background" || prop === "background-color") spec.overlays.mainMenu = parseBackgroundValue(val, spec.overlays.mainMenu);
-        else if (prop === "left") { const n = parsePx(val); if (n !== null) spec.overlays.navigationXpos = Math.max(0, Math.min(800, n)); }
-        else if (prop === "gap") { const n = parsePx(val); if (n !== null) spec.overlays.navigationSpacing = Math.max(0, Math.min(60, n)); }
-        else if (prop === "color") spec.palette.mainMenuText = val;
+        if (prop === "background" || prop === "background-color") spec.overlays.mainMenu = background(val, spec.overlays.mainMenu);
+        else if (prop === "left") spec.overlays.navigationXpos = size(val, spec.overlays.navigationXpos, 0, 800);
+        else if (prop === "gap") spec.overlays.navigationSpacing = size(val, spec.overlays.navigationSpacing, 0, 60);
+        else if (prop === "color") spec.palette.mainMenuText = color(val, spec.palette.mainMenuText);
       } else if (sel === ".game-menu-overlay") {
-        if (prop === "background" || prop === "background-color") spec.overlays.gameMenu = parseBackgroundValue(val, spec.overlays.gameMenu);
+        if (prop === "background" || prop === "background-color") spec.overlays.gameMenu = background(val, spec.overlays.gameMenu);
       } else if (sel === ".frame") {
-        if (prop === "padding") { const n = parsePx(val); if (n !== null) spec.frame.padding = Math.max(0, Math.min(120, n)); }
-        else if (prop === "background" || prop === "background-color") spec.frame.background = parseBackgroundValue(val, spec.frame.background);
-        else if (prop === "border") { const b = parseBorderShorthand(val); if (b) { spec.frame.borderWidth = b.width; spec.frame.borderStyle = b.style; spec.frame.borderColor = b.color; } }
-        else if (prop === "border-radius") { const n = parsePx(val); if (n !== null) spec.frame.borderRadius = Math.max(0, Math.min(60, n)); }
-        else if (prop === "box-shadow") spec.frame.shadow = parseShadowValue(val);
+        if (prop === "padding") spec.frame.padding = size(val, spec.frame.padding, 0, 120);
+        else if (prop === "background" || prop === "background-color") spec.frame.background = background(val, spec.frame.background);
+        else if (prop === "border") Object.assign(spec.frame, border(val, spec.frame));
+        else if (prop === "border-radius") spec.frame.borderRadius = size(val, spec.frame.borderRadius, 0, 60);
+        else if (prop === "box-shadow") spec.frame.shadow = shadow(val, spec.frame.shadow);
         else if (prop === "--renpy-pattern") { const pt = parsePatternValue(val); if (pt) spec.frame.pattern = pt; }
       } else if (sel === ".notify") {
-        if (prop === "background" || prop === "background-color") spec.notify.background = parseBackgroundValue(val, spec.notify.background);
-        else if (prop === "border") { const b = parseBorderShorthand(val); if (b) { spec.notify.borderWidth = b.width; spec.notify.borderColor = b.color; } }
-        else if (prop === "border-radius") { const n = parsePx(val); if (n !== null) spec.notify.borderRadius = Math.max(0, Math.min(40, n)); }
-        else if (prop === "color") spec.notify.textColor = val;
-        else if (prop === "font-size") { const n = parsePx(val); if (n !== null) spec.typography.notifySize = Math.max(10, Math.min(40, n)); }
+        if (prop === "background" || prop === "background-color") spec.notify.background = background(val, spec.notify.background);
+        else if (prop === "border") {
+          const b = border(val, { ...spec.notify, borderStyle: "solid" });
+          spec.notify.borderWidth = b.borderStyle === "none" ? 0 : b.borderWidth;
+          spec.notify.borderColor = b.borderColor;
+        }
+        else if (prop === "border-radius") spec.notify.borderRadius = size(val, spec.notify.borderRadius, 0, 40);
+        else if (prop === "color") spec.notify.textColor = color(val, spec.notify.textColor);
+        else if (prop === "font-size") spec.typography.notifySize = size(val, spec.typography.notifySize, 10, 40);
       }
     }
   }
@@ -1867,19 +2033,35 @@ export function parseGuiCss(
 // gui.rpy Hydrator & Ren'Py Compiler
 // ---------------------------------------------------------------------------
 
-function extractDefine(content: string, key: string): string | null {
-  const re = new RegExp(`^\\s*define\\s+${key.replace(/\./g, "\\.")}\\s*=\\s*(.+)$`, "m");
-  const m = content.match(re);
-  return m ? m[1].trim() : null;
-}
+const PY_ESCAPES: Record<string, string> = { "\\": "\\", "'": "'", '"': '"', n: "\n", r: "\r", t: "\t" };
 
 function unquoteStr(raw: string | null): string | null {
-  if (!raw) return null;
-  const s = raw.trim();
-  if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
-    return s.slice(1, -1);
-  }
-  return null;
+  const m = raw?.trim().match(/^(['"])((?:\\.|(?!\1)[^\\])*)\1$/);
+  if (!m) return null;
+  let known = true;
+  const text = m[2].replace(/\\(.)/g, (_, ch: string) => {
+    known &&= ch in PY_ESCAPES;
+    return PY_ESCAPES[ch] ?? "";
+  });
+  return known ? text : null;
+}
+
+/** gui.rpy에 쓸 Python 문자열 리터럴 */
+function pyString(value: string): string {
+  const body = value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\t/g, "\\t")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f-\u009f]/g, "");
+  return `"${body}"`;
+}
+
+function parseBorders(raw: string | null | undefined): [number, number, number, number] | null {
+  const m = raw?.match(/^Borders\(\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*\)$/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])] : null;
 }
 
 function extractNum(raw: string | null): number | null {
@@ -1889,18 +2071,34 @@ function extractNum(raw: string | null): number | null {
 }
 
 export function hydrateGuiSpecFromRpy(guiRpyContent: string, fallback?: GuiThemeSpec): GuiThemeSpec {
-  const base = cloneGuiSpec(fallback ?? getGuiPreset("renpy-default"));
+  let base = cloneGuiSpec(fallback ?? getGuiPreset("renpy-default"));
+  delete base.sourceDefines;
   if (!guiRpyContent.trim()) return base;
 
   const initMatch = guiRpyContent.match(/gui\.init\(\s*(\d+)\s*,\s*(\d+)\s*\)/);
   if (initMatch) {
     const w = Number(initMatch[1]);
     const h = Number(initMatch[2]);
-    if (w >= 320 && h >= 240) base.resolution = { width: w, height: h };
+    // gui.rpy에 없는 값도 프로젝트 해상도에 맞는 크기로 채웁니다.
+    if (w >= 320 && h >= 240) base = scaleGuiSpec(base, { width: w, height: h });
   }
 
-  const s = (k: string) => unquoteStr(extractDefine(guiRpyContent, k));
-  const n = (k: string) => extractNum(extractDefine(guiRpyContent, k));
+  // `define gui.x = gui.y`처럼 다른 변수를 가리키면 그 값을 따라갑니다.
+  const read = (key: string): string | null => {
+    let raw = extractDefine(guiRpyContent, key);
+    for (let depth = 0; depth < 8 && raw && /^gui\.\w+$/.test(raw); depth += 1) {
+      raw = extractDefine(guiRpyContent, raw);
+    }
+    return raw;
+  };
+  const font = (k: string) => unquoteStr(read(k));
+  const s = (k: string) => {
+    const v = unquoteStr(read(k));
+    return v !== null && HEX_COLOR_RE.test(v) ? v : null;
+  };
+  const n = (k: string) => extractNum(read(k));
+  const align = (k: string): "left" | "center" | "right" | null =>
+    ({ "0": "left", "0.5": "center", "1": "right" } as const)[String(n(k))] ?? null;
 
   base.palette.accent = s("gui.accent_color") ?? base.palette.accent;
   base.palette.hover = s("gui.hover_color") ?? base.palette.hover;
@@ -1914,9 +2112,9 @@ export function hydrateGuiSpecFromRpy(guiRpyContent: string, fallback?: GuiTheme
   base.palette.interfaceText = s("gui.interface_text_color") ?? base.palette.interfaceText;
   base.palette.mainMenuText = s("gui.main_menu_text_color") ?? base.palette.mainMenuText;
 
-  base.typography.textFont = s("gui.text_font") ?? base.typography.textFont;
-  base.typography.nameFont = s("gui.name_text_font") ?? base.typography.nameFont;
-  base.typography.interfaceFont = s("gui.interface_text_font") ?? base.typography.interfaceFont;
+  base.typography.textFont = font("gui.text_font") ?? base.typography.textFont;
+  base.typography.nameFont = font("gui.name_text_font") ?? base.typography.nameFont;
+  base.typography.interfaceFont = font("gui.interface_text_font") ?? base.typography.interfaceFont;
   base.typography.textSize = n("gui.text_size") ?? base.typography.textSize;
   base.typography.nameSize = n("gui.name_text_size") ?? base.typography.nameSize;
   base.typography.interfaceSize = n("gui.interface_text_size") ?? base.typography.interfaceSize;
@@ -1925,27 +2123,37 @@ export function hydrateGuiSpecFromRpy(guiRpyContent: string, fallback?: GuiTheme
   base.typography.titleSize = n("gui.title_text_size") ?? base.typography.titleSize;
 
   const tbH = n("gui.textbox_height");
-  if (tbH !== null && tbH >= 80) base.textbox.height = tbH;
+  if (tbH !== null && tbH - base.textbox.marginBottom >= 80) base.textbox.height = tbH - base.textbox.marginBottom;
   const dlgX = n("gui.dialogue_xpos");
   const dlgY = n("gui.dialogue_ypos");
   const dlgW = n("gui.dialogue_width");
-  if (dlgX !== null && dlgX >= 0) base.textbox.paddingLeft = dlgX;
+  if (dlgX !== null && dlgX >= base.textbox.marginX) base.textbox.paddingLeft = dlgX - base.textbox.marginX;
   if (dlgY !== null && dlgY >= 0) base.textbox.paddingTop = dlgY;
   if (dlgX !== null && dlgW !== null && dlgW >= 200) {
-    base.textbox.paddingRight = Math.max(16, base.resolution.width - dlgX - dlgW);
+    base.textbox.paddingRight = Math.max(0, base.resolution.width - base.textbox.marginX - dlgX - dlgW);
   }
   const nameX = n("gui.name_xpos");
   const nameY = n("gui.name_ypos");
   if (nameX !== null) base.namebox.xOffset = nameX;
   if (nameY !== null) base.namebox.yOffset = nameY;
+  const nameAlign = n("gui.name_xalign");
+  if (nameAlign === 0 || nameAlign === 0.5 || nameAlign === 1) base.namebox.xalign = nameAlign;
+  base.textbox.textAlign = align("gui.dialogue_text_xalign") ?? base.textbox.textAlign;
 
   const cw = n("gui.choice_button_width");
   if (cw !== null && cw >= 200) base.choice.width = cw;
   const cs = n("gui.choice_spacing");
   if (cs !== null && cs >= 0) base.choice.spacing = cs;
+  base.choice.textAlign = align("gui.choice_button_text_xalign") ?? base.choice.textAlign;
+  base.choice.idle.textColor = s("gui.choice_button_text_idle_color") ?? base.choice.idle.textColor;
+  base.choice.hover.textColor = s("gui.choice_button_text_hover_color") ?? base.choice.hover.textColor;
 
-  const align=n("gui.textbox_yalign")
-  if(align!==null&&align>=0&&align<=1)base.textbox.yalign=align
+  base.quickMenu.fontSize = n("gui.quick_button_text_size") ?? base.quickMenu.fontSize;
+  base.quickMenu.idleColor = s("gui.quick_button_text_idle_color") ?? base.quickMenu.idleColor;
+  base.quickMenu.selectedColor = s("gui.quick_button_text_selected_color") ?? base.quickMenu.selectedColor;
+
+  const yalign=n("gui.textbox_yalign")
+  if(yalign!==null&&yalign>=0&&yalign<=1)base.textbox.yalign=yalign
   const notify=n("gui.notify_ypos")
   if(notify!==null)base.notify.y=notify
   const nx = n("gui.navigation_xpos");
@@ -1953,6 +2161,13 @@ export function hydrateGuiSpecFromRpy(guiRpyContent: string, fallback?: GuiTheme
   const ns = n("gui.navigation_spacing");
   if (ns !== null && ns >= 0) base.overlays.navigationSpacing = ns;
 
+  // 시안으로 표현할 수 없는 값(Borders 등)도 사용자가 바꾸기 전까지는 원래 값을 쓰도록 기억합니다.
+  const source: Record<string, GuiSourceDefine> = {};
+  for (const { key, rhs } of computeGuiDefines(base)) {
+    const raw = extractDefine(guiRpyContent, key);
+    if (raw) source[key] = { rhs: raw, auto: rhs };
+  }
+  base.sourceDefines = source;
   return base;
 }
 
@@ -1960,11 +2175,29 @@ function bordersTuple(b: [number, number, number, number]): string {
   return `Borders(${Math.round(b[0])}, ${Math.round(b[1])}, ${Math.round(b[2])}, ${Math.round(b[3])})`;
 }
 
+/** 분할선을 gui.rpy 변수로 내보내는 슬롯 */
+export const SLOT_BORDER_KEYS: Partial<Record<GuiSlotId, string>> = {
+  namebox: "gui.namebox_borders",
+  choice_idle: "gui.choice_button_borders",
+  choice_hover: "gui.choice_button_borders",
+  frame: "gui.frame_borders",
+  notify: "gui.notify_frame_borders",
+  slot_idle: "gui.slot_button_borders",
+  slot_hover: "gui.slot_button_borders",
+};
+
 export function getEffectiveSlotBorders(spec: GuiThemeSpec, slotId: GuiSlotId): [number, number, number, number] {
   const override = spec.slotOverrides[slotId]?.borders;
   if (override && override.length === 4) {
     return [Math.round(override[0]), Math.round(override[1]), Math.round(override[2]), Math.round(override[3])];
   }
+  const auto = computeAutoSlotBorders(spec, slotId);
+  const key = SLOT_BORDER_KEYS[slotId];
+  const source = key ? spec.sourceDefines?.[key] : undefined;
+  return (source?.auto === bordersTuple(auto) && parseBorders(source.rhs)) || auto;
+}
+
+function computeAutoSlotBorders(spec: GuiThemeSpec, slotId: GuiSlotId): [number, number, number, number] {
   switch (slotId) {
     case "namebox":
       return computeNineSliceBorders(spec.namebox.borderRadius, spec.namebox.borderWidth, spec.namebox.paddingX, spec.namebox.paddingY);
@@ -1973,22 +2206,46 @@ export function getEffectiveSlotBorders(spec: GuiThemeSpec, slotId: GuiSlotId): 
       return computeNineSliceBorders(
         Math.max(spec.choice.idle.borderRadius, spec.choice.hover.borderRadius),
         Math.max(spec.choice.idle.borderWidth, spec.choice.hover.borderWidth),
-        Math.min(48, spec.choice.paddingX),
-        Math.min(20, spec.choice.paddingY),
+        Math.min(guiPx(spec, 48), spec.choice.paddingX),
+        Math.min(guiPx(spec, 20), spec.choice.paddingY),
       );
     case "frame":
       return computeNineSliceBorders(spec.frame.borderRadius, spec.frame.borderWidth, spec.frame.padding, spec.frame.padding);
     case "notify":
-      return computeNineSliceBorders(spec.notify.borderRadius, spec.notify.borderWidth, 18, 6);
+      return computeNineSliceBorders(spec.notify.borderRadius, spec.notify.borderWidth, guiPx(spec, 18), guiPx(spec, 6));
     case "slot_idle":
     case "slot_hover":
-      return computeNineSliceBorders(spec.frame.borderRadius, spec.frame.borderWidth, 14, 14);
+      return computeNineSliceBorders(spec.frame.borderRadius, spec.frame.borderWidth, guiPx(spec, 14), guiPx(spec, 14));
     default:
       return [0, 0, 0, 0];
   }
 }
 
 export function compileGuiDefines(spec: GuiThemeSpec): GuiDefineEntry[] {
+  const computed = computeGuiDefines(spec);
+  const source = spec.sourceDefines;
+  if (!source) return computed;
+  const changed = new Set(computed.filter(({ key, rhs }) => source[key]?.auto !== rhs).map(({ key }) => key));
+  return computed.flatMap((entry) => {
+    const raw = source[entry.key]?.rhs;
+    // 바꾼 변수를 가리키는 식을 남기면 이 값까지 함께 바뀌므로 시안의 값을 직접 씁니다.
+    if (!raw || changed.has(entry.key) || (raw.match(/gui\.\w+/g) ?? []).some((ref) => changed.has(ref))) return [entry];
+    // 단순한 값이 아닌 식은 다시 쓰지 않고 파일에 있는 그대로 둡니다.
+    if (!isPlainRhs(raw)) return [];
+    // 데스크톱 백엔드는 여러 줄에 걸친 값을 받지 않습니다.
+    return [{ key: entry.key, rhs: parseBorders(raw) ? raw.replace(/\s+/g, " ") : raw }];
+  });
+}
+
+function isPlainRhs(raw: string): boolean {
+  return /^(?:-?\d+(?:\.\d+)?|gui\.\w+|None)$/.test(raw) || unquoteStr(raw) !== null || parseBorders(raw) !== null;
+}
+
+/** 시안의 값만으로 만든 변수 목록 (gui.rpy에서 읽은 원래 식은 고려하지 않음) */
+function computeGuiDefines(input: GuiThemeSpec): GuiDefineEntry[] {
+  const spec: GuiThemeSpec = { ...input, sourceDefines: undefined };
+  const fallback = BUILTIN_GUI_PRESETS[0];
+  const color = (value: string, safe: string) => `'${normalizeCssColor(value) ?? safe}'`;
   const W = spec.resolution.width;
   const dlgX = Math.max(0, Math.round(spec.textbox.marginX + spec.textbox.paddingLeft));
   const dlgWidth = Math.max(200, Math.round(W - (spec.textbox.marginX * 2) - spec.textbox.paddingLeft - spec.textbox.paddingRight));
@@ -1997,24 +2254,25 @@ export function compileGuiDefines(spec: GuiThemeSpec): GuiDefineEntry[] {
   const frameBorders = getEffectiveSlotBorders(spec, "frame");
   const notifyBorders = getEffectiveSlotBorders(spec, "notify");
   const slotBorders = getEffectiveSlotBorders(spec, "slot_idle");
+  const confirmMin = guiPx(spec, 24);
   const alignVal = (a: "left" | "center" | "right") => (a === "center" ? "0.5" : a === "right" ? "1.0" : "0.0");
 
   return [
-    { key: "gui.accent_color", rhs: `'${spec.palette.accent}'` },
-    { key: "gui.hover_color", rhs: `'${spec.palette.hover}'` },
-    { key: "gui.idle_color", rhs: `'${spec.palette.idle}'` },
-    { key: "gui.idle_small_color", rhs: `'${spec.palette.idleSmall}'` },
-    { key: "gui.selected_color", rhs: `'${spec.palette.selected}'` },
-    { key: "gui.insensitive_color", rhs: `'${spec.palette.insensitive}'` },
-    { key: "gui.muted_color", rhs: `'${spec.palette.muted}'` },
-    { key: "gui.hover_muted_color", rhs: `'${spec.palette.hoverMuted}'` },
-    { key: "gui.text_color", rhs: `'${spec.palette.text}'` },
-    { key: "gui.interface_text_color", rhs: `'${spec.palette.interfaceText}'` },
-    { key: "gui.main_menu_text_color", rhs: `'${spec.palette.mainMenuText}'` },
+    { key: "gui.accent_color", rhs: color(spec.palette.accent, fallback.palette.accent) },
+    { key: "gui.hover_color", rhs: color(spec.palette.hover, fallback.palette.hover) },
+    { key: "gui.idle_color", rhs: color(spec.palette.idle, fallback.palette.idle) },
+    { key: "gui.idle_small_color", rhs: color(spec.palette.idleSmall, fallback.palette.idleSmall) },
+    { key: "gui.selected_color", rhs: color(spec.palette.selected, fallback.palette.selected) },
+    { key: "gui.insensitive_color", rhs: color(spec.palette.insensitive, fallback.palette.insensitive) },
+    { key: "gui.muted_color", rhs: color(spec.palette.muted, fallback.palette.muted) },
+    { key: "gui.hover_muted_color", rhs: color(spec.palette.hoverMuted, fallback.palette.hoverMuted) },
+    { key: "gui.text_color", rhs: color(spec.palette.text, fallback.palette.text) },
+    { key: "gui.interface_text_color", rhs: color(spec.palette.interfaceText, fallback.palette.interfaceText) },
+    { key: "gui.main_menu_text_color", rhs: color(spec.palette.mainMenuText, fallback.palette.mainMenuText) },
 
-    { key: "gui.text_font", rhs: `"${spec.typography.textFont}"` },
-    { key: "gui.name_text_font", rhs: `"${spec.typography.nameFont}"` },
-    { key: "gui.interface_text_font", rhs: `"${spec.typography.interfaceFont}"` },
+    { key: "gui.text_font", rhs: pyString(spec.typography.textFont) },
+    { key: "gui.name_text_font", rhs: pyString(spec.typography.nameFont) },
+    { key: "gui.interface_text_font", rhs: pyString(spec.typography.interfaceFont) },
     { key: "gui.text_size", rhs: `${Math.round(spec.typography.textSize)}` },
     { key: "gui.name_text_size", rhs: `${Math.round(spec.typography.nameSize)}` },
     { key: "gui.interface_text_size", rhs: `${Math.round(spec.typography.interfaceSize)}` },
@@ -2038,17 +2296,17 @@ export function compileGuiDefines(spec: GuiThemeSpec): GuiDefineEntry[] {
     { key: "gui.choice_spacing", rhs: `${Math.round(spec.choice.spacing)}` },
     { key: "gui.choice_button_borders", rhs: bordersTuple(choiceBorders) },
     { key: "gui.choice_button_text_xalign", rhs: alignVal(spec.choice.textAlign) },
-    { key: "gui.choice_button_text_idle_color", rhs: `'${spec.choice.idle.textColor}'` },
-    { key: "gui.choice_button_text_hover_color", rhs: `'${spec.choice.hover.textColor}'` },
+    { key: "gui.choice_button_text_idle_color", rhs: color(spec.choice.idle.textColor, fallback.choice.idle.textColor) },
+    { key: "gui.choice_button_text_hover_color", rhs: color(spec.choice.hover.textColor, fallback.choice.hover.textColor) },
 
     { key: "gui.quick_button_text_size", rhs: `${Math.round(spec.quickMenu.fontSize)}` },
-    { key: "gui.quick_button_text_idle_color", rhs: `'${spec.quickMenu.idleColor}'` },
-    { key: "gui.quick_button_text_selected_color", rhs: `'${spec.quickMenu.selectedColor}'` },
+    { key: "gui.quick_button_text_idle_color", rhs: color(spec.quickMenu.idleColor, fallback.quickMenu.idleColor) },
+    { key: "gui.quick_button_text_selected_color", rhs: color(spec.quickMenu.selectedColor, fallback.quickMenu.selectedColor) },
 
     { key: "gui.navigation_xpos", rhs: `${Math.round(spec.overlays.navigationXpos)}` },
     { key: "gui.navigation_spacing", rhs: `${Math.round(spec.overlays.navigationSpacing)}` },
     { key: "gui.frame_borders", rhs: bordersTuple(frameBorders) },
-    { key: "gui.confirm_frame_borders", rhs: bordersTuple([Math.max(24, frameBorders[0]), Math.max(24, frameBorders[1]), Math.max(24, frameBorders[2]), Math.max(24, frameBorders[3])]) },
+    { key: "gui.confirm_frame_borders", rhs: bordersTuple([Math.max(confirmMin, frameBorders[0]), Math.max(confirmMin, frameBorders[1]), Math.max(confirmMin, frameBorders[2]), Math.max(confirmMin, frameBorders[3])]) },
     {key:"gui.notify_ypos",rhs:String(Math.round(spec.notify.y??45))},
     { key: "gui.notify_frame_borders", rhs: bordersTuple(notifyBorders) },
     { key: "gui.slot_button_borders", rhs: bordersTuple(slotBorders) },
@@ -2112,16 +2370,31 @@ export function compileGuiStylesRpy(spec: GuiThemeSpec): string {
 // Batch Import Filename Matching, SVG Sanitizer & Theme Pack JSON
 // ---------------------------------------------------------------------------
 
+const HOVER_FILE_RE = /hover|(?:^|_)(?:selected|focus(?:ed)?|active|over)\d*(?:_|$)/;
+const IDLE_FILE_RE = /(?:^|_)(?:idle|normal|default)\d*(?:_|$)/;
+
 export function matchGuiSlotByFileName(fileName: string): GuiSlotId | null {
   const base = fileName.replace(/\\/g, "/").split("/").pop() ?? fileName;
-  const stem = base.replace(/\.[^.]+$/, "").toLowerCase().replace(/[-\s]+/g, "_");
+  const stem = base
+    .replace(/\.[^.]+$/, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/[-\s]+/g, "_");
+  // 이름 전체가 같은 별칭이 우선이고, 부분 일치는 가장 긴(구체적인) 별칭을 고릅니다.
+  let best: { id: GuiSlotId; score: number } | null = null;
   for (const meta of GUI_SLOT_META) {
-    if (meta.aliases.some((a) => stem === a)) return meta.id;
+    for (const alias of meta.aliases) {
+      const score = stem === alias ? Infinity : stem.includes(alias) ? alias.length : 0;
+      if (score > (best?.score ?? 0)) best = { id: meta.id, score };
+    }
   }
-  for (const meta of GUI_SLOT_META) {
-    if (meta.aliases.some((a) => stem.includes(a))) return meta.id;
-  }
-  return null;
+  if (!best) return null;
+  // 어떤 별칭으로 찾았든 상태 표시(hover/idle)가 어긋나는 칸에는 넣지 않습니다.
+  const pair = best.id.match(/^(choice|slot)_/)?.[1];
+  if (!pair) return best.id;
+  if (HOVER_FILE_RE.test(stem)) return `${pair}_hover` as GuiSlotId;
+  if (IDLE_FILE_RE.test(stem)) return `${pair}_idle` as GuiSlotId;
+  return best.id;
 }
 
 export function sanitizeSvgCode(
@@ -2166,7 +2439,7 @@ export function exportThemePackJson(spec: GuiThemeSpec, css: string): string {
       format: "renpy-studio-gui-theme",
       version: 1,
       exportedAt: new Date().toISOString(),
-      spec,
+      spec: { ...spec, sourceDefines: undefined },
       css,
     },
     null,
@@ -2174,14 +2447,106 @@ export function exportThemePackJson(spec: GuiThemeSpec, css: string): string {
   );
 }
 
+/** 원격 요청이 생기지 않도록 data: 이미지나 프로젝트 안의 상대 경로만 허용합니다. */
+export function isSafeGuiImageUrl(url: unknown): url is string {
+  if (typeof url !== "string" || !url) return false;
+  if (/^data:/i.test(url)) return /^data:image\/[a-z0-9.+-]+[;,][^\s"\\]*$/i.test(url);
+  // 앞뒤 공백은 브라우저가 떼어 내므로 " //host"도 원격 주소가 됩니다.
+  if (url !== url.trim()) return false;
+  return !/^[/\\]|[:"\\\u0000-\u001f]/.test(url) && !url.split("/").includes("..");
+}
+
+const SPEC_ENUMS: Record<string, readonly string[]> = {
+  mode: ["solid", "gradient"],
+  textAlign: ["left", "center", "right"],
+  borderStyle: BORDER_STYLE_OPTIONS.map((o) => o.id),
+  pattern: PATTERN_OPTIONS.map((o) => o.id),
+};
+const MAX_SPEC_NUMBER = 20000;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const isSpecNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_SPEC_NUMBER;
+
+/** base와 같은 구조로, 타입과 형식이 맞는 값만 raw에서 가져옵니다. */
+function pickLikeBase(raw: unknown, base: unknown, key: string): unknown {
+  if (isRecord(base)) {
+    const from = isRecord(raw) ? raw : {};
+    return Object.fromEntries(Object.entries(base).map(([k, v]) => [k, pickLikeBase(from[k], v, k)]));
+  }
+  if (typeof base === "number") {
+    if (!isSpecNumber(raw)) return base;
+    if (key === "opacity" || key === "yalign") return Math.max(0, Math.min(1, raw));
+    if (key === "xalign") return [0, 0.5, 1].includes(raw) ? raw : base;
+    return raw;
+  }
+  if (typeof base === "boolean") return typeof raw === "boolean" ? raw : base;
+  if (typeof raw !== "string") return base;
+  if (SPEC_ENUMS[key]) return SPEC_ENUMS[key].includes(raw) ? raw : base;
+  if (key === "name" || key === "presetId" || key.endsWith("Font")) return raw.trim() ? raw.slice(0, 260) : base;
+  return tryParseColor(raw) ? raw : base;
+}
+
+function pickSlotOverrides(raw: unknown): GuiThemeSpec["slotOverrides"] {
+  const out: GuiThemeSpec["slotOverrides"] = {};
+  if (!isRecord(raw)) return out;
+  for (const { id } of GUI_SLOT_META) {
+    const from = raw[id];
+    if (!isRecord(from) || !["css", "image", "svg"].includes(from.mode as string)) continue;
+    const ov: GuiSlotOverride = { mode: from.mode as GuiSlotOverride["mode"] };
+    if (isSafeGuiImageUrl(from.imageDataUrl)) ov.imageDataUrl = from.imageDataUrl;
+    if (typeof from.imageFileName === "string") ov.imageFileName = from.imageFileName;
+    if (isSpecNumber(from.naturalWidth) && from.naturalWidth > 0) ov.naturalWidth = from.naturalWidth;
+    if (isSpecNumber(from.naturalHeight) && from.naturalHeight > 0) ov.naturalHeight = from.naturalHeight;
+    if (typeof from.svgCode === "string") ov.svgCode = from.svgCode;
+    if (Array.isArray(from.borders) && from.borders.length === 4 && from.borders.every((b) => isSpecNumber(b) && b >= 0)) {
+      ov.borders = from.borders as [number, number, number, number];
+    }
+    out[id] = ov;
+  }
+  return out;
+}
+
+/** 외부에서 온 시안을 검사합니다. 빠졌거나 잘못된 값은 프리셋 값으로 채우고, 시안으로 볼 수 없으면 null. */
+export function sanitizeGuiSpec(raw: unknown): GuiThemeSpec | null {
+  if (!isRecord(raw) || raw.version !== 1) return null;
+  if (!isRecord(raw.palette) || !isRecord(raw.textbox) || !isRecord(raw.resolution)) return null;
+  let base = getGuiPreset(typeof raw.presetId === "string" ? raw.presetId : "");
+  const { width, height } = raw.resolution;
+  if (isSpecNumber(width) && isSpecNumber(height) && width >= 320 && height >= 240 && width <= 8192 && height <= 8192) {
+    base = scaleGuiSpec(base, { width: Math.round(width), height: Math.round(height) });
+  }
+  const { slotOverrides: _unused, resolution, ...shape } = base;
+  const spec = {
+    ...(pickLikeBase(raw, shape, "") as Omit<GuiThemeSpec, "slotOverrides" | "resolution">),
+    version: 1 as const,
+    resolution,
+    slotOverrides: pickSlotOverrides(raw.slotOverrides),
+  };
+  // 기본 프리셋에는 없는 선택 항목
+  for (const box of ["choice", "notify"] as const) {
+    const from = raw[box];
+    if (!isRecord(from)) continue;
+    for (const axis of ["x", "y"] as const) {
+      if (isSpecNumber(from[axis])) spec[box][axis] = from[axis];
+      else delete spec[box][axis];
+    }
+  }
+  return spec;
+}
+
+/** 저장된 시안에 든 원래 gui.rpy 식 중 형식이 맞는 것만 꺼냅니다. */
+export function pickSourceDefines(raw: unknown): GuiThemeSpec["sourceDefines"] {
+  const valid = Object.entries(isRecord(raw) ? raw : {}).filter(
+    ([, d]) => isRecord(d) && typeof d.rhs === "string" && typeof d.auto === "string",
+  );
+  return valid.length > 0 ? (Object.fromEntries(valid) as Record<string, GuiSourceDefine>) : undefined;
+}
+
 export function parseThemePackJson(raw: string): { spec: GuiThemeSpec; css: string } | null {
   try {
-    const obj = JSON.parse(raw) as { format?: string; spec?: GuiThemeSpec; css?: string };
-    if (obj?.spec && obj.spec.version === 1 && obj.spec.palette && obj.spec.textbox && obj.spec.resolution) {
-      const merged = cloneGuiSpec(obj.spec);
-      if (!merged.slotOverrides) merged.slotOverrides = {};
-      return { spec: merged, css: typeof obj.css === "string" ? obj.css : serializeGuiCss(merged) };
-    }
+    const obj = JSON.parse(raw) as { spec?: unknown; css?: unknown } | null;
+    const spec = sanitizeGuiSpec(obj?.spec);
+    if (spec) return { spec, css: typeof obj?.css === "string" ? obj.css : serializeGuiCss(spec) };
   } catch {
     // invalid json
   }

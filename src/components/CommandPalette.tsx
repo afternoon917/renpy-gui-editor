@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, useFocusTrap } from "../lib/a11y";
 import * as api from "../lib/api";
 import { buildCommandRegistry, parsePaletteQuery, scoreMatch } from "../lib/commands";
+import { openCodeSearch, toggleEditorPane, toggleMaximizeActivePane } from "../lib/paneCommands";
+import { resolveLabelLine } from "../lib/scriptLines";
 import { useModalHandoff } from "../lib/useModalHandoff";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
@@ -116,6 +118,7 @@ export function CommandPalette() {
         hasProject: Boolean(editor.projectIndex),
         hasActiveFile: Boolean(editor.activeFile),
         running: editor.running,
+        isMobile: editor.runtimeCaps.is_mobile,
         customPresets: layout.customPresets,
         activePane,
         activeWorkspace: editor.activeWorkspace,
@@ -150,29 +153,15 @@ export function CommandPalette() {
           editor.setWorkspace("editor");
           layout.setEditorLayoutMode(m);
         },
-        togglePane: layout.togglePane,
-        toggleMaximizeActive: () => {
-          if (useEditorStore.getState().activeWorkspace === "gui") {
-            layout.toggleMaximizeAssetPane(useUiOverlayStore.getState().activeAssetPane);
-          } else {
-            layout.toggleMaximizePane(activePane);
-          }
-        },
+        togglePane: toggleEditorPane,
+        toggleMaximizeActive: toggleMaximizeActivePane,
         applyPreset: layout.applyPreset,
         resetLayout: layout.resetLayout,
         scaleUp: () => layout.stepUiScale(0.1),
         scaleDown: () => layout.stepUiScale(-0.1),
         scaleReset: layout.resetUiScale,
-        findInCode: () => {
-          editor.setWorkspace("editor");
-          layout.ensurePaneVisible("code");
-          window.setTimeout(() => requestFocus("code-search"), 20);
-        },
-        replaceInCode: () => {
-          editor.setWorkspace("editor");
-          layout.ensurePaneVisible("code");
-          window.setTimeout(() => requestFocus("code-search"), 20);
-        },
+        findInCode: () => openCodeSearch("code-search"),
+        replaceInCode: () => openCodeSearch("code-replace"),
         openGoToLine: () => openPalette("line"),
         openSettings: editor.openSettings,
         toggleLightDark: editor.toggleLightDark,
@@ -233,17 +222,19 @@ export function CommandPalette() {
             scoreMatch(parsed.term, `${sc.rel_path} ${lbl.name}`) - 20,
           );
           if (ls > 0) {
+            // The index follows the saved file; the open buffer may have shifted.
+            const line = sc.rel_path === editor.activeFile ? resolveLabelLine(editor.blocks, lbl.name, lbl.line) : lbl.line;
             out.push({
               id: `lbl:${sc.rel_path}:${lbl.name}:${lbl.line}`,
               category: "라벨",
               label: `label ${lbl.name}`,
-              detail: `${sc.rel_path} · L${lbl.line}`,
+              detail: `${sc.rel_path} · L${line}`,
               icon: "flag_purple",
               score: ls + 10,
               onSelect: () => {
-                void editor.openFile(sc.rel_path, lbl.line, false, { arrival: true });
+                void editor.openFile(sc.rel_path, line, false, { arrival: true });
                 requestFocus("code");
-                announce(`라벨 ${lbl.name} (L${lbl.line}) 이동`);
+                announce(`라벨 ${lbl.name} (L${line}) 이동`);
               },
             });
           }

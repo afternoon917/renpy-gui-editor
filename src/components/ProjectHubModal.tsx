@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../lib/a11y";
 import * as api from "../lib/api";
+import { useBackdropDismiss } from "../lib/backdropDismiss";
 import { confirmAction } from "../lib/confirmDialog";
 import { formatFileSize, slugifyBuildName } from "../lib/projectHelpers";
 import { useModalHandoff } from "../lib/useModalHandoff";
+import { isZipUnverified, zipNotices } from "../lib/zipNotices";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { saveDraft, useBench } from "../store/workbench";
@@ -47,8 +49,13 @@ export function ProjectHubModal() {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<{ title: string; items: string[] } | null>(null);
 
   const handoff = useModalHandoff(projectHubOpen);
+
+  const backdrop = useBackdropDismiss(() => {
+    if (!busy) setProjectHubOpen(false);
+  });
 
   useFocusTrap(dialogRef, projectHubOpen, {
     initialFocusRef: firstBtnRef,
@@ -61,12 +68,31 @@ export function ProjectHubModal() {
   useEffect(() => {
     if (!projectHubOpen) return;
     setError(null);
+    setBackupNotice(null);
     void refreshManagedProjects();
   }, [projectHubOpen, refreshManagedProjects]);
 
   if (!projectHubOpen) return null;
 
   const isDesktopApp = api.isTauri();
+
+  /** Runs an open/import action; failures stay visible here, a user cancel (null error) does not */
+  const runProjectAction = async (action: () => Promise<boolean>): Promise<boolean> => {
+    setError(null);
+    setBackupNotice(null);
+    setBusy(true);
+    try {
+      const ok = await action();
+      if (ok) setProjectHubOpen(false);
+      else setError(useEditorStore.getState().lastProjectError);
+      return ok;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleOpenZipPick = () => {
     setError(null);
@@ -75,25 +101,15 @@ export function ProjectHubModal() {
 
   const handleZipSelected = async (file: File | undefined) => {
     if (!file || busy) return;
-    setError(null);
-    setBusy(true);
-    const prevStatus = useEditorStore.getState().statusMessage;
-    const ok = await importProjectZip(file);
-    setBusy(false);
-    if (ok) {
+    if (await runProjectAction(() => importProjectZip(file))) {
       announce(`ZIP 프로젝트 가져옴: ${file.name}`);
-      setProjectHubOpen(false);
-    } else {
-      const msg = useEditorStore.getState().statusMessage;
-      if (msg && msg !== prevStatus && msg.includes("실패")) {
-        setError(msg);
-      }
     }
   };
 
   const handleExportProjectZip = async (rootPath: string, name: string) => {
     if (busy) return;
     setError(null);
+    setBackupNotice(null);
     setBusy(true);
     try {
       const editorState = useEditorStore.getState();
@@ -113,8 +129,11 @@ export function ProjectHubModal() {
       }
       const defaultName = `${slugifyBuildName(name)}-source.zip`;
       const res = await api.exportProjectZipDownload(rootPath, defaultName, false);
-      setStatus(`ZIP 백업 완료: ${res.file_count}개 파일 (${formatFileSize(res.size_bytes)})`);
-      announce(`ZIP 백업 완료: ${defaultName}`);
+      const doneLabel = isZipUnverified(res) ? "ZIP 백업 저장 확인 필요" : "ZIP 백업 완료";
+      setStatus(`${doneLabel}: ${res.file_count}개 파일 (${formatFileSize(res.size_bytes)})`);
+      announce(`${doneLabel}: ${defaultName}`);
+      const items = zipNotices(res);
+      if (items.length > 0) setBackupNotice({ title: `${doneLabel} · ${name}`, items });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg !== "__CANCELLED__") {
@@ -150,13 +169,13 @@ export function ProjectHubModal() {
 
   const handleOpenLocalFolder = async () => {
     if (busy) return;
+    setError(null);
     setBusy(true);
     try {
       const picked = await api.pickProjectFolder();
-      if (!picked) return;
-      if (await openProjectPath(picked)) {
-        setProjectHubOpen(false);
-      }
+      if (picked) await runProjectAction(() => openProjectPath(picked));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -166,9 +185,7 @@ export function ProjectHubModal() {
     <div
       data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[90] bg-black/45 flex items-center justify-center p-4"
-      onClick={() => {
-        if (!busy) setProjectHubOpen(false);
-      }}
+      {...backdrop}
     >
       <div
         ref={dialogRef}
@@ -237,12 +254,7 @@ export function ProjectHubModal() {
               disabled={busy}
               className="win98-btn-compact"
               onClick={() => {
-                if (busy) return;
-                setBusy(true);
-                void openSample().then((ok) => {
-                  setBusy(false);
-                  if (ok) setProjectHubOpen(false);
-                });
+                if (!busy) void runProjectAction(() => openSample());
               }}
             >
               <SilkIcon name="book_open" size={13} />
@@ -278,6 +290,15 @@ export function ProjectHubModal() {
             <p role="alert" className="px-2.5 py-1.5 border border-[var(--ui-danger)] text-[var(--ui-danger)] bg-[var(--ui-surface-alt)] rounded-sm">
               {error}
             </p>
+          )}
+
+          {backupNotice && (
+            <div role="status" className="px-2.5 py-1.5 border border-[var(--ui-warning)] rounded-sm text-[10.5px] space-y-0.5">
+              <div className="font-bold text-[var(--ui-warning)]">{backupNotice.title}</div>
+              {backupNotice.items.map((item, i) => (
+                <div key={i} className="break-all">• {item}</div>
+              ))}
+            </div>
           )}
 
           {/* Managed Projects List */}
@@ -329,12 +350,7 @@ export function ProjectHubModal() {
                           disabled={busy}
                           className="win98-btn-compact win98-btn-primary"
                           onClick={() => {
-                            if (busy) return;
-                            setBusy(true);
-                            void openProjectPath(item.root_path).then((ok) => {
-                              setBusy(false);
-                              if (ok) setProjectHubOpen(false);
-                            });
+                            if (!busy) void runProjectAction(() => openProjectPath(item.root_path));
                           }}
                         >
                           열기

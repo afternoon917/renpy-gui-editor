@@ -123,8 +123,8 @@ export function GuiNineSliceEditor({
               aria-label="9-Slice 왼쪽 분할선"
               onPointerDown={startDrag("left")}
               onPointerUp={stopDrag}
-              className="absolute inset-y-0 w-3 -ml-1.5 cursor-ew-resize bg-transparent group z-10 touch-none"
-              style={{ left: `${leftPct}%` }}
+              className="win98-plain-btn absolute inset-y-0 w-3 -ml-1.5 cursor-ew-resize bg-transparent group z-10 touch-none"
+              style={{ left: `${leftPct}%`, backgroundImage: "none" }}
               title={`Left: ${bLeft}px`}
             >
               <span className="block mx-auto h-full w-0 border-l-2 border-dashed border-pink-500 group-hover:border-pink-300" />
@@ -135,8 +135,8 @@ export function GuiNineSliceEditor({
               aria-label="9-Slice 오른쪽 분할선"
               onPointerDown={startDrag("right")}
               onPointerUp={stopDrag}
-              className="absolute inset-y-0 w-3 -mr-1.5 cursor-ew-resize bg-transparent group z-10 touch-none"
-              style={{ right: `${rightPct}%` }}
+              className="win98-plain-btn absolute inset-y-0 w-3 -mr-1.5 cursor-ew-resize bg-transparent group z-10 touch-none"
+              style={{ right: `${rightPct}%`, backgroundImage: "none" }}
               title={`Right: ${bRight}px`}
             >
               <span className="block mx-auto h-full w-0 border-l-2 border-dashed border-pink-500 group-hover:border-pink-300" />
@@ -147,8 +147,8 @@ export function GuiNineSliceEditor({
               aria-label="9-Slice 위쪽 분할선"
               onPointerDown={startDrag("top")}
               onPointerUp={stopDrag}
-              className="absolute inset-x-0 h-3 -mt-1.5 cursor-ns-resize bg-transparent group z-10 touch-none"
-              style={{ top: `${topPct}%` }}
+              className="win98-plain-btn absolute inset-x-0 h-3 -mt-1.5 cursor-ns-resize bg-transparent group z-10 touch-none"
+              style={{ top: `${topPct}%`, backgroundImage: "none" }}
               title={`Top: ${bTop}px`}
             >
               <span className="block my-auto w-full h-0 border-t-2 border-dashed border-cyan-400 group-hover:border-cyan-200" />
@@ -159,8 +159,8 @@ export function GuiNineSliceEditor({
               aria-label="9-Slice 아래쪽 분할선"
               onPointerDown={startDrag("bottom")}
               onPointerUp={stopDrag}
-              className="absolute inset-x-0 h-3 -mb-1.5 cursor-ns-resize bg-transparent group z-10 touch-none"
-              style={{ bottom: `${bottomPct}%` }}
+              className="win98-plain-btn absolute inset-x-0 h-3 -mb-1.5 cursor-ns-resize bg-transparent group z-10 touch-none"
+              style={{ bottom: `${bottomPct}%`, backgroundImage: "none" }}
               title={`Bottom: ${bBottom}px`}
             >
               <span className="block my-auto w-full h-0 border-t-2 border-dashed border-cyan-400 group-hover:border-cyan-200" />

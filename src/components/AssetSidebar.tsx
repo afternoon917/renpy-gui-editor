@@ -1,7 +1,7 @@
 import {openMedia} from "../store/workbench";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, isTextInputElement } from "../lib/a11y";
-import { assetUrl, isTauri } from "../lib/api";
+import { assetUrl, isTauri, readScriptFile } from "../lib/api";
 import {
   analyzeCharacterProfile,
   listCandidateImageTags,
@@ -9,17 +9,28 @@ import {
   PRESET_CHAR_TAGS,
   saveCharacterTagsMap,
 } from "../lib/characterProfile";
+import {
+  characterColorSource,
+  characterNameError,
+  collectDefinedNames,
+  mergeFileCharacters,
+} from "../lib/characterForm";
+import { insertKindAtCursor } from "../lib/insertAtCursor";
+import { collectLabelNames } from "../lib/insertPosition";
 import { playArrival } from "../lib/motion";
 import {
   buildScriptTemplate,
   buildTranslationRelPath,
   buildTranslationTemplate,
+  extractOldStrings,
   sanitizeScriptRelPath,
   type ScriptTemplateId,
   type TranslationTemplateId,
 } from "../lib/projectHelpers";
+import { extractCharactersFromFiles } from "../lib/renpyParser";
+import { resolveLabelLine } from "../lib/scriptLines";
 import type { CharacterDef, ImageAsset } from "../lib/types";
-import { useEditorStore, type SidebarTab } from "../store/editorStore";
+import { useEditorStore, type CreateOutcome, type SidebarTab } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
 import { MenuButton } from "./ui/MenuButton";
@@ -32,6 +43,10 @@ export type DraggedAssetPayload =
 export const RENPY_ASSET_MIME = "application/x-renpy-asset";
 
 let lastConsumedSidebarArrivalToken = 0;
+
+/** 목록 안의 버튼에 포커스가 있으면 Enter/Space는 그 버튼을 누르는 키다. */
+const isButtonPress = (e: React.KeyboardEvent) =>
+  (e.key === "Enter" || e.key === " ") && e.target instanceof HTMLButtonElement;
 
 interface FlatTreeNode {
   id: string;
@@ -108,15 +123,16 @@ export function AssetSidebar() {
 
   // Character creation & viewer state
   const [showAddChar, setShowAddChar] = useState(false);
-  const [newVar, setNewVar] = useState("e");
-  const [newName, setNewName] = useState("Eileen");
+  const [newVar, setNewVar] = useState("");
+  const [newName, setNewName] = useState("");
   const [newColor, setNewColor] = useState("#ffd89b");
   const [newImgTag, setNewImgTag] = useState("");
+  const [addCharError, setAddCharError] = useState<string | null>(null);
   const [charTagsMap, setCharTagsMap] = useState<Record<string, string[]>>({});
   const [charTagFilter, setCharTagFilter] = useState<string>("all");
   const [newCustomTag, setNewCustomTag] = useState("");
   const [editDisplayName, setEditDisplayName] = useState("");
-  const [editColor, setEditColor] = useState("#ffffff");
+  const [editColor, setEditColor] = useState("");
   const [editImageTag, setEditImageTag] = useState("");
   const [spriteViewTab, setSpriteViewTab] = useState<"used" | "all">("all");
 
@@ -221,7 +237,24 @@ export function AssetSidebar() {
     useEditorStore.getState().clearSidebarAction();
   }, [sidebarActionRequest]);
 
-  const charList = projectIndex?.characters ?? [];
+  // 색인은 저장된 파일 기준이라, 열린 파일의 정의는 편집 중인 버퍼에서 읽는다.
+  const charList = useMemo<CharacterDef[]>(() => {
+    const indexed = projectIndex?.characters ?? [];
+    if (!projectIndex || !activeFile || activeFile.startsWith("tl/")) return indexed;
+    const fromBuffer = blocks.flatMap((b) =>
+      b.kind.type === "define_character"
+        ? [{
+            var_name: b.kind.var_name,
+            display_name: b.kind.display_name,
+            color: b.kind.color,
+            image_tag: b.kind.image_tag,
+            file: activeFile,
+            line: b.start_line,
+          }]
+        : [],
+    );
+    return mergeFileCharacters(indexed, activeFile, fromBuffer);
+  }, [projectIndex, activeFile, blocks]);
   const selectedChar = useMemo<CharacterDef | null>(() => {
     if (!selectedCharacterVar) return null;
     return charList.find((c) => c.var_name === selectedCharacterVar) ?? null;
@@ -231,9 +264,16 @@ export function AssetSidebar() {
   useEffect(() => {
     if (!selectedChar) return;
     setEditDisplayName(selectedChar.display_name);
-    setEditColor(selectedChar.color ?? "#ffffff");
+    setEditColor(selectedChar.color ?? "");
     setEditImageTag(selectedChar.image_tag ?? "");
   }, [selectedChar?.var_name, selectedChar?.display_name, selectedChar?.color, selectedChar?.image_tag, selectedChar?.line]);
+
+  /** 리터럴이 아닌 색(변수·식)의 원문. 색을 지정하지 않았으면 null. */
+  const selectedColorExpr = useMemo(() => {
+    if (!selectedChar || selectedChar.color) return null;
+    const line = allScriptContents[selectedChar.file]?.split(/\r\n|\r|\n/)[selectedChar.line - 1] ?? "";
+    return characterColorSource(line);
+  }, [selectedChar, allScriptContents]);
 
   const candidateImageTags = useMemo(
     () => listCandidateImageTags(projectIndex?.images ?? []),
@@ -261,16 +301,22 @@ export function AssetSidebar() {
     return Array.from(s).sort();
   }, [charTagsMap]);
 
+  useEffect(() => {
+    if (charTagFilter !== "all" && !allCustomTags.includes(charTagFilter)) setCharTagFilter("all");
+  }, [allCustomTags, charTagFilter]);
+
   const filteredChars = useMemo(() => {
     return charList.filter(ch => (charTagFilter === "all" || (charTagsMap[ch.var_name] ?? []).includes(charTagFilter))
       && `${ch.display_name} ${ch.var_name}`.toLowerCase().includes(term));
   }, [charList, charTagFilter, charTagsMap, term]);
 
-  const activeIndent = blocks.find((b) => cursorLine >= b.start_line && cursorLine <= b.end_line)?.indent ?? 4;
-
-  const insertAtCursor = async (patch: Parameters<typeof applyEdit>[0]) => {
-    await applyEdit(patch, cursorLine + 1);
-  };
+  const openLabel = (relPath: string, name: string, line: number) =>
+    void openFile(
+      relPath,
+      relPath === activeFile ? resolveLabelLine(blocks, name, line) : line,
+      false,
+      { arrival: true },
+    );
 
   const triggerImport = async (kind: "image" | "audio", targetSubdir: string) => {
     if (isTauri() && runtimeCaps.can_pick_directory) {
@@ -292,15 +338,20 @@ export function AssetSidebar() {
       setCreateError(res.error);
       return;
     }
-    const content = buildScriptTemplate(res.relPath, newScriptTemplate);
-    const ok = await createNewScript(res.relPath, content);
-    if (ok) {
+    const labels = collectLabelNames(
+      Object.fromEntries(Object.entries(allScriptContents).filter(([path]) => !path.startsWith("tl/"))),
+    );
+    for (const sc of projectIndex?.scripts ?? []) for (const l of sc.labels) labels.add(l.name);
+    const content = buildScriptTemplate(res.relPath, newScriptTemplate, labels);
+    const outcome: CreateOutcome = {};
+    const ok = await createNewScript(res.relPath, content, outcome);
+    if (ok || outcome.status === "created") {
       setCreateMode(null);
       setNewScriptName("chapter2.rpy");
       setExpandedPaths((prev) => ({ ...prev, [res.relPath]: true }));
       requestFocus("code");
-    } else {
-      setCreateError(useEditorStore.getState().statusMessage ?? "생성 실패");
+    } else if (outcome.status === "failed") {
+      setCreateError(outcome.error ?? "생성 실패");
     }
   };
 
@@ -313,14 +364,24 @@ export function AssetSidebar() {
     }
     const srcName = tlFile.trim().replace(/^tl\/[^/]+\//i, "");
     const srcContent = allScriptContents[srcName] ?? "";
-    const content = buildTranslationTemplate(tlLang, srcName, srcContent, tlTemplate);
-    const ok = await createNewScript(res.relPath, content);
-    if (ok) {
+    const langDir = `tl/${tlLang.trim().toLowerCase()}/`;
+    // 번역 파일은 미리 읽어 두지 않으므로 여기서 읽는다.
+    const root = projectIndex?.root_path ?? "";
+    const tlFiles = (projectIndex?.scripts ?? []).filter((s) => s.rel_path.toLowerCase().startsWith(langDir));
+    const texts = await Promise.all(
+      tlFiles.map((s) => allScriptContents[s.rel_path] ?? readScriptFile(root, s.rel_path).then((f) => f.content, () => "")),
+    );
+    if (useEditorStore.getState().projectIndex?.root_path !== root) return;
+    const existingOld = texts.flatMap((text) => extractOldStrings(text));
+    const content = buildTranslationTemplate(tlLang, srcName, srcContent, tlTemplate, existingOld);
+    const outcome: CreateOutcome = {};
+    const ok = await createNewScript(res.relPath, content, outcome);
+    if (ok || outcome.status === "created") {
       setCreateMode(null);
       setExpandedPaths((prev) => ({ ...prev, __tl__: true }));
       requestFocus("code");
-    } else {
-      setCreateError(useEditorStore.getState().statusMessage ?? "생성 실패");
+    } else if (outcome.status === "failed") {
+      setCreateError(outcome.error ?? "생성 실패");
     }
   };
 
@@ -371,15 +432,22 @@ export function AssetSidebar() {
   };
 
   const handleAddCharacter = async () => {
-    if (!newVar.trim() || !newName.trim()) return;
-    await applyEdit(
+    const varName = newVar.trim();
+    const names = collectDefinedNames(allScriptContents);
+    for (const ch of charList) names.add(ch.var_name);
+    const problem = !activeFile || activeFile.startsWith("tl/")
+      ? "정의를 넣을 스크립트 파일을 먼저 여세요 (번역 파일 제외)."
+      : (characterNameError(varName, names) ?? (newName.trim() ? null : "표시 이름을 입력하세요."));
+    setAddCharError(problem);
+    if (problem) return;
+    const ok = await applyEdit(
       {
         op: "insert_kind_after",
         after_line: 0,
         indent: 0,
         kind: {
           type: "define_character",
-          var_name: newVar.trim(),
+          var_name: varName,
           display_name: newName.trim(),
           color: newColor.trim() || null,
           image_tag: newImgTag.trim() || null,
@@ -387,11 +455,29 @@ export function AssetSidebar() {
       },
       1,
     );
+    if (!ok) {
+      setAddCharError("정의를 삽입하지 못했습니다. 상태 표시줄을 확인하세요.");
+      return;
+    }
+    // 저장 전에도 다른 화면이 새 캐릭터를 알 수 있게 색인에 버퍼의 정의를 합친다.
+    useEditorStore.setState((s) =>
+      s.projectIndex && s.activeFile
+        ? {
+            projectIndex: {
+              ...s.projectIndex,
+              characters: mergeFileCharacters(
+                s.projectIndex.characters,
+                s.activeFile,
+                extractCharactersFromFiles({ [s.activeFile]: s.content }),
+              ),
+            },
+          }
+        : {},
+    );
     setShowAddChar(false);
     setNewVar("");
     setNewName("");
     setNewImgTag("");
-    await refreshProjectIndex();
   };
 
   const isExpanded = (key: string, defaultOpen = false): boolean =>
@@ -563,7 +649,7 @@ export function AssetSidebar() {
         void openFile(node.relPath);
         if (e.key === "Enter") requestFocus("code");
       } else if (node.kind === "label" && node.relPath && node.line) {
-        void openFile(node.relPath, node.line, false, { arrival: true });
+        openLabel(node.relPath, node.label, node.line);
         if (e.key === "Enter") requestFocus("code");
       }
       return;
@@ -637,12 +723,8 @@ export function AssetSidebar() {
           icon: node.kind === "label" ? "flag_purple" : "page_white_code",
           onSelect: () => {
             if (node.relPath) {
-              void openFile(
-                node.relPath,
-                node.line,
-                false,
-                node.kind === "label" ? { arrival: true } : undefined,
-              );
+              if (node.kind === "label" && node.line) openLabel(node.relPath, node.label, node.line);
+              else void openFile(node.relPath);
             }
             requestFocus("code");
           },
@@ -778,24 +860,14 @@ export function AssetSidebar() {
           label: "scene으로 삽입 (fade)",
           icon: "image",
           onSelect: () =>
-            void insertAtCursor({
-              op: "insert_kind_after",
-              after_line: cursorLine,
-              indent: activeIndent,
-              kind: { type: "scene", image_spec: img.spec, transition: "fade" },
-            }),
+            void insertKindAtCursor({ type: "scene", image_spec: img.spec, transition: "fade" }),
         },
         ...(["left", "center", "right"] as const).map((pos) => ({
           id: `img-show-${pos}`,
           label: `show (${pos === "left" ? "좌" : pos === "center" ? "중" : "우"}) 삽입`,
           icon: "user" as const,
           onSelect: () =>
-            void insertAtCursor({
-              op: "insert_kind_after",
-              after_line: cursorLine,
-              indent: activeIndent,
-              kind: { type: "show", image_spec: img.spec, position: pos, transition: "dissolve" },
-            }),
+            void insertKindAtCursor({ type: "show", image_spec: img.spec, position: pos, transition: "dissolve" }),
         })),
         { type: "separator" },
         {
@@ -814,7 +886,7 @@ export function AssetSidebar() {
     const isFocused = idx === focusedImgIdx;
     return (
       <div
-        key={img.rel_path}
+        key={`${img.rel_path}\n${img.spec}`}
         role="option"
         aria-selected={isFocused}
         aria-label={`${img.spec} (${isBg ? "배경" : "스프라이트"})`}
@@ -870,12 +942,7 @@ export function AssetSidebar() {
             tabIndex={-1}
             className="win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9.5px]"
             onClick={() =>
-              void insertAtCursor({
-                op: "insert_kind_after",
-                after_line: cursorLine,
-                indent: activeIndent,
-                kind: { type: "scene", image_spec: img.spec, transition: "fade" },
-              })
+              void insertKindAtCursor({ type: "scene", image_spec: img.spec, transition: "fade" })
             }
           >
             scene
@@ -888,12 +955,7 @@ export function AssetSidebar() {
               tabIndex={-1}
               className="win98-btn-compact !min-h-[18px] !py-0 !px-1.5 text-[9.5px]"
               onClick={() =>
-                void insertAtCursor({
-                  op: "insert_kind_after",
-                  after_line: cursorLine,
-                  indent: activeIndent,
-                  kind: { type: "show", image_spec: img.spec, position: pos, transition: "dissolve" },
-                })
+                void insertKindAtCursor({ type: "show", image_spec: img.spec, position: pos, transition: "dissolve" })
               }
             >
               {pos === "left" ? "좌" : pos === "center" ? "중" : "우"}
@@ -1041,12 +1103,7 @@ export function AssetSidebar() {
           label: "show (중앙) 삽입",
           icon: "user",
           onSelect: () =>
-            void insertAtCursor({
-              op: "insert_kind_after",
-              after_line: cursorLine,
-              indent: activeIndent,
-              kind: { type: "show", image_spec: img.spec, position: "center", transition: "dissolve" },
-            }),
+            void insertKindAtCursor({ type: "show", image_spec: img.spec, position: "center", transition: "dissolve" }),
         },
         ...(firstOcc
           ? [
@@ -1222,7 +1279,7 @@ export function AssetSidebar() {
                     e.stopPropagation();
                     setCreateMode(null);
                     setCreateError(null);
-                  } else if (e.key === "Enter") {
+                  } else if (e.key === "Enter" && !isButtonPress(e)) {
                     e.preventDefault();
                     void handleCreateScriptSubmit();
                   }
@@ -1274,7 +1331,7 @@ export function AssetSidebar() {
                     e.stopPropagation();
                     setCreateMode(null);
                     setCreateError(null);
-                  } else if (e.key === "Enter") {
+                  } else if (e.key === "Enter" && !isButtonPress(e)) {
                     e.preventDefault();
                     void handleCreateTranslationSubmit();
                   }
@@ -1324,7 +1381,7 @@ export function AssetSidebar() {
                   className="w-full h-[22px] px-1 text-[10.5px]"
                 >
                   <option value="strings">문자열 번역 (_() 자동 추출)</option>
-                  <option value="dialogue">대사 번역 스켈레톤</option>
+                  <option value="dialogue">대사 번역 안내 (주석만)</option>
                   <option value="empty">빈 번역 파일</option>
                 </select>
                 {tlPreviewPath && (
@@ -1455,10 +1512,10 @@ export function AssetSidebar() {
                               onFocus={() => setFocusedTreeId(lblId)}
                               onClick={() => {
                                 setFocusedTreeId(lblId);
-                                void openFile(script.rel_path, lbl.line, false, { arrival: true });
+                                openLabel(script.rel_path, lbl.name, lbl.line);
                               }}
                               onDoubleClick={() => {
-                                void openFile(script.rel_path, lbl.line, false, { arrival: true });
+                                openLabel(script.rel_path, lbl.name, lbl.line);
                                 requestFocus("code");
                               }}
                               onContextMenu={(e) => {
@@ -1634,7 +1691,7 @@ export function AssetSidebar() {
               role="listbox"
               aria-label="이미지 에셋 목록"
               onKeyDown={(e) => {
-                if (isImeComposing(e) || filteredImages.length === 0) return;
+                if (isImeComposing(e) || isButtonPress(e) || filteredImages.length === 0) return;
                 const next = computeRovingIndex(focusedImgIdx, filteredImages.length, e.key, { orientation: "vertical" });
                 if (next !== null) {
                   e.preventDefault();
@@ -1687,7 +1744,7 @@ export function AssetSidebar() {
               role="listbox"
               aria-label="오디오 에셋 목록"
               onKeyDown={(e) => {
-                if (isImeComposing(e) || audioList.length === 0) return;
+                if (isImeComposing(e) || isButtonPress(e) || audioList.length === 0) return;
                 const next = computeRovingIndex(focusedAudioIdx, audioList.length, e.key, { orientation: "vertical" });
                 if (next !== null) {
                   e.preventDefault();
@@ -1722,24 +1779,14 @@ export function AssetSidebar() {
                         label: "BGM으로 삽입 (music)",
                         icon: "music",
                         onSelect: () =>
-                          void insertAtCursor({
-                            op: "insert_kind_after",
-                            after_line: cursorLine,
-                            indent: activeIndent,
-                            kind: { type: "audio", action: "play", channel: "music", file: a.rel_path, fadein: "1.0", fadeout: null, loop_audio: null },
-                          }),
+                          void insertKindAtCursor({ type: "audio", action: "play", channel: "music", file: a.rel_path, fadein: "1.0", fadeout: null, loop_audio: null }),
                       },
                       {
                         id: "audio-sfx",
                         label: "효과음으로 삽입 (sound)",
                         icon: "sound",
                         onSelect: () =>
-                          void insertAtCursor({
-                            op: "insert_kind_after",
-                            after_line: cursorLine,
-                            indent: activeIndent,
-                            kind: { type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null },
-                          }),
+                          void insertKindAtCursor({ type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null }),
                       },
                     ],
                   });
@@ -1785,24 +1832,14 @@ export function AssetSidebar() {
                             label: "BGM으로 삽입 (music)",
                             icon: "music",
                             onSelect: () =>
-                              void insertAtCursor({
-                                op: "insert_kind_after",
-                                after_line: cursorLine,
-                                indent: activeIndent,
-                                kind: { type: "audio", action: "play", channel: "music", file: a.rel_path, fadein: "1.0", fadeout: null, loop_audio: null },
-                              }),
+                              void insertKindAtCursor({ type: "audio", action: "play", channel: "music", file: a.rel_path, fadein: "1.0", fadeout: null, loop_audio: null }),
                           },
                           {
                             id: "audio-sfx",
                             label: "효과음으로 삽입 (sound)",
                             icon: "sound",
                             onSelect: () =>
-                              void insertAtCursor({
-                                op: "insert_kind_after",
-                                after_line: cursorLine,
-                                indent: activeIndent,
-                                kind: { type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null },
-                              }),
+                              void insertKindAtCursor({ type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null }),
                           },
                           { type: "separator" },
                           {
@@ -1847,12 +1884,7 @@ export function AssetSidebar() {
                         tabIndex={-1}
                         className="win98-btn-compact flex-1 !min-h-[18px] text-[9.5px]"
                         onClick={() =>
-                          void insertAtCursor({
-                            op: "insert_kind_after",
-                            after_line: cursorLine,
-                            indent: activeIndent,
-                            kind: { type: "audio", action: "play", channel: "music", file: a.rel_path, fadein: "1.0", fadeout: null, loop_audio: null },
-                          })
+                          void insertKindAtCursor({ type: "audio", action: "play", channel: "music", file: a.rel_path, fadein: "1.0", fadeout: null, loop_audio: null })
                         }
                       >
                         <SilkIcon name="music" size={11} /> BGM
@@ -1862,12 +1894,7 @@ export function AssetSidebar() {
                         tabIndex={-1}
                         className="win98-btn-compact flex-1 !min-h-[18px] text-[9.5px]"
                         onClick={() =>
-                          void insertAtCursor({
-                            op: "insert_kind_after",
-                            after_line: cursorLine,
-                            indent: activeIndent,
-                            kind: { type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null },
-                          })
+                          void insertKindAtCursor({ type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null })
                         }
                       >
                         <SilkIcon name="sound" size={11} /> 효과음
@@ -1899,24 +1926,14 @@ export function AssetSidebar() {
                                 label: "BGM으로 삽입 (music)",
                                 icon: "music",
                                 onSelect: () =>
-                                  void insertAtCursor({
-                                    op: "insert_kind_after",
-                                    after_line: cursorLine,
-                                    indent: activeIndent,
-                                    kind: { type: "audio", action: "play", channel: "music", file: a.rel_path, fadein: "1.0", fadeout: null, loop_audio: null },
-                                  }),
+                                  void insertKindAtCursor({ type: "audio", action: "play", channel: "music", file: a.rel_path, fadein: "1.0", fadeout: null, loop_audio: null }),
                               },
                               {
                                 id: "audio-sfx",
                                 label: "효과음으로 삽입 (sound)",
                                 icon: "sound",
                                 onSelect: () =>
-                                  void insertAtCursor({
-                                    op: "insert_kind_after",
-                                    after_line: cursorLine,
-                                    indent: activeIndent,
-                                    kind: { type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null },
-                                  }),
+                                  void insertKindAtCursor({ type: "audio", action: "play", channel: "sound", file: a.rel_path, fadein: null, fadeout: null, loop_audio: null }),
                               },
                               { type: "separator" },
                               {
@@ -1980,7 +1997,7 @@ export function AssetSidebar() {
 
             {showAddChar && (
               <div className="win98-raised p-1.5 space-y-1.5">
-                <input value={newVar} onChange={(e) => setNewVar(e.target.value)} placeholder="변수명 (예: e)" className="w-full h-[22px] px-1" />
+                <input value={newVar} onChange={(e) => { setNewVar(e.target.value); setAddCharError(null); }} placeholder="변수명 (예: e)" className="w-full h-[22px] px-1" />
                 <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="표시 이름 (예: Eileen)" className="w-full h-[22px] px-1" />
                 <div className="flex gap-1">
                   <input type="color" value={newColor} onChange={(e) => setNewColor(e.target.value)} className="w-8 h-[22px]" aria-label="화자 이름 색상" />
@@ -1989,6 +2006,7 @@ export function AssetSidebar() {
                     {candidateImageTags.map((t) => <option key={t} value={t} />)}
                   </datalist>
                 </div>
+                {addCharError && <div role="alert" className="text-[10px] text-[var(--ui-danger)]">{addCharError}</div>}
                 <button type="button" className="win98-btn-compact w-full win98-btn-primary" onClick={() => void handleAddCharacter()}>
                   Character 정의 삽입
                 </button>
@@ -1999,7 +2017,7 @@ export function AssetSidebar() {
               role="listbox"
               aria-label="캐릭터 목록"
               onKeyDown={(e) => {
-                if (isImeComposing(e) || filteredChars.length === 0) return;
+                if (isImeComposing(e) || isButtonPress(e) || filteredChars.length === 0) return;
                 const next = computeRovingIndex(focusedCharIdx, filteredChars.length, e.key, { orientation: "vertical" });
                 if (next !== null) {
                   e.preventDefault();
@@ -2065,12 +2083,7 @@ export function AssetSidebar() {
                             label: "현재 줄 아래 대사 삽입",
                             icon: "comment",
                             onSelect: () =>
-                              void insertAtCursor({
-                                op: "insert_kind_after",
-                                after_line: cursorLine,
-                                indent: activeIndent,
-                                kind: { type: "dialogue", speaker: ch.var_name, attrs: [], text: "새 대사", transition: null },
-                              }),
+                              void insertKindAtCursor({ type: "dialogue", speaker: ch.var_name, attrs: [], text: "새 대사", transition: null }),
                           },
                           {
                             id: "char-copy",
@@ -2090,7 +2103,8 @@ export function AssetSidebar() {
                     <div className="flex items-center gap-1.5">
                       <span
                         className="w-4 h-4 rounded-sm border border-[var(--ui-border-strong)] shrink-0"
-                        style={{ backgroundColor: ch.color ?? "#808080" }}
+                        style={{ backgroundColor: ch.color ?? "transparent" }}
+                        title={ch.color ?? "지정된 색 없음 (또는 변수·식)"}
                       />
                       <span className="text-[11px] font-bold truncate">{ch.display_name}</span>
                       <code className="ml-auto px-1 ui-code-chip text-[10px] text-[var(--ui-accent)]">
@@ -2186,7 +2200,7 @@ export function AssetSidebar() {
                 <span className="font-bold text-[11px] flex items-center gap-1 truncate">
                   <span
                     className="w-4 h-4 rounded-sm border border-[var(--ui-border-strong)] shrink-0"
-                    style={{ backgroundColor: editColor || "#808080" }}
+                    style={{ backgroundColor: editColor || "transparent" }}
                   />
                   <span className="truncate">{selectedChar.display_name}</span>
                   <code className="px-1 ui-code-chip text-[9.5px] text-[var(--ui-accent)]">
@@ -2231,7 +2245,7 @@ export function AssetSidebar() {
                   type="text"
                   value={editColor}
                   onChange={(e) => setEditColor(e.target.value)}
-                  placeholder="#c8ffc8"
+                  placeholder="색 없음"
                   aria-label="캐릭터 색상 HEX"
                   className="w-[74px] h-[22px] px-1 font-mono text-[10px]"
                 />
@@ -2250,6 +2264,14 @@ export function AssetSidebar() {
                   </datalist>
                 </label>
               </div>
+
+              {!editColor && (
+                <div className="text-[9.5px] ui-muted">
+                  {selectedColorExpr
+                    ? <>화자 색: 스크립트의 식 <code className="font-mono">{selectedColorExpr}</code> 유지 (색을 고르면 바뀝니다)</>
+                    : selectedChar.color ? "적용하면 화자 색 지정이 지워집니다" : "화자 색 없음 (기본 색 사용)"}
+                </div>
+              )}
 
               {!selectedChar.image_tag && candidateImageTags.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1 pt-0.5">
@@ -2468,7 +2490,7 @@ export function AssetSidebar() {
                       const url = assetUrl(img.abs_path, projectIndex?.game_path);
                       return (
                         <div
-                          key={img.rel_path}
+                          key={`${img.rel_path}\n${img.spec}`}
                           draggable
                           onDragStart={(e) => setDragPayload(e, { kind: "image", spec: img.spec, relPath: img.rel_path, isBg: false })}
                           onContextMenu={(e) => {
@@ -2546,6 +2568,23 @@ export function AssetSidebar() {
           </div>
         )}
       </div>
+
+      {/* 목록에서 가려져도 재생 중인 소리를 멈출 수 있게 항상 보인다 */}
+      {playingAudio && (
+        <div className="win98-raised shrink-0 flex items-center gap-1 p-1 text-[10px]">
+          <button
+            type="button"
+            className="win98-btn-compact !px-1.5 !min-h-[20px] shrink-0"
+            onClick={() => {
+              audioRef.current?.pause();
+              setPlayingAudio(null);
+            }}
+          >
+            <SilkIcon name="control_stop_blue" size={12} /> 정지
+          </button>
+          <span className="truncate font-mono" title={playingAudio}>{playingAudio}</span>
+        </div>
+      )}
     </div>
   );
 }

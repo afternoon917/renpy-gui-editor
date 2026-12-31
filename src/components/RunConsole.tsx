@@ -1,16 +1,16 @@
 import {useBench} from "../store/workbench";
 import { useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
-import { ASSET_PANE_META, hasPane, PANE_META } from "../lib/dockLayout";
+import { ASSET_PANE_META, PANE_META } from "../lib/dockLayout";
+import { type LogLocation, parseLogLocation } from "../lib/logLocation";
 import { motionMs, playArrival, playMotion } from "../lib/motion";
+import { isPaneOnScreen } from "../lib/paneVisibility";
 import { getThemeMeta } from "../lib/themes";
 import { formatScalePct, UI_SCALE_PRESETS } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { SilkIcon } from "./SilkIcon";
-
-const FILE_LINE_RE = /([\w./\\-]+\.rpy):(\d+)/;
 
 /** Dockable execution & lint console log pane */
 export function ConsolePane() {
@@ -22,9 +22,12 @@ export function ConsolePane() {
     if (follow && output.current) output.current.scrollTop = output.current.scrollHeight;
   }, [logs, follow]);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const locate = (line: string | undefined) =>
+    line ? parseLogLocation(line, projectIndex?.game_path) : null;
+  const jumpTo = (loc: LogLocation) => void openFile(loc.path, loc.line, false, { arrival: true });
 
   const openConsoleMenu = (x: number, y: number, entryLine?: string, triggerEl?: HTMLElement | null) => {
-    const m = entryLine?.match(FILE_LINE_RE);
+    const loc = locate(entryLine);
     const allText = logs.map((l) => l.line).join("\n");
     openContextMenu({
       x,
@@ -32,20 +35,14 @@ export function ConsolePane() {
       label: "실행 콘솔 메뉴",
       triggerEl,
       items: [
-        ...(m
+        ...(loc
           ? [
               {
                 id: "con-jump",
-                label: `오류 위치로 이동 (${m[1]}:L${m[2]})`,
+                label: `오류 위치로 이동 (${loc.path}:L${loc.line})`,
                 shortcut: "Enter",
                 icon: "bullet_go" as const,
-                onSelect: () =>
-                  void openFile(
-                    m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"),
-                    Number(m[2]),
-                    false,
-                    { arrival: true },
-                  ),
+                onSelect: () => jumpTo(loc),
               },
               { type: "separator" as const },
             ]
@@ -104,7 +101,7 @@ export function ConsolePane() {
 
   const onLogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "l") {
       e.preventDefault();
       clearLogs();
       return;
@@ -117,16 +114,10 @@ export function ConsolePane() {
       return;
     }
     if (e.key === "Enter") {
-      const entry = logs[selectedIdx];
-      const m = entry?.line.match(FILE_LINE_RE);
-      if (m) {
+      const loc = locate(logs[selectedIdx]?.line);
+      if (loc) {
         e.preventDefault();
-        void openFile(
-          m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"),
-          Number(m[2]),
-          false,
-          { arrival: true },
-        );
+        jumpTo(loc);
       }
     }
   };
@@ -156,7 +147,7 @@ export function ConsolePane() {
         <div className="ui-muted">실행(F5) 또는 Lint(Ctrl+Shift+L) 로그가 여기에 표시됩니다</div>
       ) : (
         logs.map((entry, idx) => {
-          const m = entry.line.match(FILE_LINE_RE);
+          const loc = locate(entry.line);
           const selected = idx === selectedIdx;
           const color =
             entry.stream === "stderr"
@@ -178,18 +169,11 @@ export function ConsolePane() {
                 selected ? "bg-[var(--ui-hover-bg)]" : ""
               }`}
             >
-              {m ? (
+              {loc ? (
                 <button
                   type="button"
                   tabIndex={-1}
-                  onClick={() =>
-                    void openFile(
-                      m[1].replace(/^game[\\/]/, "").replace(/\\/g, "/"),
-                      Number(m[2]),
-                      false,
-                      { arrival: true },
-                    )
-                  }
+                  onClick={() => jumpTo(loc)}
                   className="win98-plain-btn underline text-left"
                 >
                   {entry.line}
@@ -227,6 +211,7 @@ export function StatusBar() {
   } = useEditorStore();
 
   const dockTree = useLayoutStore((s) => s.dockTree);
+  const maximizedPane = useLayoutStore((s) => s.maximizedPane);
   const togglePane = useLayoutStore((s) => s.togglePane);
   const uiScale = useLayoutStore((s) => s.uiScale);
   const setUiScale = useLayoutStore((s) => s.setUiScale);
@@ -300,7 +285,14 @@ export function StatusBar() {
     if (accentTimerRef.current !== null) window.clearTimeout(accentTimerRef.current);
   }, []);
   const themeMeta = getThemeMeta(uiTheme);
-  const consoleVisible = hasPane(dockTree, "console");
+  // The dock (and the console in it) is only rendered in the editor workspace.
+  const consoleVisible = activeWorkspace === "editor" && isPaneOnScreen(dockTree, "console", maximizedPane);
+  const showConsole = () => {
+    const es = useEditorStore.getState();
+    if (es.activeWorkspace !== "editor") es.setWorkspace("editor");
+    useLayoutStore.getState().ensurePaneVisible("console");
+  };
+  const toggleConsole = () => (consoleVisible ? togglePane("console") : showConsole());
   const paneMeta = PANE_META[activePane] ?? PANE_META.blocks;
   const assetPaneMeta = ASSET_PANE_META[activeAssetPane] ?? ASSET_PANE_META.asset_stage;
   const isMobile = runtimeCaps.is_mobile;
@@ -351,7 +343,7 @@ export function StatusBar() {
                     label: "실행 콘솔 열기/닫기",
                     shortcut: "Ctrl+J",
                     checked: consoleVisible,
-                    onSelect: () => togglePane("console"),
+                    onSelect: toggleConsole,
                   },
                 ]
               : []),
@@ -394,7 +386,7 @@ export function StatusBar() {
             <button
               type="button"
               aria-pressed={consoleVisible}
-              onClick={() => togglePane("console")}
+              onClick={toggleConsole}
               title="실행 콘솔 열기/닫기 (Ctrl+J)"
               className={`win98-btn-compact !min-h-[20px] !py-0 !px-1.5 shrink-0 text-[10px] ${
                 consoleVisible ? "is-active" : ""
@@ -410,18 +402,13 @@ export function StatusBar() {
                 type="button"
                 className="ui-status-pill ui-status-badge is-warn !py-0 !min-h-[20px] shrink-0 cursor-pointer tabular-nums"
                 onClick={() => {
-                  const ls = useLayoutStore.getState();
-                  const alreadyVisible =
-                    hasPane(ls.dockTree, "console") &&
-                    useEditorStore.getState().activeWorkspace === "editor" &&
-                    ls.maximizedPane === null;
-                  if (alreadyVisible) {
+                  if (consoleVisible) {
                     const el = document.getElementById("pane-console");
                     if (el && el.getBoundingClientRect().height > 0) {
                       playArrival(el, "outline");
                     }
                   }
-                  ls.ensurePaneVisible("console");
+                  showConsole();
                 }}
                 title="로그에서 오류·경고 문구가 있는 줄 수"
               >

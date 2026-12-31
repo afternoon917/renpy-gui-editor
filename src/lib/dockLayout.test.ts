@@ -182,6 +182,20 @@ describe("Asset dock layout", () => {
     }
   });
 
+  it("keeps the asset list's width when the code pane is toggled", () => {
+    const before = ASSET_BUILTIN_PRESETS.find((p) => p.id === "asset-studio")!.build();
+    const sizes = (n: typeof before) => (n.type === "split" ? n.sizes : []);
+    let tree = before;
+    for (let i = 0; i < 5; i++) {
+      tree = addAssetPane(tree, "asset_code");
+      expect(sizes(tree)[0]).toBeCloseTo(20, 1);
+      expect(Math.min(...sizes(tree).slice(1))).toBeGreaterThanOrEqual(17.9);
+      tree = removePane(tree, "asset_code", ASSET_PANE_META)!;
+      expect(sizes(tree)[0]).toBeCloseTo(20, 1);
+    }
+    sizes(tree).forEach((v, i) => expect(Math.abs(v - sizes(before)[i])).toBeLessThanOrEqual(3));
+  });
+
   it("merges asset_code into asset_inspector as tabs, detaches back, removes cleanly, and clamps minPct", () => {
     let tree = ASSET_BUILTIN_PRESETS.find((p) => p.id === "asset-code")!.build();
     tree = movePane(tree, "asset_code", "asset_inspector", "tab", ASSET_PANE_META);

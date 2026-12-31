@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::model::{BlockKind, FlowEdge, FlowGraph, FlowNode, GraphWarning, ProjectIndex};
-use crate::parser::parse_script;
+use crate::parser::{extract_call_target, parse_script, strip_inline_comment};
 use crate::project::read_text_lossy;
 
 fn strip_renpy_tags(input: &str) -> String {
@@ -37,6 +37,24 @@ fn normalize_flow_target(raw: &str) -> Option<String> {
     } else {
         Some(cleaned.to_string())
     }
+}
+
+/// Every jump/call target in a choice body, nested if/menu blocks included.
+fn collect_branch_targets<'a>(body_lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in body_lines {
+        let code = strip_inline_comment(line.trim()).trim();
+        let raw = match code.strip_prefix("jump ") {
+            Some(t) => Some(t.to_string()),
+            None => code.strip_prefix("call ").and_then(extract_call_target),
+        };
+        if let Some(target) = raw.as_deref().and_then(normalize_flow_target) {
+            if !out.contains(&target) {
+                out.push(target);
+            }
+        }
+    }
+    out
 }
 
 fn clean_preview_text(raw: &str, max_chars: usize) -> String {
@@ -164,20 +182,15 @@ pub fn build_flow_graph(index: &ProjectIndex) -> FlowGraph {
                     if let Some(idx) = current_node_idx {
                         nodes[idx].has_menu = true;
                         for ch in choices {
-                            if let Some(call_t) = ch.call_target.as_deref().and_then(normalize_flow_target) {
+                            let body = b
+                                .raw_text
+                                .split('\n')
+                                .take(ch.end_line + 1 - b.start_line)
+                                .skip(ch.start_line + 1 - b.start_line);
+                            for target in collect_branch_targets(body) {
                                 pending_edges.push((
                                     nodes[idx].id.clone(),
-                                    call_t,
-                                    "menu".to_string(),
-                                    Some(ch.text.clone()),
-                                    script.rel_path.clone(),
-                                    ch.start_line,
-                                ));
-                            }
-                            if let Some(jump_t) = ch.jump_target.as_deref().and_then(normalize_flow_target) {
-                                pending_edges.push((
-                                    nodes[idx].id.clone(),
-                                    jump_t,
+                                    target,
                                     "menu".to_string(),
                                     Some(ch.text.clone()),
                                     script.rel_path.clone(),

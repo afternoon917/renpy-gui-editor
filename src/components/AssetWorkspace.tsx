@@ -2,7 +2,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
+import type { AssetPathReference } from "../lib/assetReferences";
 import { alertNotice } from "../lib/confirmDialog";
+import { findImageUsages } from "../lib/imageUsage";
 import { playArrival } from "../lib/motion";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import {
@@ -73,6 +75,18 @@ export function AssetWorkspace() {
   );
 }
 
+function MoveReferenceList({ refs }: { refs: AssetPathReference[] }) {
+  return (
+    <ul className="max-h-[110px] overflow-auto font-mono text-[10px]">
+      {refs.map((r, i) => (
+        <li key={`${r.file}:${r.line}:${i}`} className="truncate" title={r.text}>
+          {r.file}:{r.line} <span className="ui-muted">{r.text}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 let lastConsumedAssetWorkspaceArrivalToken = 0;
 
 function AssetWorkspaceInner() {
@@ -81,6 +95,8 @@ function AssetWorkspaceInner() {
     importProjectAssets,
     createAssetFolder,
     moveAssetFile,
+    previewAssetMoveReferences,
+    loadProjectGuiDesign,
     runtimeCaps,
     sidebarArrival,
     setStatus,
@@ -180,7 +196,15 @@ function AssetWorkspaceInner() {
     targetFolder: string;
     newSub: string;
     error: string;
+    /** 파일 경로 문자열로 쓰는 줄. 이동하면서 함께 고칠 수 있다. */
+    pathRefs: AssetPathReference[];
+    /** scene/show/hide에서 이미지 이름으로 쓰는 줄 */
+    nameRefs: AssetPathReference[];
+    /** 읽지 못해 참조를 확인하지 못한 스크립트 */
+    unread: string[];
+    updateRefs: boolean;
   } | null>(null);
+  const moving = useRef(false);
 
   const input = useRef<HTMLInputElement>(null);
   const [tools, host] = useState<HTMLDivElement | null>(null);
@@ -282,7 +306,11 @@ function AssetWorkspaceInner() {
   const message = w.error && (
     <div role="alert" className="aw-error">
       {w.error}
-      <button onClick={() => useBench.setState({ error: "" })}>닫기</button>
+      {w.ready ? (
+        <button onClick={() => useBench.setState({ error: "" })}>닫기</button>
+      ) : (
+        <button onClick={() => void loadProjectGuiDesign()}>다시 시도</button>
+      )}
     </div>
   );
 
@@ -351,7 +379,26 @@ function AssetWorkspaceInner() {
     setFolderDialog(null);
   };
 
-  const openMoveDialog = (kind: "image" | "audio", fromRel: string) => {
+  const moveReferences = async (kind: "image" | "audio", fromRel: string) => {
+    const { refs: pathRefs, unread, sources } = await previewAssetMoveReferences(fromRel);
+    const seen = new Set(pathRefs.map((r) => `${r.file}:${r.line}`));
+    // image 문으로 정의한 이름은 경로 참조만 고치면 그대로 쓸 수 있다.
+    const named = kind === "image" ? p.images.filter((i) => i.rel_path === fromRel && !i.explicit_def) : [];
+    const nameRefs = named
+      .flatMap((img) => findImageUsages(sources, img, p.images))
+      .filter((r) => !seen.has(`${r.file}:${r.line}`));
+    return { pathRefs, nameRefs, unread };
+  };
+
+  /** 이동하면 이미지 이름으로 쓴 줄이 이 파일을 찾지 못하게 되는지 */
+  const breaksImageName = (kind: "image" | "audio", fromRel: string, impact: { nextRel: string; specChanged: boolean }) =>
+    kind === "image" &&
+    (impact.specChanged || (/^images\//i.test(fromRel) && !/^images\//i.test(impact.nextRel)));
+
+  const openMoveDialog = async (kind: "image" | "audio", fromRel: string, targetFolder?: string) => {
+    const root = p.root_path;
+    const refs = await moveReferences(kind, fromRel);
+    if (useEditorStore.getState().projectIndex?.root_path !== root) return;
     const curDir = fromRel.includes("/") ? fromRel.slice(0, fromRel.lastIndexOf("/")) : "";
     const choices = listFolderChoices(
       kind,
@@ -359,12 +406,20 @@ function AssetWorkspaceInner() {
       p.asset_folders ?? [],
     );
     const fallback = choices.find((c) => c !== curDir) ?? (kind === "image" ? "images" : "audio");
-    setMoveDialog({ kind, fromRel, targetFolder: fallback, newSub: "", error: "" });
+    setMoveDialog({
+      kind,
+      fromRel,
+      targetFolder: targetFolder ?? fallback,
+      newSub: "",
+      error: "",
+      ...refs,
+      updateRefs: true,
+    });
   };
 
   const submitMove = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!moveDialog) return;
+    if (!moveDialog || moving.current) return;
     let dest = moveDialog.targetFolder;
     if (moveDialog.newSub.trim()) {
       const normalized = normalizeNewFolderPath(moveDialog.kind, dest, moveDialog.newSub);
@@ -374,7 +429,12 @@ function AssetWorkspaceInner() {
       }
       dest = normalized.path;
     }
-    const moved = await moveAssetFile(moveDialog.kind, moveDialog.fromRel, dest);
+    moving.current = true;
+    const moved = await moveAssetFile(moveDialog.kind, moveDialog.fromRel, dest, {
+      updateReferences: moveDialog.updateRefs && moveDialog.pathRefs.length > 0,
+    }).finally(() => {
+      moving.current = false;
+    });
     if (!moved) {
       setMoveDialog({ ...moveDialog, error: "파일을 이동하지 못했습니다" });
       return;
@@ -382,8 +442,25 @@ function AssetWorkspaceInner() {
     setMoveDialog(null);
   };
 
-  const handleDropMove = (kind: "image" | "audio", fromRel: string, targetFolder: string) => {
+  const handleDropMove = async (kind: "image" | "audio", fromRel: string, targetFolder: string) => {
+    const impact = previewMoveImpact(kind, fromRel, targetFolder);
+    if (impact.nextRel !== fromRel) {
+      const root = p.root_path;
+      const { pathRefs, nameRefs, unread } = await moveReferences(kind, fromRel);
+      if (useEditorStore.getState().projectIndex?.root_path !== root) return;
+      if (impact.specChanged || pathRefs.length > 0 || unread.length > 0 || (nameRefs.length > 0 && breaksImageName(kind, fromRel, impact))) {
+        await openMoveDialog(kind, fromRel, targetFolder);
+        return;
+      }
+    }
     void moveAssetFile(kind, fromRel, targetFolder);
+  };
+
+  /** 원본이 사라진 작업본 삭제. 삭제 확인은 현재 작업본에만 있으므로 먼저 연다. */
+  const deleteOrphanDraft = async (d: (typeof w.docs)[number]) => {
+    setBrowserOpen(false);
+    await chooseDraft(d);
+    if (useBench.getState().current?.id === d.id) await deleteDraft();
   };
 
   const handleOpenMedia = (kind: "image" | "audio", relPath: string) => {
@@ -673,6 +750,35 @@ function AssetWorkspaceInner() {
                     Ren&apos;Py 태그 변경: <code>{movePreview.oldSpec}</code> → <code>{movePreview.newSpec}</code>
                   </div>
                 )}
+                {movePreview.nextRel !== moveDialog.fromRel && moveDialog.pathRefs.length > 0 && (
+                  <>
+                    <div>이 경로를 쓰는 스크립트 {moveDialog.pathRefs.length}곳</div>
+                    <MoveReferenceList refs={moveDialog.pathRefs} />
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        className="!w-auto !min-w-0 !flex-none"
+                        checked={moveDialog.updateRefs}
+                        onChange={(e) => setMoveDialog({ ...moveDialog, updateRefs: e.target.checked })}
+                      />
+                      <span className="font-semibold">참조도 함께 수정</span>
+                    </label>
+                  </>
+                )}
+                {movePreview.nextRel !== moveDialog.fromRel && moveDialog.unread.length > 0 && (
+                  <div className="text-[var(--ui-status-warn-fg)]">
+                    읽지 못해 참조를 확인하지 못한 파일: {moveDialog.unread.join(", ")}
+                  </div>
+                )}
+                {moveDialog.nameRefs.length > 0 &&
+                  breaksImageName(moveDialog.kind, moveDialog.fromRel, movePreview) && (
+                    <>
+                      <div className="text-[var(--ui-status-warn-fg)]">
+                        이미지 이름을 더는 찾지 못할 수 있어 직접 고쳐야 하는 줄 {moveDialog.nameRefs.length}곳
+                      </div>
+                      <MoveReferenceList refs={moveDialog.nameRefs} />
+                    </>
+                  )}
               </div>
             )}
 
@@ -784,6 +890,11 @@ function AssetWorkspaceInner() {
         {!gui && (
           <button className="win98-btn-compact" onClick={() => relink(true)}>
             원본 다시 연결
+          </button>
+        )}
+        {!gui && !source && (
+          <button className="win98-btn-compact" disabled={w.busy} onClick={() => void deleteDraft()}>
+            작업본 삭제
           </button>
         )}
         <div ref={host} className="flex ml-auto items-center gap-1.5" style={{ display: browserOpen ? "none" : undefined }} />
@@ -1022,18 +1133,29 @@ function AssetWorkspaceInner() {
                             !files(mediaKind).some((f) => d.data.kind !== "gui" && f.rel_path === d.data.path),
                         )
                         .map((d) => (
-                          <button
-                            key={d.id}
-                            type="button"
-                            className="aw-item-row"
-                            onClick={() => {
-                              setBrowserOpen(false);
-                              void chooseDraft(d);
-                            }}
-                          >
-                            <span>⚠</span>
-                            <span className="truncate">{d.name}</span>
-                          </button>
+                          <div key={d.id} className="aw-item-row-wrap">
+                            <button
+                              type="button"
+                              className="aw-item-main"
+                              title="원본 파일을 찾지 못한 작업본"
+                              onClick={() => {
+                                setBrowserOpen(false);
+                                void chooseDraft(d);
+                              }}
+                            >
+                              <span>⚠</span>
+                              <span className="truncate">{d.name}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="win98-btn-compact !min-h-[22px] !px-1.5 text-[10px] shrink-0"
+                              aria-label={`${d.name} 작업본 삭제`}
+                              disabled={w.busy}
+                              onClick={() => void deleteOrphanDraft(d)}
+                            >
+                              삭제
+                            </button>
+                          </div>
                         ))}
 
                       {activeItems.length === 0 ? (
@@ -1054,7 +1176,7 @@ function AssetWorkspaceInner() {
                             const hasDraft = draftPaths.has(f.rel_path);
                             return (
                               <button
-                                key={f.rel_path}
+                                key={"spec" in f ? `${f.rel_path}\n${f.spec}` : f.rel_path}
                                 type="button"
                                 data-arrival-key={`image:${f.rel_path}`}
                                 draggable
@@ -1095,7 +1217,7 @@ function AssetWorkspaceInner() {
                           const hasDraft = draftPaths.has(f.rel_path);
                           return (
                             <div
-                              key={f.rel_path}
+                              key={"spec" in f ? `${f.rel_path}\n${f.spec}` : f.rel_path}
                               data-arrival-key={`${mediaKind}:${f.rel_path}`}
                               className={`aw-item-row-wrap ${data.kind === mediaKind && data.path === f.rel_path ? "is-selected" : ""}`}
                               draggable

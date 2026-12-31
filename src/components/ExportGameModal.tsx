@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing, useFocusTrap } from "../lib/a11y";
 import * as api from "../lib/api";
+import { useBackdropDismiss } from "../lib/backdropDismiss";
+import { confirmAction } from "../lib/confirmDialog";
 import {
   defaultExportDestination,
   formatFileSize,
@@ -14,6 +16,7 @@ import type {
   ZipExportResult,
 } from "../lib/types";
 import { useModalHandoff } from "../lib/useModalHandoff";
+import { isZipUnverified, zipNotices } from "../lib/zipNotices";
 import { useEditorStore } from "../store/editorStore";
 import { useUiOverlayStore } from "../store/uiOverlayStore";
 import { saveDraft, useBench } from "../store/workbench";
@@ -38,6 +41,7 @@ export function ExportGameModal() {
     settings,
     runtimeCaps,
     updateSettings,
+    running,
     exportRunning,
     exportArtifacts,
     exportLastResult,
@@ -77,7 +81,8 @@ export function ExportGameModal() {
   const [noUpdate, setNoUpdate] = useState(true);
   const [destinationDir, setDestinationDir] = useState("");
   const [exportErr, setExportErr] = useState<string | null>(null);
-  const [logStartId, setLogStartId] = useState(0);
+  // Log ids of the current build: [start, end). null start = nothing built yet.
+  const [logRange, setLogRange] = useState<{ start: number; end: number | null } | null>(null);
 
   const [includeRpyc, setIncludeRpyc] = useState(false);
   const [zipBusy, setZipBusy] = useState(false);
@@ -89,12 +94,26 @@ export function ExportGameModal() {
 
   const handoff = useModalHandoff(exportModalOpen);
 
+  const requestClose = async () => {
+    if (exportRunning || zipBusy) return;
+    if (config && configDraft && JSON.stringify(configDraft) !== JSON.stringify(config)) {
+      const ok = await confirmAction({
+        title: "저장하지 않은 프로젝트 설정",
+        message: "프로젝트 설정(options.rpy)의 변경 사항을 저장하지 않고 창을 닫을까요?",
+        confirmLabel: "버리고 닫기",
+        cancelLabel: "계속 편집",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setExportModalOpen(false);
+  };
+  const backdrop = useBackdropDismiss(() => void requestClose());
+
   useFocusTrap(dialogRef, exportModalOpen, {
     initialFocusRef: initialFocusTargetRef,
     restoreFocus: true,
-    onEscape: () => {
-      if (!exportRunning && !zipBusy) setExportModalOpen(false);
-    },
+    onEscape: () => void requestClose(),
   });
 
   const lastProjectRootRef = useRef<string | null>(null);
@@ -108,15 +127,19 @@ export function ExportGameModal() {
 
   useEffect(() => {
     if (!exportModalOpen || !projectIndex) return;
+    let stale = false;
     const switchedProject = lastProjectRootRef.current !== projectIndex.root_path;
     lastProjectRootRef.current = projectIndex.root_path;
     setExportErr(null);
     setConfigErr(null);
     setConfigMsg(null);
     setZipErr(null);
+    setConfig(null);
+    setConfigDraft(null);
     if (switchedProject) {
       setDestinationDir("");
       setZipResult(null);
+      setLogRange(null);
     }
     const initialSdk = settings.sdk_exe_path || "";
     setSdkOverride(initialSdk);
@@ -128,6 +151,7 @@ export function ExportGameModal() {
     void api
       .readProjectBuildConfig(projectIndex.root_path)
       .then((cfg) => {
+        if (stale) return;
         setConfig(cfg);
         setConfigDraft(cfg);
         setDestinationDir((prev) =>
@@ -138,11 +162,27 @@ export function ExportGameModal() {
         if (!cfg.has_android_config) setBuildAndroid(false);
       })
       .catch((e) => {
-        setConfigErr(String(e));
+        if (!stale) setConfigErr(`프로젝트 설정을 읽지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
       });
+    return () => {
+      stale = true;
+    };
   }, [exportModalOpen, projectIndex?.root_path]);
 
-  const exportLogs = useMemo(() => logs.filter((l) => l.id >= logStartId), [logs, logStartId]);
+  // A game or lint run after the build must not leak into the build log.
+  useEffect(() => {
+    if (!running || exportRunning) return;
+    const end = useEditorStore.getState().nextLogId;
+    setLogRange((r) => (r && r.end === null ? { ...r, end } : r));
+  }, [running, exportRunning]);
+
+  const exportLogs = useMemo(
+    () =>
+      logRange
+        ? logs.filter((l) => l.id >= logRange.start && (logRange.end === null || l.id < logRange.end))
+        : [],
+    [logs, logRange],
+  );
 
   useEffect(() => {
     if (logBoxRef.current) {
@@ -220,8 +260,18 @@ export function ExportGameModal() {
       setExportErr("출력 폴더 경로를 지정해 주세요.");
       return;
     }
+    if (running) {
+      const ok = await confirmAction({
+        title: "실행 중인 게임 종료",
+        message: "실행 중인 게임(또는 문법 검사)을 종료하고 배포판 빌드를 시작할까요?",
+        confirmLabel: "종료하고 빌드",
+        cancelLabel: "취소",
+        danger: true,
+      });
+      if (!ok) return;
+    }
     clearExportResult();
-    setLogStartId(useEditorStore.getState().nextLogId);
+    setLogRange({ start: useEditorStore.getState().nextLogId, end: null });
     const ok = await startExportBuild(
       {
         project_root: projectIndex.root_path,
@@ -253,7 +303,24 @@ export function ExportGameModal() {
     setConfigErr(null);
     setConfigMsg(null);
     try {
-      const saved = await api.saveProjectBuildConfig(projectIndex.root_path, configDraft);
+      const targets = ["options.rpy", "gui.rpy"];
+      const editor = useEditorStore.getState();
+      const wasDirty = editor.dirty && targets.includes(editor.activeFile ?? "");
+      if (!(await editor.ensureTargetsClean(targets))) {
+        setConfigErr("편집 중인 스크립트를 저장하지 않아 설정 저장을 중단했습니다.");
+        return;
+      }
+      let next = configDraft;
+      if (wasDirty && config) {
+        // The form predates the script just saved: keep only what was changed in the form.
+        const fresh = await api.readProjectBuildConfig(projectIndex.root_path);
+        const edited = Object.entries(configDraft).filter(
+          ([key, value]) => value !== config[key as keyof ProjectBuildConfig],
+        );
+        next = { ...fresh, ...Object.fromEntries(edited) };
+      }
+      const saved = await api.saveProjectBuildConfig(projectIndex.root_path, next);
+      if (useEditorStore.getState().projectIndex?.root_path !== projectIndex.root_path) return;
       setConfig(saved);
       setConfigDraft(saved);
       setDestinationDir(defaultExportDestination(projectIndex.root_path, saved.build_name, saved.version));
@@ -293,8 +360,11 @@ export function ExportGameModal() {
       const defaultName = `${baseName}-${ver}-source.zip`;
       const res = await api.exportProjectZipDownload(projectIndex.root_path, defaultName, includeRpyc);
       setZipResult(res);
-      setStatus(`소스 ZIP 생성 완료: ${res.file_count}개 파일 (${formatFileSize(res.size_bytes)})`);
-      announce("프로젝트 소스 ZIP 내보내기 완료");
+      const unverified = isZipUnverified(res);
+      setStatus(
+        `${unverified ? "소스 ZIP 저장 확인 필요" : "소스 ZIP 생성 완료"}: ${res.file_count}개 파일 (${formatFileSize(res.size_bytes)})`,
+      );
+      announce(unverified ? "소스 ZIP이 저장되었는지 확인해 주세요" : "프로젝트 소스 ZIP 내보내기 완료");
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (msg !== "__CANCELLED__") {
@@ -305,13 +375,19 @@ export function ExportGameModal() {
     }
   };
 
+  const openFolder = (path: string, onError: (msg: string) => void) => {
+    void api.openPathInExplorer(path).catch((e) => {
+      onError(`폴더를 열지 못했습니다: ${e instanceof Error ? e.message : String(e)}`);
+    });
+  };
+  const zipUnverified = zipResult ? isZipUnverified(zipResult) : false;
+  const zipNoticeItems = zipResult ? zipNotices(zipResult) : [];
+
   return (
     <div
       data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[90] bg-black/45 flex items-center justify-center p-4"
-      onClick={() => {
-        if (!exportRunning && !zipBusy) setExportModalOpen(false);
-      }}
+      {...backdrop}
     >
       <div
         ref={dialogRef}
@@ -331,7 +407,7 @@ export function ExportGameModal() {
               type="button"
               aria-label="Close"
               disabled={exportRunning || zipBusy}
-              onClick={() => setExportModalOpen(false)}
+              onClick={() => void requestClose()}
             />
           </div>
         </div>
@@ -591,6 +667,11 @@ export function ExportGameModal() {
                     )}
                   </div>
                 </label>
+                {buildWeb && (
+                  <p className="text-[10px] ui-muted leading-snug">
+                    웹 빌드는 이 폴더 안의 전용 하위 폴더(<code>이름-web</code>)에 따로 만들어지며, 다시 빌드하면 그 폴더의 이전 결과를 새로 만듭니다. 그 폴더에 웹 빌드 결과가 아닌 파일이 있으면 지우지 않고 빌드를 중단합니다
+                  </p>
+                )}
               </SectionCard>
 
               {exportErr && (
@@ -654,7 +735,7 @@ export function ExportGameModal() {
                         <button
                           type="button"
                           className="win98-btn-compact"
-                          onClick={() => void api.openPathInExplorer(exportLastResult.destination_dir)}
+                          onClick={() => openFolder(exportLastResult.destination_dir, setExportErr)}
                         >
                           <SilkIcon name="folder_explore" size={12} /> 출력 폴더 열기
                         </button>
@@ -689,6 +770,17 @@ export function ExportGameModal() {
           )}
 
           {/* TAB 2: Project Settings (options.rpy / gui.rpy) */}
+          {projectIndex && exportModalTab === "metadata" && !configDraft && (
+            <div id="export-panel-metadata" role="tabpanel" aria-labelledby="export-tab-metadata">
+              {configErr ? (
+                <p role="alert" className="px-2.5 py-1.5 border border-[var(--ui-danger)] text-[var(--ui-danger)] rounded-sm break-all">
+                  {configErr}
+                </p>
+              ) : (
+                <p role="status" className="ui-muted p-4 text-center">프로젝트 설정을 불러오는 중…</p>
+              )}
+            </div>
+          )}
           {projectIndex && exportModalTab === "metadata" && configDraft && (
             <div id="export-panel-metadata" role="tabpanel" aria-labelledby="export-tab-metadata" className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -869,7 +961,10 @@ export function ExportGameModal() {
                   협업·백업·다른 PC 이동을 위해 불필요한 임시 폴더를 자동으로 제외하고 압축합니다.
                 </p>
                 <p className="font-mono text-[10px]">
-                  자동 제외: <code>.git/</code>, <code>cache/</code>, <code>saves/</code>, <code>tmp/</code>, <code>__pycache__/</code>, <code>*.bak</code>, <code>*~</code>
+                  자동 제외: <code>.git/</code>, <code>__pycache__/</code>, <code>*.bak</code>, <code>*~</code>, 프로젝트 루트와 <code>game/</code> 바로 아래의 <code>cache/</code>·<code>saves/</code>, 프로젝트 루트의 <code>tmp/</code>
+                </p>
+                <p>
+                  서명 키(<code>*.keystore</code>, <code>*.jks</code>)와 <code>.env</code> 파일은 제외되지 않습니다. 다른 사람에게 보내기 전에 확인하세요.
                 </p>
               </div>
 
@@ -884,16 +979,24 @@ export function ExportGameModal() {
 
               {zipErr && <p role="alert" className="text-[var(--ui-danger)]">{zipErr}</p>}
               {zipResult && (
-                <div role="status" className="p-2.5 border border-[var(--ui-success)] rounded-sm space-y-1.5 text-[10.5px]">
-                  <div className="font-bold text-[var(--ui-success)]">
-                    ZIP 내보내기 완료 · {zipResult.file_count}개 파일 ({formatFileSize(zipResult.size_bytes)})
+                <div
+                  role="status"
+                  className={`p-2.5 border rounded-sm space-y-1.5 text-[10.5px] ${
+                    zipUnverified ? "border-[var(--ui-warning)]" : "border-[var(--ui-success)]"
+                  }`}
+                >
+                  <div className={`font-bold ${zipUnverified ? "text-[var(--ui-warning)]" : "text-[var(--ui-success)]"}`}>
+                    {zipUnverified ? "ZIP 저장 확인 필요" : "ZIP 내보내기 완료"} · {zipResult.file_count}개 파일 ({formatFileSize(zipResult.size_bytes)})
                   </div>
                   <div className="font-mono text-[10px] break-all">{zipResult.output_path}</div>
+                  {zipNoticeItems.map((item, i) => (
+                    <div key={i} className="text-[var(--ui-warning)] break-all">• {item}</div>
+                  ))}
                   {canOpenExplorer && (
                     <button
                       type="button"
                       className="win98-btn-compact"
-                      onClick={() => void api.openPathInExplorer(zipResult.output_path)}
+                      onClick={() => openFolder(zipResult.output_path, setZipErr)}
                     >
                       <SilkIcon name="folder_explore" size={12} /> 저장 폴더 열기
                     </button>
@@ -921,7 +1024,7 @@ export function ExportGameModal() {
             type="button"
             disabled={exportRunning || zipBusy}
             className="win98-btn-compact"
-            onClick={() => setExportModalOpen(false)}
+            onClick={() => void requestClose()}
           >
             닫기
           </button>

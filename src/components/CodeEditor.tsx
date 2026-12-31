@@ -13,7 +13,10 @@ import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, Tex
 import { Decoration, type DecorationSet, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { computeRovingIndex, isImeComposing, isTextInputElement } from "../lib/a11y";
+import { computeInsertPosition } from "../lib/insertPosition";
+import { onModalOpened } from "../lib/modalState";
 import { motionMs } from "../lib/motion";
+import { placeSnippet } from "../lib/snippetPlacement";
 import { getThemeMeta } from "../lib/themes";
 import { getCssZoomFactor } from "../lib/uiScale";
 import { useEditorStore } from "../store/editorStore";
@@ -151,45 +154,48 @@ interface DropSuggestion {
   desc: string;
 }
 
+const NO_DROP_POSITION = "이 위치에는 장면 코드를 넣을 수 없습니다. 라벨 안쪽 줄에 놓으세요.";
+
 interface PendingDrop {
+  /** 장면 코드가 들어갈 자리의 앞줄. 파일 위쪽에 들어가는 정의만 가능하면 null */
+  afterLine: number | null;
+  /** 놓은 줄 */
   line: number;
-  indent: number;
   x: number;
   y: number;
   assetName: string;
   suggestions: DropSuggestion[];
 }
 
-function buildSuggestions(payload: DraggedAssetPayload, indent: number): DropSuggestion[] {
-  const pad = " ".repeat(indent);
+function buildSuggestions(payload: DraggedAssetPayload): DropSuggestion[] {
   if (payload.kind === "image") {
     if (payload.isBg) {
       return [
-        { title: "배경 전환 (fade)", code: `${pad}scene ${payload.spec}\n${pad}with fade`, desc: "이전 캐릭터 정리 + 페이드" },
-        { title: "배경 전환 (dissolve)", code: `${pad}scene ${payload.spec} with dissolve`, desc: "한 줄 인라인 디졸브" },
-        { title: "배경 즉시 교체", code: `${pad}scene ${payload.spec}`, desc: "전환 효과 없음" },
+        { title: "배경 전환 (fade)", code: `scene ${payload.spec}\nwith fade`, desc: "이전 캐릭터 정리 + 페이드" },
+        { title: "배경 전환 (dissolve)", code: `scene ${payload.spec} with dissolve`, desc: "한 줄 인라인 디졸브" },
+        { title: "배경 즉시 교체", code: `scene ${payload.spec}`, desc: "전환 효과 없음" },
         { title: "이미지 정의 추가", code: `image ${payload.spec} = "${payload.relPath}"`, desc: "상단 정의용 image 구문" },
       ];
     }
     return [
-      { title: "중앙에 등장 (dissolve)", code: `${pad}show ${payload.spec} at center with dissolve`, desc: "기본 중앙 배치" },
-      { title: "왼쪽에 등장 (left)", code: `${pad}show ${payload.spec} at left with dissolve`, desc: "좌측 스탠딩 배치" },
-      { title: "오른쪽에 등장 (right)", code: `${pad}show ${payload.spec} at right with dissolve`, desc: "우측 스탠딩 배치" },
-      { title: "표정만 교체", code: `${pad}show ${payload.spec}`, desc: "현재 위치 그대로 교체" },
-      { title: "배경으로 사용 (scene)", code: `${pad}scene ${payload.spec} with fade`, desc: "전체 화면 배경" },
+      { title: "중앙에 등장 (dissolve)", code: `show ${payload.spec} at center with dissolve`, desc: "기본 중앙 배치" },
+      { title: "왼쪽에 등장 (left)", code: `show ${payload.spec} at left with dissolve`, desc: "좌측 스탠딩 배치" },
+      { title: "오른쪽에 등장 (right)", code: `show ${payload.spec} at right with dissolve`, desc: "우측 스탠딩 배치" },
+      { title: "표정만 교체", code: `show ${payload.spec}`, desc: "현재 위치 그대로 교체" },
+      { title: "배경으로 사용 (scene)", code: `scene ${payload.spec} with fade`, desc: "전체 화면 배경" },
     ];
   }
   if (payload.kind === "audio") {
     return [
-      { title: "BGM 재생 (fadein 1.0)", code: `${pad}play music "${payload.relPath}" fadein 1.0`, desc: "반복 재생 배경음악" },
-      { title: "효과음 1회 재생 (SFX)", code: `${pad}play sound "${payload.relPath}"`, desc: "단발 효과음" },
-      { title: "BGM 전환 정지", code: `${pad}stop music fadeout 1.5`, desc: "배경음악 서서히 정지" },
+      { title: "BGM 재생 (fadein 1.0)", code: `play music "${payload.relPath}" fadein 1.0`, desc: "반복 재생 배경음악" },
+      { title: "효과음 1회 재생 (SFX)", code: `play sound "${payload.relPath}"`, desc: "단발 효과음" },
+      { title: "BGM 전환 정지", code: `stop music fadeout 1.5`, desc: "배경음악 서서히 정지" },
     ];
   }
   return [
-    { title: "대사 줄 삽입", code: `${pad}${payload.varName} "여기에 대사를 입력하세요."`, desc: `${payload.displayName}의 새 대사` },
-    { title: "표정 강조 대사", code: `${pad}${payload.varName} happy "반가워!"`, desc: "표정 속성 포함" },
-    { title: "연출 포함 대사 (vpunch)", code: `${pad}${payload.varName} "어?!" with vpunch`, desc: "화면 흔들림 효과" },
+    { title: "대사 줄 삽입", code: `${payload.varName} "여기에 대사를 입력하세요."`, desc: `${payload.displayName}의 새 대사` },
+    { title: "표정 강조 대사", code: `${payload.varName} happy "반가워!"`, desc: "표정 속성 포함" },
+    { title: "연출 포함 대사 (vpunch)", code: `${payload.varName} "어?!" with vpunch`, desc: "화면 흔들림 효과" },
   ];
 }
 
@@ -225,9 +231,10 @@ export function CodeEditor() {
   const applyEdit = useEditorStore((s) => s.applyEdit);
 
   const focusRequest = useUiOverlayStore((s) => s.focusRequest);
+  const announce = useUiOverlayStore((s) => s.announce);
 
   const [tabFocusMode, setTabFocusMode] = useState(false);
-  const [dragInfo, setDragInfo] = useState<{ line: number; assetName: string } | null>(null);
+  const [dragInfo, setDragInfo] = useState<{ line: number; afterLine: number | null } | null>(null);
   const [pendingDrop, setPendingDrop] = useState<PendingDrop | null>(null);
   const [activeDropIdx, setActiveDropIdx] = useState(0);
 
@@ -512,6 +519,8 @@ export function CodeEditor() {
     view.dispatch({
       changes: { from: 0, to: current.length, insert: nextText },
       selection: { anchor: nextAnchor, head: nextHead },
+      // These ranges belong to the old text and may lie past its new end; the highlight effect redraws them.
+      effects: blockHighlight.current.reconfigure([]),
       scrollIntoView: Boolean(scrollEffect),
     });
     syncingRef.current = false;
@@ -630,8 +639,9 @@ export function CodeEditor() {
     for (let i = block?.start_line ?? 1; i <= Math.min(block?.end_line ?? 0, view.state.doc.lines); i++) {
       lines.push(marker.range(view.state.doc.line(i).from));
     }
-    if (dragInfo && dragInfo.line >= 1 && dragInfo.line <= view.state.doc.lines) {
-      lines.push(drop.range(view.state.doc.line(dragInfo.line).from));
+    const dropLine = dragInfo?.afterLine ?? dragInfo?.line;
+    if (dropLine && dropLine <= view.state.doc.lines) {
+      lines.push(drop.range(view.state.doc.line(dropLine).from));
     }
     view.dispatch({ effects: blockHighlight.current.reconfigure(EditorView.decorations.of(Decoration.set(lines, true))) });
   }, [block, content, dragInfo]);
@@ -646,6 +656,9 @@ export function CodeEditor() {
     } else if (focusRequest.target === "code-search" || focusRequest.target === "code-replace") {
       view.focus();
       openSearchPanel(view);
+      if (focusRequest.target === "code-replace") {
+        view.dom.querySelector<HTMLInputElement>('.cm-search input[name="replace"]')?.focus();
+      }
       clearFocusRequest();
     }
   }, [focusRequest, clearFocusRequest]);
@@ -664,8 +677,10 @@ export function CodeEditor() {
       }
     };
     window.addEventListener("pointerdown", onPointerDown, true);
+    const stopModalWatch = onModalOpened(() => setPendingDrop(null));
     return () => {
       window.clearTimeout(timer);
+      stopModalWatch();
       window.removeEventListener("pointerdown", onPointerDown, true);
     };
   }, [pendingDrop]);
@@ -674,7 +689,17 @@ export function CodeEditor() {
     if (!pendingDrop || !choice) return;
     const line = pendingDrop.line;
     setPendingDrop(null);
-    void applyEdit({ op: "insert_after", after_line: line, text: choice.code }, line + 1);
+    const { content: source } = useEditorStore.getState();
+    const place = placeSnippet(source, line, choice.code, {});
+    if (!place) {
+      setStatus(NO_DROP_POSITION);
+      announce(NO_DROP_POSITION);
+    } else {
+      const note = place.where === "top" ? "이미지 정의를 파일 위쪽에 넣었습니다" : computeInsertPosition(source, line)?.note;
+      void applyEdit({ op: "insert_after", after_line: place.afterLine, text: place.text }, place.focusLine).then((ok) => {
+        if (ok && note) setStatus(note);
+      });
+    }
     window.setTimeout(() => viewRef.current?.focus(), 0);
   };
 
@@ -707,28 +732,20 @@ export function CodeEditor() {
     }
   };
 
-  const computeDropLine = (clientX: number, clientY: number): { line: number; indent: number } => {
+  const computeDropLine = (clientX: number, clientY: number): number => {
     const view = viewRef.current;
-    if (!view) return { line: 1, indent: 4 };
+    if (!view) return 1;
     const pos = view.posAtCoords({ x: clientX, y: clientY });
-    const lineObj = pos !== null ? view.state.doc.lineAt(pos) : view.state.doc.line(view.state.doc.lines);
-    const trimmed = lineObj.text.trim();
-    const baseIndent = lineObj.text.match(/^\s*/)?.[0].replace(/\t/g, "    ").length ?? 0;
-    const indent =
-      trimmed.startsWith("label ") && trimmed.endsWith(":")
-        ? baseIndent + 4
-        : trimmed === "menu:"
-          ? baseIndent + 4
-          : baseIndent || (lineObj.number === 1 ? 0 : 4);
-    return { line: lineObj.number, indent };
+    return pos !== null ? view.state.doc.lineAt(pos).number : view.state.doc.lines;
   };
 
   const handleDragOver = (e: React.DragEvent) => {
     if (!e.dataTransfer.types.includes(RENPY_ASSET_MIME)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
-    const { line } = computeDropLine(e.clientX, e.clientY);
-    setDragInfo({ line, assetName: "에셋" });
+    const line = computeDropLine(e.clientX, e.clientY);
+    if (dragInfo?.line === line) return;
+    setDragInfo({ line, afterLine: computeInsertPosition(useEditorStore.getState().content, line)?.afterLine ?? null });
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -742,7 +759,14 @@ export function CodeEditor() {
     } catch {
       return;
     }
-    const { line, indent } = computeDropLine(e.clientX, e.clientY);
+    const line = computeDropLine(e.clientX, e.clientY);
+    const pos = computeInsertPosition(useEditorStore.getState().content, line);
+    const suggestions = buildSuggestions(payload).filter((s) => pos || s.code.startsWith("image "));
+    if (suggestions.length === 0) {
+      setStatus(NO_DROP_POSITION);
+      announce(NO_DROP_POSITION);
+      return;
+    }
     const z = getCssZoomFactor();
     const popupW = 324;
     const popupH = 320;
@@ -754,11 +778,11 @@ export function CodeEditor() {
       payload.kind === "image" ? payload.spec : payload.kind === "audio" ? payload.name : payload.displayName;
     setPendingDrop({
       line,
-      indent,
+      afterLine: pos?.afterLine ?? null,
       x,
       y,
       assetName,
-      suggestions: buildSuggestions(payload, indent),
+      suggestions,
     });
   };
 
@@ -794,7 +818,7 @@ export function CodeEditor() {
           label: "잘라내기",
           shortcut: "Ctrl+X",
           icon: "content_cut",
-          disabled: !hasSel,
+          disabled: view.state.readOnly || !hasSel,
           onSelect: () => {
             void navigator.clipboard?.writeText(selectedText).catch(() => {});
             view.dispatch(view.state.replaceSelection(""));
@@ -817,11 +841,12 @@ export function CodeEditor() {
           label: "붙여넣기",
           shortcut: "Ctrl+V",
           icon: "content_paste",
+          disabled: view.state.readOnly,
           onSelect: () => {
             void navigator.clipboard
               ?.readText()
               .then((text) => {
-                if (!text) return;
+                if (!text || view.state.readOnly) return;
                 view.dispatch(view.state.replaceSelection(text));
                 view.focus();
               })
@@ -930,6 +955,10 @@ export function CodeEditor() {
     });
   };
 
+  const dropTitle = pendingDrop
+    ? `${pendingDrop.afterLine === null ? "파일 위쪽에" : `L${pendingDrop.afterLine} 아래에`} '${pendingDrop.assetName}' 삽입`
+    : "";
+
   return (
     <div
       ref={wrapperRef}
@@ -961,7 +990,9 @@ export function CodeEditor() {
       {dragInfo && (
         <div className="absolute top-1 left-2 right-2 z-20 pointer-events-none px-2 py-0.5 ui-tip text-[10px] font-bold flex items-center gap-1 shadow-sm">
           <SilkIcon name="bullet_go" size={12} />
-          L{dragInfo.line} 아래에 삽입 — 놓으면 추천 코드 메뉴가 열립니다
+          {dragInfo.afterLine === null
+            ? "이 줄에는 장면 코드를 넣을 수 없습니다"
+            : `L${dragInfo.afterLine} 아래에 삽입 — 놓으면 추천 코드 메뉴가 열립니다`}
         </div>
       )}
 
@@ -974,15 +1005,15 @@ export function CodeEditor() {
           <div
             ref={dropMenuRef}
             role="menu"
-            aria-label={`L${pendingDrop.line} 아래에 ${pendingDrop.assetName} 삽입`}
+            aria-label={dropTitle}
             onKeyDown={onDropMenuKeyDown}
             style={{ left: pendingDrop.x, top: pendingDrop.y, maxHeight: "340px" }}
             className="ui-menu fixed z-[100] w-[324px] flex flex-col overflow-hidden"
           >
-            <div className="px-2.5 py-1.5 border-b border-[var(--ui-border)] flex items-center justify-between gap-2 text-[10.5px] font-bold bg-[var(--ui-subbar-bg)] text-[var(--ui-subbar-text)] shrink-0">
+            <div className="px-2.5 py-1.5 border-b border-[var(--ui-border)] flex items-center justify-between gap-2 text-[10.5px] font-bold [background:var(--ui-subbar-bg)] text-[var(--ui-subbar-text)] shrink-0">
               <span className="inline-flex items-center gap-1 truncate">
                 <SilkIcon name="wand" size={12} />
-                <span className="truncate">L{pendingDrop.line} 아래에 &apos;{pendingDrop.assetName}&apos; 삽입</span>
+                <span className="truncate">{dropTitle}</span>
               </span>
               <button
                 type="button"
@@ -1015,7 +1046,7 @@ export function CodeEditor() {
                     </span>
                     <span className="text-[9px] font-normal opacity-80 shrink-0">{sug.desc}</span>
                   </div>
-                  <pre className="text-[9.5px] font-mono opacity-90 whitespace-nowrap overflow-hidden text-ellipsis w-full">
+                  <pre className="!bg-transparent !text-inherit !shadow-none !p-0 !m-0 text-[9.5px] font-mono opacity-90 whitespace-nowrap overflow-hidden text-ellipsis w-full">
                     {sug.code.trim()}
                   </pre>
                 </button>

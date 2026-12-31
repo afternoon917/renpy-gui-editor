@@ -21,7 +21,7 @@ const KEYWORDS = new Set([
   "pause", "voice", "$", "import", "from", "class", "def", "pass", "renpy",
 ]);
 
-function leadingSpaces(line: string): number {
+export function leadingSpaces(line: string): number {
   let c = 0;
   for (const ch of line) {
     if (ch === " ") c += 1;
@@ -31,7 +31,7 @@ function leadingSpaces(line: string): number {
   return c;
 }
 
-function splitLinesPreserve(source: string): { lines: string[]; newline: string; endsWithNewline: boolean } {
+export function splitLinesPreserve(source: string): { lines: string[]; newline: string; endsWithNewline: boolean } {
   if (source.length === 0) {
     return { lines: [], newline: "\n", endsWithNewline: false };
   }
@@ -52,41 +52,84 @@ function joinLines(lines: string[], newline: string, endsWithNewline: boolean): 
   return lines.join(newline) + (endsWithNewline ? newline : "");
 }
 
+/**
+ * Escapes with a meaning in Ren'Py text (`\%` `\{` `\[` `\ ` `\uXXXX`) stay verbatim in the decoded value,
+ * so the form shows them as typed in the script and they can be written back unchanged.
+ */
+function isKeptEscape(s: string, idx: number): boolean {
+  const ch = s[idx];
+  if (ch === "%" || ch === "{" || ch === "[" || ch === " ") return true;
+  return ch === "u" && /[0-9a-fA-F]/.test(s[idx + 1] ?? "");
+}
+
+function backslashRunEnd(s: string, start: number): number {
+  let end = start;
+  while (s[end] === "\\") end += 1;
+  return end;
+}
+
 function parseQuotedString(s: string): { value: string; consumed: number } | null {
   if (!s || (s[0] !== '"' && s[0] !== "'")) return null;
   const quote = s[0];
   let out = "";
-  let escaped = false;
-  for (let i = 1; i < s.length; i++) {
+  let i = 1;
+  while (i < s.length) {
     const ch = s[i];
-    if (escaped) {
-      if (ch === "n") out += "\n";
-      else if (ch === "t") out += "\t";
-      else if (ch === "r") out += "\r";
-      else if (ch === '"' || ch === "'" || ch === "\\") out += ch;
-      else out += "\\" + ch;
-      escaped = false;
-    } else if (ch === "\\") {
-      escaped = true;
-    } else if (ch === quote) {
-      return { value: out, consumed: i + 1 };
-    } else {
-      out += ch;
+    if (ch === "\\") {
+      const end = backslashRunEnd(s, i);
+      const run = end - i;
+      i = end;
+      if (isKeptEscape(s, end)) {
+        out += "\\".repeat(run);
+        continue;
+      }
+      out += "\\".repeat(Math.floor(run / 2));
+      if (run % 2 === 1) {
+        if (end >= s.length) return null;
+        const esc = String.fromCodePoint(s.codePointAt(end)!);
+        out += esc === "n" ? "\n" : esc === "t" ? "\t" : esc === "r" ? "\r" : esc;
+        i += esc.length;
+      }
+      continue;
     }
+    if (ch === quote) return { value: out, consumed: i + 1 };
+    out += ch;
+    i += 1;
   }
   return null;
 }
 
 export function escapeRenpyString(s: string): string {
-  return s
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r")
-    .replace(/\t/g, "\\t");
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === "\\") {
+      const end = backslashRunEnd(s, i);
+      out += "\\".repeat(isKeptEscape(s, end) ? end - i : (end - i) * 2);
+      i = end;
+      continue;
+    }
+    if (ch === '"') out += '\\"';
+    else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else out += ch;
+    i += 1;
+  }
+  return out;
 }
 
-function stripInlineComment(s: string): string {
+/** Quotes `value`, reusing the original literal verbatim when its value did not change. */
+function quoteLiteral(value: string, original?: string | null): string {
+  if (original) {
+    const q = parseQuotedString(original);
+    if (q && q.value === value) return original.slice(0, q.consumed);
+  }
+  return `"${escapeRenpyString(value)}"`;
+}
+
+export function stripInlineComment(s: string): string {
   let quote: string | null = null;
   let escaped = false;
   for (let i = 0; i < s.length; i++) {
@@ -140,23 +183,26 @@ function splitWithClause(s: string): [string, string | null] {
 }
 
 function extractKeywordString(args: string, key: string): string | null {
-  const m = args.match(new RegExp(`\\b${key}\\s*=\\s*(['"])((?:\\\\.|[^\\\\])*?)\\1`));
-  if (!m) return null;
-  const parsed = parseQuotedString(m[1] + m[2] + m[1]);
-  return parsed ? parsed.value : m[2];
+  for (const arg of splitTopLevelArgs(args)) {
+    const kw = splitTopLevelKwarg(arg);
+    if (kw && kw[0] === key) return isQuotedLiteral(kw[1]) ? (parseQuotedString(kw[1])?.value ?? null) : null;
+  }
+  return null;
 }
 
 export function normalizeSpec(s: string): string {
   return s.trim().normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean).join(" ");
 }
 
+/** Ren'Py names an image after its lowercased file name only: folders, `_` and `-` have no meaning. */
 export function deriveImageSpec(relPath: string): { spec: string; tag: string; attrs: string[] } {
-  const stripped = relPath.slice(0, 7).toLowerCase() === "images/" ? relPath.slice(7) : relPath;
-  const dot = stripped.lastIndexOf(".");
-  const noExt = dot >= 0 ? stripped.slice(0, dot) : stripped;
-  const parts = noExt.normalize("NFC").toLowerCase().replace(/[/_-]+/g, " ").split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return { spec: "image", tag: "image", attrs: [] };
-  return { spec: parts.join(" "), tag: parts[0], attrs: parts.slice(1) };
+  const base = relPath.replace(/\\/g, "/").split("/").pop() ?? relPath;
+  const dot = base.lastIndexOf(".");
+  const noExt = (dot >= 0 ? base.slice(0, dot) : base).replace(/@[0-9]+(\.[0-9]+)?$/, "");
+  const spec = normalizeSpec(noExt);
+  if (!spec) return { spec: "image", tag: "image", attrs: [] };
+  const parts = spec.split(" ");
+  return { spec, tag: parts[0], attrs: parts.slice(1) };
 }
 
 function parseDialogue(noComment: string): Extract<BlockKind, { type: "dialogue" }> | null {
@@ -438,14 +484,20 @@ export function parseScript(source: string): ScriptBlock[] {
               let cEnd = j;
               let jumpTarget: string | null = null;
               let callTarget: string | null = null;
+              let bodyIndent: number | null = null;
               let m = j + 1;
               while (m <= end) {
                 const mt = stripInlineComment(lines[m].trim()).trim();
                 if (mt && !mt.startsWith("#")) {
-                  if (leadingSpaces(lines[m]) <= jInd) break;
-                  if (mt.startsWith("jump ") && !jumpTarget) jumpTarget = mt.slice(5).trim();
-                  else if (mt.startsWith("call ") && !callTarget) {
-                    callTarget = extractCallTarget(mt.slice(5));
+                  const mInd = leadingSpaces(lines[m]);
+                  if (mInd <= jInd) break;
+                  if (bodyIndent === null) bodyIndent = mInd;
+                  // Only direct children of the choice are editable; nested jumps belong to their own block.
+                  if (mInd === bodyIndent) {
+                    if (mt.startsWith("jump ") && !jumpTarget) jumpTarget = mt.slice(5).trim();
+                    else if (mt.startsWith("call ") && !callTarget) {
+                      callTarget = extractCallTarget(mt.slice(5));
+                    }
                   }
                   cEnd = m;
                 }
@@ -496,7 +548,78 @@ export function parseScript(source: string): ScriptBlock[] {
   return blocks;
 }
 
+/** Length of a Ren'Py word (identifier) at the start of `s`, 0 if there is none. */
+function wordLength(s: string): number {
+  return s.match(/^[A-Za-z_\u00a0-\ufffd][A-Za-z0-9_\u00a0-\ufffd]*/)?.[0].replace(/\s.*$/, "").length ?? 0;
+}
+
+/** Splits `name`, `.local` or `global.local` from what follows it; null if `s` has no valid label name. */
+function splitLabelName(s: string): [string, string] | null {
+  let len = 0;
+  if (s[0] !== ".") {
+    len = wordLength(s);
+    if (len === 0) return null;
+  }
+  if (s[len] === ".") {
+    const local = wordLength(s.slice(len + 1));
+    if (local === 0) return null;
+    len += 1 + local;
+  }
+  return [s.slice(0, len), s.slice(len)];
+}
+
+function skipParenGroup(s: string): string | null {
+  const t = s.trimStart();
+  if (!t.startsWith("(")) return s;
+  const close = findMatchingParen(t, 0);
+  return close >= 0 ? t.slice(close + 1) : null;
+}
+
+function isValidLabelName(name: string): boolean {
+  const split = splitLabelName(name.trim());
+  return split !== null && skipParenGroup(split[1])?.trim() === "";
+}
+
+function isValidJumpTarget(target: string): boolean {
+  const t = target.trim();
+  if (/^expression\s/.test(t)) return true;
+  return splitLabelName(t)?.[1] === "";
+}
+
+function isValidCallTarget(target: string): boolean {
+  const t = target.trim();
+  if (/^(expression|screen)\s/.test(t)) return true;
+  const split = splitLabelName(t);
+  const rest = split && skipParenGroup(split[1]);
+  if (rest === null) return false;
+  if (rest.trim() === "") return true;
+  const from = rest.match(/^\s*from\s+(.*)$/);
+  return from !== null && (rest !== split![1] || /^\s/.test(rest)) && splitLabelName(from[1].trim())?.[1] === "";
+}
+
+function assertValidKind(kind: BlockKind): void {
+  if (kind.type === "label" && !isValidLabelName(kind.name)) {
+    throw new Error(`라벨 이름으로 쓸 수 없습니다: '${kind.name}' (공백과 특수 문자는 사용할 수 없습니다)`);
+  }
+  if (kind.type === "jump" && !isValidJumpTarget(kind.target)) {
+    throw new Error(`jump 대상 라벨 이름이 올바르지 않습니다: '${kind.target}'`);
+  }
+  if (kind.type === "call" && !isValidCallTarget(kind.target)) {
+    throw new Error(`call 대상 라벨 이름이 올바르지 않습니다: '${kind.target}'`);
+  }
+  if (kind.type === "menu") {
+    if (kind.choices.length === 0) {
+      throw new Error("메뉴에는 선택지가 최소 1개 필요합니다. 메뉴를 없애려면 블록을 삭제하세요.");
+    }
+    for (const ch of kind.choices) {
+      if (ch.jump_target?.trim()) assertValidKind({ type: "jump", target: ch.jump_target });
+      if (ch.call_target?.trim()) assertValidKind({ type: "call", target: ch.call_target });
+    }
+  }
+}
+
 export function formatBlock(kind: BlockKind, indent: number): string {
+  assertValidKind(kind);
   const pad = " ".repeat(indent);
   switch (kind.type) {
     case "define_character": {
@@ -508,7 +631,7 @@ export function formatBlock(kind: BlockKind, indent: number): string {
     case "define_image":
       return `${pad}image ${[kind.tag, ...kind.attrs].join(" ")} = ${kind.expr}`;
     case "label":
-      return `${pad}label ${kind.name}:`;
+      return `${pad}label ${kind.name.trim()}:`;
     case "scene":
       return `${pad}scene ${kind.image_spec}${kind.transition?.trim() ? ` with ${kind.transition.trim()}` : ""}`;
     case "show":
@@ -678,10 +801,7 @@ function extractCallTarget(rest: string): string | null {
 
 function isQuotedLiteral(val: string): boolean {
   const t = val.trim();
-  return (
-    (t.startsWith('"') && t.endsWith('"') && t.length >= 2) ||
-    (t.startsWith("'") && t.endsWith("'") && t.length >= 2)
-  );
+  return parseQuotedString(t)?.consumed === t.length;
 }
 
 function tokenizeRenpyCode(code: string): string[] {
@@ -743,9 +863,13 @@ function patchCallLine(origLine: string, newTarget: string): string | null {
   const nameEnd = restTrim.search(/[(\s]/);
   let suffix = nameEnd >= 0 ? restTrim.slice(nameEnd) : "";
   const targetTrim = newTarget.trim();
-  if (targetTrim.includes("(") && suffix.startsWith("(")) {
+  const isExpr = /^(expression|screen)\s/.test(targetTrim);
+  if ((targetTrim.includes("(") || isExpr) && suffix.startsWith("(")) {
     const closeIdx = findMatchingParen(suffix, 0);
     if (closeIdx >= 0) suffix = suffix.slice(closeIdx + 1);
+  }
+  if (/[\s)]from\s/.test(targetTrim) || targetTrim.startsWith("screen ")) {
+    suffix = suffix.replace(/\s*\bfrom\s+\S+\s*$/, "");
   }
   return `${pad}call ${targetTrim}${suffix}${trailing}`;
 }
@@ -772,7 +896,7 @@ function patchAudioLine(
   let idx = 2;
   if (kind.action !== "stop") {
     if (tokens.length < 3 || !isQuotedLiteral(tokens[2])) return null;
-    outTokens.push(`"${escapeRenpyString(kind.file ?? "")}"`);
+    outTokens.push(quoteLiteral(kind.file ?? "", tokens[2]));
     idx = 3;
   }
 
@@ -831,7 +955,7 @@ function patchChoiceHeaderLine(
   const origNorm = origCond?.trim() || null;
   const newNorm = newCond?.trim() || null;
   if (newNorm === origNorm) {
-    return `${hPad}"${escapeRenpyString(newText)}"${afterQuote}${hTrail}`;
+    return `${hPad}${quoteLiteral(newText, codeTrimmed)}${afterQuote}${hTrail}`;
   }
   const trimmedAfter = afterQuote.trimStart();
   const wsLen = afterQuote.length - trimmedAfter.length;
@@ -841,7 +965,7 @@ function patchChoiceHeaderLine(
     if (closeIdx >= 0) argsPrefix = afterQuote.slice(0, wsLen + closeIdx + 1);
   }
   const condPart = newNorm ? ` if ${newNorm}` : "";
-  return `${hPad}"${escapeRenpyString(newText)}"${argsPrefix}${condPart}:${hTrail}`;
+  return `${hPad}${quoteLiteral(newText, codeTrimmed)}${argsPrefix}${condPart}:${hTrail}`;
 }
 
 function patchDefineCharacterLine(
@@ -863,7 +987,9 @@ function patchDefineCharacterLine(
   const firstTrim = rawArgs[0].trim();
   const hadTrWrap = firstTrim.startsWith("_(") && firstTrim.endsWith(")");
   const outArgs: string[] = [];
-  if (!displayName) outArgs.push("None");
+  const nameLiteral = hadTrWrap ? firstTrim.slice(2).trimStart() : firstTrim;
+  if ((parseQuotedString(nameLiteral)?.value ?? (firstTrim === "None" ? "" : null)) === displayName) outArgs.push(firstTrim);
+  else if (!displayName) outArgs.push("None");
   else if (hadTrWrap) outArgs.push(`_("${escapeRenpyString(displayName)}")`);
   else outArgs.push(`"${escapeRenpyString(displayName)}"`);
 
@@ -878,13 +1004,13 @@ function patchDefineCharacterLine(
     if (kw) {
       if (kw[0] === "color") {
         colorSeen = true;
-        if (colorNorm) outArgs.push(`color="${escapeRenpyString(colorNorm)}"`);
+        if (colorNorm) outArgs.push(`color=${quoteLiteral(colorNorm, kw[1])}`);
         else if (!isQuotedLiteral(kw[1])) outArgs.push(trimmed);
         continue;
       }
       if (kw[0] === "image") {
         imgSeen = true;
-        if (imgNorm) outArgs.push(`image="${escapeRenpyString(imgNorm)}"`);
+        if (imgNorm) outArgs.push(`image=${quoteLiteral(imgNorm, kw[1])}`);
         else if (!isQuotedLiteral(kw[1])) outArgs.push(trimmed);
         continue;
       }
@@ -907,49 +1033,46 @@ function updateChoiceDirective(
   const newNorm = newVal?.trim() || null;
   if (origNorm === newNorm) return;
   const prefix = `${keyword} `;
-  const matchIdx = body.findIndex((line) => {
-    const kt = stripInlineComment(line.trim()).trim();
-    if (!kt.startsWith(prefix)) return false;
-    if (keyword === "call" && (kt.startsWith("call screen ") || kt.startsWith("call expression "))) return false;
-    return true;
+  const codeOf = (line: string) => stripInlineComment(line.trim()).trim();
+  const stmtIndices: number[] = [];
+  body.forEach((line, i) => {
+    if (codeOf(line)) stmtIndices.push(i);
   });
-  if (matchIdx >= 0) {
-    if (newNorm) {
-      if (keyword === "call") {
-        const patched = patchCallLine(body[matchIdx], newNorm);
-        if (patched !== null) {
-          body[matchIdx] = patched;
-          return;
-        }
-      }
-      const lPad = leadingWs(body[matchIdx]);
-      const lTrail = extractTrailingComment(body[matchIdx]);
-      body[matchIdx] = `${lPad}${keyword} ${newNorm}${lTrail}`;
-    } else {
+  // Statements nested deeper (if/else, menus) are not this choice's own jump or call.
+  const direct = stmtIndices.filter((i) => leadingSpaces(body[i]) === leadingSpaces(body[stmtIndices[0]]));
+  const matchIdx = direct.find((i) => {
+    const kt = codeOf(body[i]);
+    if (!kt.startsWith(prefix)) return false;
+    return !(keyword === "call" && (kt.startsWith("call screen ") || kt.startsWith("call expression ")));
+  });
+  const replaceLine = (i: number) => {
+    body[i] = `${leadingWs(body[i])}${keyword} ${newNorm}${extractTrailingComment(body[i])}`;
+  };
+  if (matchIdx !== undefined) {
+    if (!newNorm) {
       body.splice(matchIdx, 1);
+      return;
     }
-  } else if (newNorm) {
-    const stmtIndices: number[] = [];
-    for (let i = 0; i < body.length; i++) {
-      const kt = stripInlineComment(body[i].trim()).trim();
-      if (kt && !kt.startsWith("#")) stmtIndices.push(i);
-    }
-    if (stmtIndices.length === 1) {
-      const onlyIdx = stmtIndices[0];
-      if (stripInlineComment(body[onlyIdx].trim()).trim() === "pass") {
-        const lPad = leadingWs(body[onlyIdx]);
-        const lTrail = extractTrailingComment(body[onlyIdx]);
-        body[onlyIdx] = `${lPad}${keyword} ${newNorm}${lTrail}`;
-        return;
-      }
-    }
-    if (stmtIndices.length > 0) {
-      const lastIdx = stmtIndices[stmtIndices.length - 1];
-      body.splice(lastIdx + 1, 0, `${leadingWs(body[lastIdx])}${keyword} ${newNorm}`);
-    } else {
-      body.push(`${bodyPad}${keyword} ${newNorm}`);
-    }
+    const patched = keyword === "call" ? patchCallLine(body[matchIdx], newNorm) : null;
+    if (patched !== null) body[matchIdx] = patched;
+    else replaceLine(matchIdx);
+    return;
   }
+  if (!newNorm) return;
+  if (stmtIndices.length === 0) {
+    body.push(`${bodyPad}${keyword} ${newNorm}`);
+    return;
+  }
+  const lastDirect = direct[direct.length - 1];
+  const lastCode = codeOf(body[lastDirect]);
+  const endsWithReturn = /^return\b/.test(lastCode);
+  if ((stmtIndices.length === 1 && lastCode === "pass") || (keyword === "jump" && endsWithReturn)) {
+    replaceLine(lastDirect);
+    return;
+  }
+  // A call goes before the statement that leaves the choice; anything after it would never run.
+  const insertAt = endsWithReturn || lastCode.startsWith("jump ") ? lastDirect : stmtIndices[stmtIndices.length - 1] + 1;
+  body.splice(insertAt, 0, `${leadingWs(body[direct[0]])}${keyword} ${newNorm}`);
 }
 
 function patchMenuBlock(
@@ -1038,6 +1161,7 @@ function patchMenuBlock(
 }
 
 function patchReplaceKind(origLines: string[], blockStartLine: number, indent: number, kind: BlockKind): string {
+  assertValidKind(kind);
   if (origLines.length === 1) {
     const origLine = origLines[0];
     const trailing = extractTrailingComment(origLine);
@@ -1047,8 +1171,17 @@ function patchReplaceKind(origLines: string[], blockStartLine: number, indent: n
     if (kind.type === "label" && codeTrimmed.startsWith("label ") && codeTrimmed.endsWith(":")) {
       const restTrim = codeTrimmed.slice(6).trimStart();
       const nameEnd = restTrim.search(/[(\s:]/);
-      const suffix = nameEnd >= 0 ? restTrim.slice(nameEnd) : ":";
-      return `${pad}label ${kind.name}${suffix}${trailing}`;
+      const suffix = nameEnd >= 0 && !kind.name.includes("(") ? restTrim.slice(nameEnd) : ":";
+      return `${pad}label ${kind.name.trim()}${suffix}${trailing}`;
+    }
+    if (kind.type === "dialogue") {
+      const orig = parseDialogue(codeTrimmed);
+      if (orig && orig.text === kind.text) {
+        const literal = quoteLiteral(kind.text, codeTrimmed.slice(codeTrimmed.search(/['"]/)));
+        const formatted = formatBlock({ ...kind, text: "" }, indent);
+        const at = formatted.indexOf('""');
+        return `${formatted.slice(0, at)}${literal}${formatted.slice(at + 2)}${trailing}`;
+      }
     }
     if (kind.type === "define_character") {
       const patched = patchDefineCharacterLine(origLine, kind.display_name, kind.color, kind.image_tag);
@@ -1073,6 +1206,289 @@ function patchReplaceKind(origLines: string[], blockStartLine: number, indent: n
   return formatBlock(kind, indent);
 }
 
+export type StatementKind = "none" | "label" | "story" | "choice" | "menu" | "other";
+
+/** One logical statement: 0-based physical line range, joined across open quotes and brackets. */
+export interface StatementLine {
+  start: number;
+  end: number;
+  indent: number;
+  code: string;
+  /** What the statement opens; "none" for plain statements, "other" for python/screen/ATL-like blocks. */
+  kind: StatementKind;
+  /** Inside a python/screen/ATL-like block, where story statements are illegal. */
+  inOther: boolean;
+  /** Continues over a plain "..." quote, which is often just a quote still missing its end. */
+  looseQuote: boolean;
+  parent: StatementLine | null;
+}
+
+function scanLogicalLine(lines: string[], start: number): { end: number; code: string; looseQuote: boolean } {
+  let quote: string | null = null;
+  let depth = 0;
+  let code = "";
+  let looseQuote = false;
+  for (let li = start; li < lines.length; li++) {
+    const line = lines[li];
+    let i = 0;
+    let continued = false;
+    while (i < line.length) {
+      const ch = line[i];
+      if (ch === "\\") {
+        code += line.slice(i, i + 2);
+        continued = i + 1 >= line.length;
+        i += 2;
+        continue;
+      }
+      if (quote) {
+        if (line.startsWith(quote, i)) {
+          code += quote;
+          i += quote.length;
+          quote = null;
+          continue;
+        }
+      } else if (ch === "#") {
+        break;
+      } else if (ch === '"' || ch === "'") {
+        quote = line.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+        code += quote;
+        i += quote.length;
+        continue;
+      } else if (ch === "(" || ch === "[" || ch === "{") {
+        depth += 1;
+      } else if (ch === ")" || ch === "]" || ch === "}") {
+        depth = Math.max(0, depth - 1);
+      }
+      code += ch;
+      i += 1;
+    }
+    if (!quote && depth === 0 && !continued) return { end: li, code: code.trim(), looseQuote };
+    if (quote?.length === 1) looseQuote = true;
+    code += " ";
+  }
+  // Never closed: a line still being typed must not swallow the rest of the file.
+  return { end: start, code: stripInlineComment(lines[start].trim()).trim(), looseQuote: false };
+}
+
+function classifyStatement(code: string, parent: StatementLine | null, inOther: boolean): StatementKind {
+  if (!code.endsWith(":")) return "none";
+  if (inOther) return "other";
+  if (code.startsWith("label ")) return "label";
+  if (parent?.kind === "menu" && /^['"]/.test(code)) return "choice";
+  if (/^menu\s*[:(]/.test(code) || code.startsWith("menu ")) return "menu";
+  if (/^(if|elif|while|for)[\s(]/.test(code) || /^else\s*:$/.test(code)) return "story";
+  if (/^init(\s+-?\d+)?\s*:$/.test(code)) return "story";
+  if (/^translate\s+\S+\s+[^\s:]+\s*:$/.test(code) && !/\s(strings|python)\s*:$/.test(code)) return "story";
+  return "other";
+}
+
+export function scanStatements(lines: string[]): StatementLine[] {
+  const out: StatementLine[] = [];
+  let i = 0;
+  let last = null as StatementLine | null;
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+    if (!trimmed || trimmed.startsWith("#")) {
+      i += 1;
+      continue;
+    }
+    const { end, code, looseQuote } = scanLogicalLine(lines, i);
+    const indent = leadingSpaces(lines[i]);
+    let parent: StatementLine | null = last;
+    while (parent && parent.indent >= indent) parent = parent.parent;
+    const inOther = parent !== null && (parent.inOther || parent.kind === "other");
+    last = { start: i, end, indent, code, kind: classifyStatement(code, parent, inOther), inOther, looseQuote, parent };
+    out.push(last);
+    i = end + 1;
+  }
+  return out;
+}
+
+export function isElseBranch(stmt: StatementLine | undefined): boolean {
+  return stmt !== undefined && /^(elif[\s(]|else\s*:)/.test(stmt.code);
+}
+
+/** Last physical line (0-based) of a statement including everything nested below it. */
+export function statementBlockEnd(stmts: StatementLine[], idx: number): number {
+  let end = stmts[idx].end;
+  for (let i = idx + 1; i < stmts.length && stmts[i].indent > stmts[idx].indent; i++) end = stmts[i].end;
+  return end;
+}
+
+/** Removing a statement takes its continuation lines and nested body along; labels leave their body in place. */
+function expandToBlock(stmts: StatementLine[], start: number, end: number): number {
+  let out = end;
+  stmts.forEach((s, i) => {
+    if (s.start < start || s.start > end) return;
+    if (!s.looseQuote) out = Math.max(out, s.end);
+    if (s.kind !== "none" && s.kind !== "label") out = Math.max(out, statementBlockEnd(stmts, i));
+  });
+  return out;
+}
+
+/** 1-based line range that a delete or move of `startLine..endLine` really covers. */
+export function expandedBlockRange(source: string, startLine: number, endLine: number): [number, number] {
+  const { lines } = splitLinesPreserve(source);
+  return [startLine, expandToBlock(scanStatements(lines), startLine - 1, endLine - 1) + 1];
+}
+
+/** Works out what taking `start..=end` (0-based) out leaves behind: extra body lines and a `pass` filler. */
+function planRemoval(
+  lines: string[],
+  stmts: StatementLine[],
+  start: number,
+  end: number,
+): { removeEnd: number; filler: string[] } {
+  const removeEnd = expandToBlock(stmts, start, end);
+  const removed = stmts.filter((s) => s.start >= start && s.start <= removeEnd);
+  if (removed.length === 0) return { removeEnd, filler: [] };
+  const before = stmts.filter((s) => s.start < start);
+  const prev = before[before.length - 1];
+  const next = stmts.find((s) => s.start > removeEnd);
+  const first = removed[0];
+
+  if (next && isElseBranch(next) && removed.some((s) => s.indent <= next.indent)) {
+    let owner = before.length - 1;
+    while (owner >= 0 && before[owner].indent > next.indent) owner -= 1;
+    if (owner < 0 || before[owner].indent !== next.indent || !/^(if|elif)[\s(]/.test(before[owner].code)) {
+      throw new Error("뒤에 이어지는 elif/else가 짝을 잃으므로 이 블록만 삭제하거나 옮길 수 없습니다. elif/else부터 정리하세요.");
+    }
+  }
+  if (next?.parent && removed.includes(next.parent)) {
+    // Only a label leaves its body behind; an earlier label may adopt it.
+    const label = next.parent;
+    const owner = before.filter((s) => s.indent <= label.indent).pop();
+    if (owner?.kind !== "label") {
+      throw new Error("이 라벨을 삭제하거나 옮기면 아래 문장이 라벨 밖에 남습니다. 문장부터 정리하세요.");
+    }
+  }
+  const menu = first.kind === "choice" ? first.parent : null;
+  if (menu && !stmts.some((s) => s.kind === "choice" && s.parent === menu && !removed.includes(s))) {
+    throw new Error("메뉴에는 선택지가 최소 1개 필요합니다. 메뉴를 없애려면 메뉴 블록을 삭제하세요.");
+  }
+  const emptied =
+    prev !== undefined &&
+    prev.kind !== "none" &&
+    prev.kind !== "menu" &&
+    first.indent > prev.indent &&
+    (!next || next.indent <= prev.indent);
+  return { removeEnd, filler: emptied ? [`${leadingWs(lines[first.start])}pass`] : [] };
+}
+
+/** A position inside a multi-line statement moves to its end. `pos` counts lines before the insert point. */
+function afterWholeStatement(stmts: StatementLine[], pos: number): number {
+  const inside = stmts.find((s) => s.start < pos && pos <= s.end);
+  return inside ? inside.end + 1 : pos;
+}
+
+/** Indent that keeps the script valid for a statement placed after line `pos`, closest to the one asked for. */
+function resolveTargetIndent(
+  stmts: StatementLine[],
+  pos: number,
+  moved: { indent: number; kind: StatementKind; inOther: boolean },
+): number {
+  let prevIdx = stmts.length - 1;
+  while (prevIdx >= 0 && stmts[prevIdx].start >= pos) prevIdx -= 1;
+  const prev = prevIdx >= 0 ? stmts[prevIdx] : null;
+  const next: StatementLine | undefined = stmts[prevIdx + 1];
+
+  if (moved.kind === "label") {
+    // A label may split a label body, but not an if/menu/python block.
+    if (next && next.indent > moved.indent && (isElseBranch(next) || (next.parent && next.parent.kind !== "label"))) {
+      throw new Error("라벨은 if·선택지 같은 블록 안에 넣을 수 없습니다. 블록 밖의 줄을 선택하세요.");
+    }
+    return moved.indent;
+  }
+
+  const isLegal = (parent: StatementLine | null) => {
+    if (moved.inOther) return parent !== null && (parent.kind === "other" || parent.inOther);
+    if (parent && (parent.kind === "other" || parent.inOther)) return false;
+    return (parent?.kind === "menu") === (moved.kind === "choice");
+  };
+  const candidates: number[] = [];
+  if (!prev) {
+    if (isLegal(null)) candidates.push(0);
+  } else {
+    const hasBody = next !== undefined && next.indent > prev.indent;
+    if (prev.kind !== "none" && isLegal(prev)) candidates.push(hasBody ? next.indent : prev.indent + 4);
+    if (prev.kind === "none" || (prev.kind === "label" && !hasBody)) {
+      const floor = Math.min(prev.indent, next ? next.indent + (isElseBranch(next) ? 1 : 0) : 0);
+      for (let s: StatementLine | null = prev; s && s.indent >= floor; s = s.parent) {
+        if (isLegal(s.parent)) candidates.push(s.indent);
+      }
+    }
+  }
+  if (candidates.length === 0) {
+    throw new Error("이 위치에는 넣을 수 없습니다. 메뉴의 선택지 사이나 python·screen·애니메이션 블록 안이 아닌 줄을 선택하세요.");
+  }
+  if (candidates.includes(moved.indent)) return moved.indent;
+  const lower = candidates.filter((c) => c < moved.indent);
+  return lower.length > 0 ? Math.max(...lower) : Math.min(...candidates);
+}
+
+function shiftIndent(line: string, delta: number): string {
+  if (delta === 0 || !line.trim()) return line;
+  return " ".repeat(Math.max(0, leadingSpaces(line) + delta)) + line.trimStart();
+}
+
+/** End (0-based) of the row the block list shows at or after line `from`: menus and python/screen blocks are one row. */
+function nextRowEnd(lines: string[], stmts: StatementLine[], from: number): number | null {
+  let row = from;
+  while (row < lines.length && !lines[row].trim()) row += 1;
+  if (row >= lines.length) return null;
+  const idx = stmts.findIndex((s) => s.start === row);
+  if (idx < 0) return row;
+  const s = stmts[idx];
+  const grouped = s.kind === "menu" || (s.kind === "other" && /^(python|init|screen|transform|style)\b/.test(s.code));
+  return grouped ? statementBlockEnd(stmts, idx) : row;
+}
+
+/** Null when the move changes nothing. `movedStart` is the 1-based line where the block ends up. */
+function planMove(
+  lines: string[],
+  srcStart: number,
+  srcEnd: number,
+  targetAfterLine: number,
+): { lines: string[]; movedStart: number } | null {
+  if (srcStart < 1 || srcEnd < srcStart || srcEnd > lines.length) {
+    throw new Error(`Invalid move source range ${srcStart}..=${srcEnd}`);
+  }
+  let target = Math.min(Math.max(0, targetAfterLine), lines.length);
+  if (target >= srcStart - 1 && target <= srcEnd) return null;
+  const stmts = scanStatements(lines);
+  const start = srcStart - 1;
+  const removeEnd = expandToBlock(stmts, start, srcEnd - 1);
+  if (target >= srcStart && target <= removeEnd + 1) {
+    // One row down from a header is its own body: carry the whole block past the next row instead.
+    const after = nextRowEnd(lines, stmts, removeEnd + 1);
+    if (after === null || target - 1 !== nextRowEnd(lines, stmts, srcEnd)) return null;
+    target = after + 1;
+  }
+  const moved = stmts.filter((s) => s.start >= start && s.start <= removeEnd);
+  const rest = stmts.filter((s) => !moved.includes(s));
+  if (moved.length > 0) target = afterWholeStatement(rest, target);
+  const block = lines.slice(start, removeEnd + 1);
+  let shifted = block;
+  let filler: string[] = [];
+  // Passing only comments or blank lines leaves the structure as it is.
+  const crossed = rest.some((s) => (target <= s.start && s.start < start) || (removeEnd < s.start && s.start < target));
+  if (moved.length > 0 && crossed) {
+    ({ filler } = planRemoval(lines, stmts, start, srcEnd - 1));
+    if (isElseBranch(moved[0])) throw new Error("elif/else는 짝이 되는 if와 떨어질 수 없어 따로 옮길 수 없습니다.");
+    const delta = resolveTargetIndent(rest, target, moved[0]) - moved[0].indent;
+    shifted = block.map((line) => shiftIndent(line, delta));
+  }
+  const kept = [...lines.slice(0, start), ...filler, ...lines.slice(removeEnd + 1)];
+  const insertPos = target > removeEnd ? target - block.length + filler.length : target;
+  kept.splice(insertPos, 0, ...shifted);
+  return { lines: kept, movedStart: insertPos + 1 };
+}
+
+/** 1-based line where a moved block starts afterwards; the caret should follow it there. */
+export function moveResultLine(source: string, srcStart: number, srcEnd: number, targetAfterLine: number): number {
+  return planMove(splitLinesPreserve(source).lines, srcStart, srcEnd, targetAfterLine)?.movedStart ?? srcStart;
+}
+
 export function applyEditPatch(source: string, patch: BlockEditPatch): string {
   const { lines, newline, endsWithNewline } = splitLinesPreserve(source);
   if (patch.op === "replace" || patch.op === "replace_kind") {
@@ -1088,9 +1504,18 @@ export function applyEditPatch(source: string, patch: BlockEditPatch): string {
     return joinLines(lines, newline, endsWithNewline);
   }
   if (patch.op === "insert_after" || patch.op === "insert_kind_after") {
-    const text = patch.op === "insert_after" ? patch.text : formatBlock(patch.kind, patch.indent);
+    let pos = Math.min(Math.max(0, patch.after_line), lines.length);
+    let text: string;
+    if (patch.op === "insert_after") {
+      text = patch.text;
+    } else {
+      assertValidKind(patch.kind);
+      const stmts = scanStatements(lines);
+      pos = afterWholeStatement(stmts, pos);
+      const moved = { indent: patch.indent, kind: patch.kind.type === "label" ? "label" : "none", inOther: false } as const;
+      text = formatBlock(patch.kind, resolveTargetIndent(stmts, pos, moved));
+    }
     const add = splitPatchLines(text);
-    const pos = Math.min(Math.max(0, patch.after_line), lines.length);
     lines.splice(pos, 0, ...add);
     return joinLines(lines, newline, endsWithNewline || lines.length > 0);
   }
@@ -1098,22 +1523,12 @@ export function applyEditPatch(source: string, patch: BlockEditPatch): string {
     if (patch.start_line < 1 || patch.end_line < patch.start_line || patch.end_line > lines.length) {
       throw new Error(`Invalid delete range ${patch.start_line}..=${patch.end_line} for file with ${lines.length} lines`);
     }
-    lines.splice(patch.start_line - 1, patch.end_line - patch.start_line + 1);
+    const { removeEnd, filler } = planRemoval(lines, scanStatements(lines), patch.start_line - 1, patch.end_line - 1);
+    lines.splice(patch.start_line - 1, removeEnd - patch.start_line + 2, ...filler);
     return joinLines(lines, newline, endsWithNewline);
   }
-  if (patch.src_start < 1 || patch.src_end < patch.src_start || patch.src_end > lines.length) {
-    throw new Error(`Invalid move source range ${patch.src_start}..=${patch.src_end}`);
-  }
-  if (patch.target_after_line >= patch.src_start && patch.target_after_line < patch.src_end) {
-    return source;
-  }
-  const removed = lines.splice(patch.src_start - 1, patch.src_end - patch.src_start + 1);
-  const insertPos = Math.min(
-    Math.max(0, patch.target_after_line >= patch.src_end ? patch.target_after_line - removed.length : patch.target_after_line),
-    lines.length,
-  );
-  lines.splice(insertPos, 0, ...removed);
-  return joinLines(lines, newline, endsWithNewline);
+  const plan = planMove(lines, patch.src_start, patch.src_end, patch.target_after_line);
+  return plan ? joinLines(plan.lines, newline, endsWithNewline) : source;
 }
 
 export function resolveImageAsset(images: ImageAsset[], spec: string): ImageAsset | null {
@@ -1130,11 +1545,14 @@ export function resolveImageAsset(images: ImageAsset[], spec: string): ImageAsse
   if (exact) return exact;
   const tokens = norm.split(/\s+/);
   const tag = tokens[0];
+  // gui/ files only count when a script names them: "gui/button/idle.png" is not the image `idle`.
+  const named = images.filter((i) => i.tag === tag && (!i.is_gui || i.explicit_def));
+  const hasAttrs = (i: ImageAsset) => tokens.slice(1).every((t) => i.attrs.includes(t));
   return (
-    images.find((i) => !i.is_gui && i.tag === tag && tokens.slice(1).every((t) => i.attrs.includes(t))) ??
-    images.find((i) => i.tag === tag && tokens.slice(1).every((t) => i.attrs.includes(t))) ??
-    images.find((i) => !i.is_gui && i.tag === tag) ??
-    images.find((i) => i.tag === tag) ??
+    named.find((i) => !i.is_gui && hasAttrs(i)) ??
+    named.find(hasAttrs) ??
+    named.find((i) => !i.is_gui) ??
+    named[0] ??
     null
   );
 }
@@ -1340,6 +1758,18 @@ function normalizeFlowTarget(raw: string): string | null {
   return cleaned || null;
 }
 
+/** Every jump/call target in a choice body, nested if/menu blocks included. */
+function collectBranchTargets(bodyLines: string[]): string[] {
+  const out: string[] = [];
+  for (const line of bodyLines) {
+    const code = stripInlineComment(line.trim()).trim();
+    const raw = code.startsWith("jump ") ? code.slice(5) : code.startsWith("call ") ? extractCallTarget(code.slice(5)) : null;
+    const target = raw ? normalizeFlowTarget(raw) : null;
+    if (target && !out.includes(target)) out.push(target);
+  }
+  return out;
+}
+
 function cleanFlowPreviewText(raw: string, maxChars = 240): string {
   const normalized = raw.replace(/\{[^}]*\}/g, "").replace(/\s+/g, " ").trim();
   const chars = Array.from(normalized);
@@ -1422,13 +1852,9 @@ export function buildFlowGraphFromFiles(files: Record<string, string>): FlowGrap
       } else if (k.type === "menu" && currentIdx !== null) {
         nodes[currentIdx].has_menu = true;
         for (const ch of k.choices) {
-          const callT = ch.call_target ? normalizeFlowTarget(ch.call_target) : null;
-          if (callT) {
-            pending.push({ src: nodes[currentIdx].id, target: callT, kind: "menu", label: ch.text, file: relPath, line: ch.start_line });
-          }
-          const jumpT = ch.jump_target ? normalizeFlowTarget(ch.jump_target) : null;
-          if (jumpT) {
-            pending.push({ src: nodes[currentIdx].id, target: jumpT, kind: "menu", label: ch.text, file: relPath, line: ch.start_line });
+          const bodyLines = b.raw_text.split("\n").slice(ch.start_line - b.start_line + 1, ch.end_line - b.start_line + 1);
+          for (const target of collectBranchTargets(bodyLines)) {
+            pending.push({ src: nodes[currentIdx].id, target, kind: "menu", label: ch.text, file: relPath, line: ch.start_line });
           }
         }
       }

@@ -5,6 +5,11 @@ export type TranslationTemplateId = "strings" | "dialogue" | "empty";
 
 const FORBIDDEN_WINDOWS_CHARS = /[<>:"|?*\x00-\x1f]/;
 
+/** Windows device names (CON, NUL, COM1, ...) are reserved regardless of case or extension. */
+export function isWindowsReservedName(segment: string): boolean {
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(segment.split(".")[0].trim());
+}
+
 export function sanitizeScriptRelPath(raw: string): { ok: true; relPath: string } | { ok: false; error: string } {
   const normalized = raw.trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/^\.\//, "");
   if (!normalized) return { ok: false, error: "파일 이름을 입력하세요." };
@@ -23,6 +28,9 @@ export function sanitizeScriptRelPath(raw: string): { ok: true; relPath: string 
     const stripped = seg.replace(/[ .]+$/, "");
     if (!stripped) {
       return { ok: false, error: "올바르지 않은 경로 세그먼트입니다." };
+    }
+    if (isWindowsReservedName(stripped)) {
+      return { ok: false, error: `Windows 예약 이름은 사용할 수 없습니다: ${stripped}` };
     }
     cleanParts.push(stripped);
   }
@@ -49,13 +57,31 @@ export function buildTranslationRelPath(
 
 function stemToLabel(relPath: string): string {
   const base = relPath.split("/").pop()?.replace(/\.rpy$/i, "") ?? "scene";
-  const slug = base.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
-  if (!slug || /^\d/.test(slug)) return `scene_${slug || "new"}`;
+  // Ren'Py names allow Unicode letters, so Korean file names keep distinct labels.
+  const slug = base
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}_]+/gu, "_")
+    .replace(/[\u{10000}-\u{10ffff}]/gu, "_")
+    .replace(/^_+|_+$/g, "");
+  if (!slug || /^\P{L}/u.test(slug)) return `scene_${slug || "new"}`;
   return slug;
 }
 
-export function buildScriptTemplate(relPath: string, template: ScriptTemplateId): string {
-  const lbl = stemToLabel(relPath);
+function uniqueLabel(base: string, existing: Iterable<string>): string {
+  const taken = new Set(existing);
+  let label = base;
+  for (let i = 2; taken.has(label); i += 1) label = `${base}_${i}`;
+  return label;
+}
+
+/** `existingLabels`: labels already defined in the project; the new label never repeats one of them. */
+export function buildScriptTemplate(
+  relPath: string,
+  template: ScriptTemplateId,
+  existingLabels: Iterable<string> = [],
+): string {
+  const lbl = uniqueLabel(stemToLabel(relPath), existingLabels);
   if (template === "empty") {
     return `# ${relPath}\n`;
   }
@@ -65,46 +91,77 @@ export function buildScriptTemplate(relPath: string, template: ScriptTemplateId)
   return `# ${relPath}\n\nlabel ${lbl}:\n    scene black with fade\n    "새 장면 대사를 입력하세요."\n    return\n`;
 }
 
-function escapePyString(str: string): string {
-  return str.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+function unescapeStringLiteral(inner: string): string {
+  const simple: Record<string, string> = { n: "\n", r: "\r", t: "\t", '"': '"', "'": "'", "\\": "\\" };
+  return inner.replace(/\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([\s\S]))/g, (all, x, u, ch) => {
+    if (x ?? u) return String.fromCharCode(parseInt(x ?? u, 16));
+    return simple[ch] ?? all;
+  });
 }
 
+function escapeStringLiteral(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\t/g, "\\t");
+}
+
+/** Source strings already translated in a `translate <lang> strings:` file. */
+export function extractOldStrings(translationContent: string): string[] {
+  const re = /^[ \t]*old[ \t]+(["'])((?:\\.|(?!\1).)*)\1/gm;
+  return Array.from(translationContent.matchAll(re), (m) => unescapeStringLiteral(m[2]));
+}
+
+/**
+ * `existingOldStrings`: strings already translated for this language (see extractOldStrings).
+ * Ren'Py refuses to start when one is translated twice, so they are left out.
+ */
 export function buildTranslationTemplate(
   lang: string,
   sourceFile: string,
   sourceContent: string,
   mode: TranslationTemplateId,
+  existingOldStrings: Iterable<string> = [],
 ): string {
   const cleanLang = lang.trim().toLowerCase() || "korean";
   const header = `# Translation file (${cleanLang}) for ${sourceFile}\n`;
-  if (mode === "empty") {
-    return `${header}\ntranslate ${cleanLang} strings:\n\n    # old "..."\n    # new "..."\n`;
-  }
+  // A translate block with no entries is a syntax error, so the examples are fully commented out.
+  const stringsExample = `${header}\n# translate ${cleanLang} strings:\n#\n#     old "Hello"\n#     new "안녕하세요"\n`;
+  if (mode === "empty") return stringsExample;
   if (mode === "strings") {
     const found: string[] = [];
-    const seen = new Set<string>();
+    const seen = new Set<string>(existingOldStrings);
     const re = /_\(\s*(["'])((?:\\.|(?!\1).)*)\1\s*\)/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(sourceContent)) !== null) {
-      const val = m[2];
-      if (!seen.has(val)) {
+      const val = unescapeStringLiteral(m[2]);
+      if (val && !seen.has(val)) {
         seen.add(val);
         found.push(val);
       }
     }
-    if (found.length === 0) {
-      return `${header}\ntranslate ${cleanLang} strings:\n\n    old "Hello"\n    new "안녕하세요"\n`;
-    }
+    if (found.length === 0) return stringsExample;
     const entries = found
       .slice(0, 80)
-      .map((s) => `    old "${escapePyString(s)}"\n    new "${escapePyString(s)}"`)
+      .map((s) => `    old "${escapeStringLiteral(s)}"\n    new "${escapeStringLiteral(s)}"`)
       .join("\n\n");
     return `${header}\ntranslate ${cleanLang} strings:\n\n${entries}\n`;
   }
-  // dialogue skeleton
-  const lblMatch = sourceContent.match(/^label\s+([A-Za-z_][A-Za-z0-9_]*)\s*:/m);
-  const lbl = lblMatch ? lblMatch[1] : stemToLabel(sourceFile);
-  return `${header}\ntranslate ${cleanLang} ${lbl}_01:\n\n    # "원본 대사를 여기에 참고용으로 작성"\n    "번역된 대사를 입력하세요."\n`;
+  // Dialogue block ids contain a hash of each line, so only Ren'Py itself can generate them.
+  return [
+    header,
+    "# 대사 번역 블록의 ID는 Ren'Py가 대사마다 계산하므로 직접 만들 수 없습니다.",
+    `# Ren'Py 런처에서 프로젝트를 선택하고 '번역 생성(Generate Translations)'에 ${cleanLang}을(를) 입력하면`,
+    `# game/tl/${cleanLang}/ 폴더에 원문이 포함된 번역 블록이 만들어집니다.`,
+    "#",
+    "# 생성되는 블록의 예:",
+    `# translate ${cleanLang} <라벨>_<해시>:`,
+    '#     # "원본 대사"',
+    '#     "번역된 대사"',
+    "",
+  ].join("\n");
 }
 
 export const ACCENT_SWATCHES = [
@@ -159,6 +216,9 @@ export function validateFolderName(name: string): string | null {
   if (/[\\/:*?"<>|]/.test(trimmed)) {
     return "폴더 이름에 \\ / : * ? \" < > | 문자를 사용할 수 없습니다.";
   }
+  if (isWindowsReservedName(trimmed)) {
+    return `Windows 예약 이름은 폴더 이름으로 사용할 수 없습니다: ${trimmed}`;
+  }
   return null;
 }
 
@@ -209,6 +269,11 @@ function escapeRenpyStr(s: string): string {
   return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\r/g, "").replace(/\n/g, "\\n");
 }
 
+/** Escapes user text shown inside dialogue, where `[` starts interpolation and `{` a text tag. */
+function escapeRenpyDialogue(s: string): string {
+  return escapeRenpyStr(s).replace(/\[/g, "[[").replace(/\{/g, "{{");
+}
+
 function stripCommentOutsideQuotes(s: string): string {
   let quote: string | null = null;
   let escaped = false;
@@ -248,13 +313,65 @@ function unescapePyLinear(inner: string): string {
   return out;
 }
 
-function matchDefineRhs(trimmed: string, key: string): string | null {
-  if (!trimmed.startsWith("define ")) return null;
-  const afterDefine = trimmed.slice(7).trimStart();
-  if (!afterDefine.startsWith(key)) return null;
-  const afterKey = afterDefine.slice(key.length).trimStart();
-  if (!afterKey.startsWith("=")) return null;
-  return afterKey.slice(1).trim();
+/**
+ * Follows quotes and brackets from `from` to the end of the logical statement. `codeEnd` excludes a
+ * trailing comment and spaces; `stmtEnd` is the offset of the newline that ends it.
+ */
+function logicalStatementEnd(text: string, from: number): { codeEnd: number; stmtEnd: number } {
+  const trimmedEnd = (end: number) => from + text.slice(from, end).trimEnd().length;
+  const lineEnd = (at: number) => {
+    const n = text.indexOf("\n", at);
+    return n < 0 ? text.length : n;
+  };
+  let quote: string | null = null;
+  let depth = 0;
+  let i = from;
+  while (i < text.length) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\") i += 2;
+      else if (text.startsWith(quote, i)) {
+        i += quote.length;
+        quote = null;
+      } else i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = text.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+      i += quote.length;
+      continue;
+    }
+    if ("([{".includes(ch)) depth += 1;
+    else if (")]}".includes(ch)) depth = Math.max(0, depth - 1);
+    else if (ch === "\\" && text.startsWith("\r\n", i + 1)) i += 2;
+    else if (ch === "\\" && text[i + 1] === "\n") i += 1;
+    else if (ch === "#") {
+      if (depth === 0) return { codeEnd: trimmedEnd(i), stmtEnd: lineEnd(i) };
+      i = lineEnd(i);
+      continue;
+    } else if (ch === "\n" && depth === 0) return { codeEnd: trimmedEnd(i), stmtEnd: i };
+    i += 1;
+  }
+  if (!quote && depth === 0) return { codeEnd: trimmedEnd(text.length), stmtEnd: text.length };
+  // Unterminated string or bracket: treat only this line as the statement.
+  const end = lineEnd(from);
+  return { codeEnd: from + stripCommentOutsideQuotes(text.slice(from, end)).length, stmtEnd: end };
+}
+
+/** Value range of the define in effect: a later definition of the same key overrides earlier ones. */
+function findDefine(text: string, key: string): { start: number; end: number } | null {
+  const head = new RegExp(`[ \\t\\ufeff]*define[ \\t]+${key.replace(/\./g, "\\.")}[ \\t]*=[ \\t]*`, "y");
+  let found: { start: number; end: number } | null = null;
+  let pos = 0;
+  while (pos < text.length) {
+    head.lastIndex = pos;
+    const isDefine = head.test(text);
+    const start = isDefine ? head.lastIndex : pos;
+    const { codeEnd, stmtEnd } = logicalStatementEnd(text, start);
+    if (isDefine) found = { start, end: codeEnd };
+    pos = stmtEnd + 1;
+  }
+  return found;
 }
 
 function escapeTripleStr(s: string): string {
@@ -264,6 +381,9 @@ function escapeTripleStr(s: string): string {
 
 function unquotePy(raw: string): string {
   let s = raw.trim();
+  // `_p` ignores the blank edges its template puts around the paragraphs.
+  const paragraphs = s.match(/^_p\((.*)\)$/s);
+  if (paragraphs) return unquotePy(paragraphs[1]).trim();
   const wrap = s.match(/^_\((.*)\)$/s);
   if (wrap) s = wrap[1].trim();
   if (s.startsWith('"""') && s.endsWith('"""') && s.length >= 6) {
@@ -280,61 +400,28 @@ function unquotePy(raw: string): string {
   return s;
 }
 
-function extractDefine(text: string, key: string): string | null {
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i].replace(/\r$/, "").trim();
-    if (trimmed.startsWith("#")) continue;
-    const rawRhs = matchDefineRhs(trimmed, key);
-    if (rawRhs !== null) {
-      const cleanRhs = stripCommentOutsideQuotes(rawRhs).trim();
-      const marker = cleanRhs.includes('"""') ? '"""' : cleanRhs.includes("'''") ? "'''" : null;
-      if (marker && cleanRhs.split(marker).length < 3) {
-        let buf = rawRhs;
-        while (i + 1 < lines.length) {
-          i += 1;
-          const nextLine = lines[i].replace(/\r$/, "");
-          buf += `\n${nextLine}`;
-          if (nextLine.includes(marker)) break;
-        }
-        return buf;
-      }
-      return cleanRhs;
-    }
-  }
-  return null;
+/** Code of the `define` in effect, without its trailing comment. */
+export function extractDefine(text: string, key: string): string | null {
+  const found = findDefine(text, key);
+  return found && text.slice(found.start, found.end).replace(/\r\n/g, "\n");
 }
 
 function upsertDefine(text: string, key: string, rhs: string): string {
   const nl = text.includes("\r\n") ? "\r\n" : "\n";
-  const rawLines = text.split("\n");
-  const out: string[] = [];
-  let replaced = false;
-  for (let i = 0; i < rawLines.length; i += 1) {
-    const line = rawLines[i].replace(/\r$/, "");
-    const trimmed = line.trim();
-    const rawOldRhs = !replaced && !trimmed.startsWith("#") ? matchDefineRhs(trimmed, key) : null;
-    if (rawOldRhs !== null) {
-      const cleanOldRhs = stripCommentOutsideQuotes(rawOldRhs).trim();
-      const indent = line.slice(0, line.length - line.trimStart().length);
-      out.push(`${indent}define ${key} = ${rhs}`);
-      replaced = true;
-      const marker = cleanOldRhs.includes('"""') ? '"""' : cleanOldRhs.includes("'''") ? "'''" : null;
-      if (marker && cleanOldRhs.split(marker).length < 3) {
-        while (i + 1 < rawLines.length) {
-          i += 1;
-          if (rawLines[i].includes(marker)) break;
-        }
-      }
-    } else {
-      out.push(line);
-    }
-  }
-  if (!replaced) {
-    if (out.length > 0 && out[out.length - 1].trim() !== "") out.push("");
-    out.push(`define ${key} = ${rhs}`);
-  }
-  return out.join(nl);
+  const value = rhs.replace(/\r?\n/g, nl);
+  const found = findDefine(text, key);
+  // Only the value is replaced: indentation, trailing comment and line endings stay.
+  if (found) return text.slice(0, found.start) + value + text.slice(found.end);
+  const lastLine = text.slice(text.lastIndexOf("\n") + 1);
+  let out = text;
+  if (lastLine.trim()) out += nl;
+  if (out) out += nl;
+  return `${out}define ${key} = ${value}`;
+}
+
+/** Sets each `define` in effect (or appends it), the same way the desktop app patches gui.rpy. */
+export function patchRpyDefines(content: string, defines: { key: string; rhs: string }[]): string {
+  return defines.reduce((text, d) => upsertDefine(text, d.key.trim(), d.rhs.trim()), content);
 }
 
 const ARCHIVE_START = "    # --- Ren'Py Studio Archive Rules ---";
@@ -413,31 +500,11 @@ export function parseOptionsAndGui(
   };
 }
 
-export function patchOptionsAndGui(
-  optionsText: string,
-  guiText: string,
-  cfg: ProjectBuildConfig,
-): { optionsText: string; guiText: string } {
-  const err = validateBuildName(cfg.build_name);
-  if (err) throw new Error(err);
-
-  let nextOpt = optionsText || "## Ren'Py Studio로 생성된 options.rpy\n\n";
-  nextOpt = upsertDefine(nextOpt, "config.name", `_("${escapeRenpyStr(cfg.game_title.trim())}")`);
-  nextOpt = upsertDefine(nextOpt, "build.name", `"${cfg.build_name.trim()}"`);
-  nextOpt = upsertDefine(nextOpt, "config.version", `"${escapeRenpyStr(cfg.version.trim())}"`);
-  nextOpt = upsertDefine(nextOpt, "build.version", `"${escapeRenpyStr(cfg.version.trim())}"`);
-  if (cfg.save_directory.trim()) {
-    nextOpt = upsertDefine(nextOpt, "config.save_directory", `"${escapeRenpyStr(cfg.save_directory.trim())}"`);
-  }
-  nextOpt = upsertDefine(nextOpt, "gui.about", `_("""${escapeTripleStr(cfg.about_text.trim())}""")`);
-  nextOpt = upsertDefine(nextOpt, "config.has_sound", cfg.has_sound ? "True" : "False");
-  nextOpt = upsertDefine(nextOpt, "config.has_music", cfg.has_music ? "True" : "False");
-  nextOpt = upsertDefine(nextOpt, "config.has_voice", cfg.has_voice ? "True" : "False");
-
-  const nl = nextOpt.includes("\r\n") ? "\r\n" : "\n";
+function upsertArchiveRules(optionsText: string, cfg: ProjectBuildConfig): string {
+  const nl = optionsText.includes("\r\n") ? "\r\n" : "\n";
   const cleaned: string[] = [];
   let skip = false;
-  for (const raw of nextOpt.split("\n")) {
+  for (const raw of optionsText.split("\n")) {
     const line = raw.replace(/\r$/, "");
     if (line.trim() === ARCHIVE_START.trim()) {
       skip = true;
@@ -479,7 +546,51 @@ export function patchOptionsAndGui(
       cleaned.push("", "init python:", ...block);
     }
   }
-  nextOpt = cleaned.join(nl);
+  return cleaned.join(nl);
+}
+
+export function patchOptionsAndGui(
+  optionsText: string,
+  guiText: string,
+  cfg: ProjectBuildConfig,
+): { optionsText: string; guiText: string } {
+  const err = validateBuildName(cfg.build_name);
+  if (err) throw new Error(err);
+
+  let nextOpt = optionsText || "## Ren'Py Studio로 생성된 options.rpy\n\n";
+  // Unchanged fields keep their original code; missing ones are filled in.
+  const current = parseOptionsAndGui(optionsText, guiText, "", true);
+  const set = (key: string, changed: boolean, rhs: string) => {
+    if (changed || !findDefine(nextOpt, key)) nextOpt = upsertDefine(nextOpt, key, rhs);
+  };
+  const quoted = (v: string) => `"${escapeRenpyStr(v.trim())}"`;
+  const differs = (a: string, b: string) => a.replace(/\r\n/g, "\n").trim() !== b.replace(/\r\n/g, "\n").trim();
+
+  set("config.name", differs(cfg.game_title, current.game_title), `_(${quoted(cfg.game_title)})`);
+  set("build.name", differs(cfg.build_name, current.build_name), quoted(cfg.build_name));
+  const versionChanged = differs(cfg.version, current.version);
+  set("config.version", versionChanged, quoted(cfg.version));
+  set("build.version", versionChanged, quoted(cfg.version));
+  if (cfg.save_directory.trim()) {
+    set("config.save_directory", differs(cfg.save_directory, current.save_directory), quoted(cfg.save_directory));
+  }
+  const about = escapeTripleStr(cfg.about_text.trim());
+  const aboutIsParagraphs = extractDefine(optionsText, "gui.about")?.startsWith("_p(") ?? false;
+  set(
+    "gui.about",
+    differs(cfg.about_text, current.about_text),
+    aboutIsParagraphs ? `_p("""\n${about}\n""")` : `_("""${about}""")`,
+  );
+  set("config.has_sound", cfg.has_sound !== current.has_sound, cfg.has_sound ? "True" : "False");
+  set("config.has_music", cfg.has_music !== current.has_music, cfg.has_music ? "True" : "False");
+  set("config.has_voice", cfg.has_voice !== current.has_voice, cfg.has_voice ? "True" : "False");
+  if (
+    cfg.archive_images !== current.archive_images ||
+    cfg.archive_audio !== current.archive_audio ||
+    cfg.archive_scripts !== current.archive_scripts
+  ) {
+    nextOpt = upsertArchiveRules(nextOpt, cfg);
+  }
 
   let nextGui = guiText;
   if (nextGui && cfg.resolution_width >= 320 && cfg.resolution_height >= 240) {
@@ -493,6 +604,7 @@ export function patchOptionsAndGui(
 
 export function generateBrowserStarterFiles(opts: NewProjectOptions): Record<string, string> {
   const title = escapeRenpyStr(opts.game_title.trim() || "My Game");
+  const spokenTitle = escapeRenpyDialogue(opts.game_title.trim() || "My Game");
   const ver = escapeRenpyStr(opts.version.trim() || "1.0");
   const buildName = opts.build_name.trim() || slugifyBuildName(opts.game_title);
   const accent = /^#[0-9a-fA-F]{6}$/.test(opts.accent_color) ? opts.accent_color : "#3b82f6";
@@ -568,10 +680,10 @@ export function generateBrowserStarterFiles(opts: NewProjectOptions): Record<str
   } else {
     files["script.rpy"] =
       opts.language === "korean"
-        ? `# ${title}\ndefine p = Character("나", color="${accent}")\ndefine a = Character("아린", color="#ffd166")\n\nlabel start:\n    "여기는 ${title}의 첫 번째 장면입니다."\n    a "반가워! 왼쪽 탐색기에서 이미지나 오디오를 추가해 장면을 꾸며 봐."\n\n    menu:\n        "이야기를 바로 시작한다":\n            jump route_a\n        "먼저 설정을 둘러본다":\n            jump route_b\n\nlabel route_a:\n    p "좋아, 첫 번째 분기로 이동했어."\n    a "플로우차트 탭에서 분기 구조를 한눈에 확인할 수 있어."\n    return\n\nlabel route_b:\n    p "상단 메뉴에서 프로젝트 설정과 내보내기 옵션을 열 수 있어."\n    a "준비되면 언제든 게임을 실행해 봐!"\n    return\n`
+        ? `# ${title}\ndefine p = Character("나", color="${accent}")\ndefine a = Character("아린", color="#ffd166")\n\nlabel start:\n    "여기는 ${spokenTitle}의 첫 번째 장면입니다."\n    a "반가워! 왼쪽 탐색기에서 이미지나 오디오를 추가해 장면을 꾸며 봐."\n\n    menu:\n        "이야기를 바로 시작한다":\n            jump route_a\n        "먼저 설정을 둘러본다":\n            jump route_b\n\nlabel route_a:\n    p "좋아, 첫 번째 분기로 이동했어."\n    a "플로우차트 탭에서 분기 구조를 한눈에 확인할 수 있어."\n    return\n\nlabel route_b:\n    p "상단 메뉴에서 프로젝트 설정과 내보내기 옵션을 열 수 있어."\n    a "준비되면 언제든 게임을 실행해 봐!"\n    return\n`
         : opts.language === "japanese"
-          ? `# ${title}\ndefine p = Character("自分", color="${accent}")\ndefine a = Character("アリン", color="#ffd166")\n\nlabel start:\n    "ここは ${title} の最初のシーンです。"\n    a "こんにちは！左のエクスプローラーから素材を追加してみよう。"\n\n    menu:\n        "物語を始める":\n            jump route_a\n        "設定を見る":\n            jump route_b\n\nlabel route_a:\n    p "最初のルートに進んだ。"\n    return\n\nlabel route_b:\n    p "上部メニューからプロジェクト設定を開ける。"\n    return\n`
-          : `# ${title}\ndefine p = Character("Me", color="${accent}")\ndefine a = Character("Arin", color="#ffd166")\n\nlabel start:\n    "Welcome to the first scene of ${title}."\n    a "Hello! Add images and audio from the Explorer to bring your story to life."\n\n    menu:\n        "Jump straight into the story":\n            jump route_a\n        "Explore project settings first":\n            jump route_b\n\nlabel route_a:\n    p "Great, we took the first branch."\n    return\n\nlabel route_b:\n    p "Open Project Settings or Export anytime from the File menu."\n    return\n`;
+          ? `# ${title}\ndefine p = Character("自分", color="${accent}")\ndefine a = Character("アリン", color="#ffd166")\n\nlabel start:\n    "ここは ${spokenTitle} の最初のシーンです。"\n    a "こんにちは！左のエクスプローラーから素材を追加してみよう。"\n\n    menu:\n        "物語を始める":\n            jump route_a\n        "設定を見る":\n            jump route_b\n\nlabel route_a:\n    p "最初のルートに進んだ。"\n    return\n\nlabel route_b:\n    p "上部メニューからプロジェクト設定を開ける。"\n    return\n`
+          : `# ${title}\ndefine p = Character("Me", color="${accent}")\ndefine a = Character("Arin", color="#ffd166")\n\nlabel start:\n    "Welcome to the first scene of ${spokenTitle}."\n    a "Hello! Add images and audio from the Explorer to bring your story to life."\n\n    menu:\n        "Jump straight into the story":\n            jump route_a\n        "Explore project settings first":\n            jump route_b\n\nlabel route_a:\n    p "Great, we took the first branch."\n    return\n\nlabel route_b:\n    p "Open Project Settings or Export anytime from the File menu."\n    return\n`;
   }
 
   return files;

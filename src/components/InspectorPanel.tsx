@@ -1,6 +1,7 @@
 import { useDraftGuard } from "./useDraftGuard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
+import { blockKindError } from "../lib/blockInsert";
 import { listCandidateImageTags } from "../lib/characterProfile";
 import type { BlockKind, MenuChoice } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
@@ -10,6 +11,11 @@ import { SectionCard } from "./ui/SectionCard";
 
 const TRANSITIONS = ["", "dissolve", "fade", "vpunch", "hpunch", "Pixellate(1.0, 5)"];
 const POSITIONS = ["", "left", "center", "right", "truecenter"];
+
+/** 목록에 없는 현재 값도 그대로 보이게 하는 option */
+function UnlistedOption({ value, listed }: { value: string | null; listed: string[] }) {
+  return value && !listed.includes(value) ? <option value={value}>{value}</option> : null;
+}
 
 export function InspectorPanel() {
   const {
@@ -168,6 +174,14 @@ export function InspectorPanel() {
 
   const k = block.kind;
 
+  const nameError =
+    editing !== "form" || !targetDraft.trim() ? null
+    : k.type === "label" ? blockKindError({ type: "label", name: targetDraft })
+    : k.type === "jump" || k.type === "call" ? blockKindError({ type: k.type, target: targetDraft })
+    : null;
+  const choiceError = (ch: MenuChoice) =>
+    editing === "form" && ch.jump_target?.trim() ? blockKindError({ type: "jump", target: ch.jump_target }) : null;
+
   const commitStructured = () => {
     if (k.type === "dialogue") {
       return commitKind({
@@ -227,13 +241,24 @@ export function InspectorPanel() {
         setError("대상 이름을 입력하세요.");
         return;
       }
+      const invalid = k.type === "menu" ? blockKindError({ ...k, choices: menuChoices }) : nameError;
+      if (invalid) {
+        guard.finish(false);
+        setError(invalid);
+        return;
+      }
     }
     setBusy(true);
     const ok = await (editing === "raw" ? commitRaw() : commitStructured());
     setBusy(false);
     if (!ok) {
       guard.finish(false);
-      setError("적용하지 못했습니다. 입력 내용과 실행 콘솔을 확인하세요.");
+      const status = useEditorStore.getState().statusMessage ?? "";
+      setError(
+        status.startsWith("수정 실패: ")
+          ? `적용하지 못했습니다. ${status.slice("수정 실패: ".length).replace(/^Error: /, "")}`
+          : "적용하지 못했습니다. 입력 내용과 실행 콘솔을 확인하세요.",
+      );
       return;
     }
     setEditing(null);
@@ -381,6 +406,7 @@ export function InspectorPanel() {
               <span>화자</span>
               <select value={speakerDraft} onChange={(e) => setSpeakerDraft(e.target.value)} className="w-full h-[24px]">
                 <option value="">(나레이션)</option>
+                <UnlistedOption value={k.speaker} listed={(projectIndex?.characters ?? []).map((c) => c.var_name)} />
                 {(projectIndex?.characters ?? []).map((c) => (
                   <option key={`${c.file}:${c.var_name}:${c.line}`} value={c.var_name}>
                     {c.display_name} ({c.var_name})
@@ -409,6 +435,7 @@ export function InspectorPanel() {
                 {TRANSITIONS.map((t) => (
                   <option key={t} value={t}>{t || "(없음)"}</option>
                 ))}
+                <UnlistedOption value={k.transition} listed={TRANSITIONS} />
               </select>
             </label>
           </SectionCard>
@@ -504,6 +531,7 @@ export function InspectorPanel() {
                 <span>위치 (at)</span>
                 <select value={posDraft} onChange={(e) => setPosDraft(e.target.value)} className="w-full h-[24px]">
                   {POSITIONS.map((p) => (<option key={p} value={p}>{p || "(기본값)"}</option>))}
+                  <UnlistedOption value={k.position} listed={POSITIONS} />
                 </select>
               </label>
             )}
@@ -511,6 +539,7 @@ export function InspectorPanel() {
               <span>전환 효과 (with)</span>
               <select value={transDraft} onChange={(e) => setTransDraft(e.target.value)} className="w-full h-[24px]">
                 {TRANSITIONS.map((t) => (<option key={t} value={t}>{t || "(없음)"}</option>))}
+                <UnlistedOption value={k.transition} listed={TRANSITIONS} />
               </select>
             </label>
           </SectionCard>
@@ -594,8 +623,10 @@ export function InspectorPanel() {
               list={k.type === "label" ? undefined : "renpy-labels"}
               value={targetDraft}
               onChange={(e) => setTargetDraft(e.target.value)}
+              aria-invalid={Boolean(nameError)}
               className="w-full h-[24px] px-1.5 font-mono"
             />
+            {nameError && <p role="alert" className="text-[var(--ui-danger)] text-[10.5px]">{nameError}</p>}
             <datalist id="renpy-labels">
               {uniqueLabels.map((l) => (<option key={l} value={l} />))}
             </datalist>
@@ -644,6 +675,8 @@ export function InspectorPanel() {
                     <button
                       type="button"
                       aria-label="선택지 삭제"
+                      disabled={menuChoices.length <= 1}
+                      title={menuChoices.length <= 1 ? "메뉴에는 선택지가 최소 1개 필요합니다" : undefined}
                       className="win98-btn-compact !min-h-[22px] !px-1"
                       onClick={() => { setEditing("form"); setMenuChoices((prev) => prev.filter((_, i) => i !== idx)); }}
                     >
@@ -659,8 +692,10 @@ export function InspectorPanel() {
                       setMenuChoices(next);
                     }}
                     placeholder="jump 대상 라벨"
+                    aria-invalid={Boolean(choiceError(ch))}
                     className="w-full h-[22px] px-1.5 font-mono text-[10px]"
                   />
+                  {choiceError(ch) && <p role="alert" className="text-[var(--ui-danger)] text-[10.5px]">{choiceError(ch)}</p>}
                 </div>
               ))}
               <datalist id="renpy-labels-menu">
@@ -712,6 +747,10 @@ export function InspectorPanel() {
         ref={guard.dialog}
         className="draft-dialog"
         aria-label="미적용 변경 사항"
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
         onCancel={(e) => {
           if (busy) {
             e.preventDefault();

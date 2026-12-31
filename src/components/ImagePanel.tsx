@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import {
   effect,
   effects,
+  fitOutputSize,
   looks,
   imageDefaults,
   imageValid,
@@ -46,7 +47,8 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
   const stageSlot = useAssetDockSlots().asset_stage;
   const w = image.naturalWidth,
     h = image.naturalHeight;
-  const { value: e, change, history, gesture } = useEdits(imageDefaults(w, h));
+  const { value: e, change, history, gesture } = useEdits({ ...imageDefaults(w, h), ...fitOutputSize(w, h) });
+  const shrunk = !imageValid(imageDefaults(w, h));
   const [original, setOriginal] = useState(false),
     [zoom, setZoom] = useState(100);
   const [error, setError] = useState("");
@@ -151,9 +153,7 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
               ref={ref}
               style={{
                 width:
-                  zoom <= 100
-                    ? "min(" + zoom + "%, " + 100 * (original ? w / h : e.width / e.height) + "cqh)"
-                    : zoom + "%",
+                  "calc(min(100%, " + 100 * (original ? w / h : e.width / e.height) + "cqh) * " + zoom / 100 + ")",
               }}
               onClick={(ev) => {
                 const r = ev.currentTarget.getBoundingClientRect();
@@ -177,6 +177,11 @@ export function ImagePanel(props: PanelProps & { image: HTMLImageElement }) {
                     Math.round(e.cy * 100) +
                     "%)")}
           </small>
+          {shrunk && !original && (
+            <small>
+              원본 {w} × {h}이 출력 한도(각 변 8192px, 16메가픽셀)를 넘어 줄인 크기로 시작합니다.
+            </small>
+          )}
         </div>
       }
       inspector={

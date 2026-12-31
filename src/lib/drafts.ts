@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { GuiThemeSpec } from "./types";
 import type { ImageEdit } from "./imageEdit";
 import type { AudioEditSpec } from "./assetEdit";
-import { parseThemePackJson } from "./guiDesign";
+import { parseThemePackJson, pickSourceDefines } from "./guiDesign";
 
 export type MediaKind = "image" | "audio";
 export type DraftData =
@@ -27,13 +27,14 @@ export function parseDraft(raw: string): Draft {
     throw Error("지원하지 않는 작업본");
   const data = doc.data;
   if (data.kind === "gui") {
+    const checked = parseThemePackJson(JSON.stringify(data));
     if (
       !data.spec?.namebox?.background ||
       !data.spec?.textbox?.background ||
       !data.spec?.frame ||
       !data.spec?.notify ||
       !data.spec?.slotOverrides ||
-      !parseThemePackJson(JSON.stringify(data)) ||
+      !checked ||
       !data.spec.typography ||
       !data.spec.overlays ||
       !data.spec.choice ||
@@ -41,6 +42,9 @@ export function parseDraft(raw: string): Draft {
       typeof data.css !== "string"
     )
       throw Error("시안 형식 오류");
+    const sourceDefines = pickSourceDefines(data.spec.sourceDefines);
+    data.spec = checked.spec;
+    if (sourceDefines) data.spec.sourceDefines = sourceDefines;
   } else if (
     !["image", "audio"].includes(data.kind) ||
     typeof data.path !== "string" ||

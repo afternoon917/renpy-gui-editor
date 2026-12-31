@@ -283,7 +283,7 @@ export function removePane<P extends string = DockPaneId>(
   return {
     ...root,
     children: nextChildren,
-    sizes: normalizeSizes(nextSizes, minPcts),
+    sizes: normalizeAround(nextSizes, minPcts, keptBesideCode(nextChildren, pane)),
   };
 }
 
@@ -397,6 +397,141 @@ export function movePane<P extends string = DockPaneId>(
   return insertRelativeToTarget(withoutSource, source, target, zone, meta);
 }
 
+type SplitNode<P extends string> = Extract<DockNode<P>, { type: "split" }>;
+
+/** Splits from the root down to the node holding `pane`, each with the child index on that path. */
+function splitPathTo<P extends string>(root: DockNode<P>, pane: P): { split: SplitNode<P>; index: number }[] {
+  if (root.type !== "split") return [];
+  const index = root.children.findIndex((c) => hasPane(c, pane));
+  if (index < 0) return [];
+  return [{ split: root, index }, ...splitPathTo(root.children[index], pane)];
+}
+
+function replaceNode<P extends string>(root: DockNode<P>, target: DockNode<P>, next: DockNode<P>): DockNode<P> {
+  if (root === target) return next;
+  if (root.type !== "split") return root;
+  return { ...root, children: root.children.map((c) => replaceNode(c, target, next)) };
+}
+
+/** The code pane shares only the stage's and inspector's width: a narrower asset list is unusable. */
+function keptBesideCode<P extends string>(children: DockNode<P>[], pane: P): number {
+  return pane === "asset_code" ? children.findIndex((c) => c.type === "leaf" && c.pane === "asset_list") : -1;
+}
+
+/** normalizeSizes that leaves the child at `keep` as it is when the others fit in the remaining width. */
+function normalizeAround(sizes: number[], minPcts: number[], keep: number): number[] {
+  if (keep < 0 || sizes.length < 2) return normalizeSizes(sizes, minPcts);
+  const room = 100 - sizes[keep];
+  const others = normalizeSizes(
+    sizes.filter((_, i) => i !== keep),
+    minPcts.filter((_, i) => i !== keep).map((m) => (m * 100) / room),
+  ).map((v) => (v * room) / 100);
+  others.splice(keep, 0, sizes[keep]);
+  return normalizeSizes(others, minPcts);
+}
+
+/** Insert `pane` as a sibling in `split`, giving it `pct` and shrinking the others in proportion. */
+function insertIntoSplit<P extends string>(
+  root: DockNode<P>,
+  split: SplitNode<P>,
+  index: number,
+  pane: P,
+  pct: number,
+  meta: Record<P, DockPaneMeta<P>>,
+): DockNode<P> {
+  const children = [...split.children];
+  children.splice(index, 0, { type: "leaf", id: makeDockId("leaf"), pane });
+  const keep = keptBesideCode(split.children, pane);
+  const kept = split.sizes[keep] ?? 0;
+  const sizes = split.sizes.map((s, i) => (i === keep ? s : (s * (100 - kept - pct)) / (100 - kept)));
+  sizes.splice(index, 0, pct);
+  return replaceNode(root, split, {
+    ...split,
+    children,
+    sizes: normalizeAround(sizes, children.map((c) => minPctForNodeWith(c, meta)), keptBesideCode(children, pane)),
+  });
+}
+
+/** Put `pane` beside the node holding `target`: a sibling when its parent already runs that way, else a new split. */
+function insertBeside<P extends string>(
+  root: DockNode<P>,
+  pane: P,
+  target: P,
+  direction: "row" | "column",
+  before: boolean,
+  pct: number,
+  meta: Record<P, DockPaneMeta<P>>,
+): DockNode<P> {
+  const parent = splitPathTo(root, target).at(-1);
+  if (parent && parent.split.direction === direction) {
+    return insertIntoSplit(root, parent.split, parent.index + (before ? 0 : 1), pane, pct, meta);
+  }
+  const node = parent ? parent.split.children[parent.index] : root;
+  const leaf: DockNode<P> = { type: "leaf", id: makeDockId("leaf"), pane };
+  const children = before ? [leaf, node] : [node, leaf];
+  return replaceNode(root, node, {
+    type: "split",
+    id: makeDockId("split"),
+    direction,
+    sizes: normalizeSizes(
+      before ? [pct, 100 - pct] : [100 - pct, pct],
+      children.map((c) => minPctForNodeWith(c, meta)),
+    ),
+    children,
+  });
+}
+
+/** Preview and timeline are stacked. A large slot is divided between the two (stage layouts);
+ *  otherwise the pane joins the column so neither ends up as a sliver. */
+function addStagePane(root: DockNode, pane: "preview" | "timeline", mate: "preview" | "timeline"): DockNode {
+  const before = pane === "preview";
+  const parent = splitPathTo(root, mate).at(-1);
+  const slotPct = parent?.split.direction === "column" ? parent.split.sizes[parent.index] : 100;
+  if (slotPct >= 45) return insertRelativeToTarget(root, pane, mate, before ? "top" : "bottom");
+  return insertBeside(root, pane, mate, "column", before, before ? 30 : 12, PANE_META);
+}
+
+/** blocks/code when neither is visible: find where the presets keep the editor area. */
+function addEditorPane(root: DockNode, pane: "blocks" | "code", stage: "preview" | "timeline"): DockNode {
+  const path = splitPathTo(root, stage);
+  // Side panes under a stage that is its own preview/timeline stack (director)
+  const outer = path.find((p) => p.split.direction === "column" && p.split.children[p.index].type === "split");
+  if (outer) {
+    const below = outer.split.children.find(
+      (c, i) => i !== outer.index && (hasPane(c, "sidebar") || hasPane(c, "inspector")),
+    );
+    if (below?.type === "split" && below.direction === "row") {
+      const sideIdx = below.children.findIndex((c) => hasPane(c, "sidebar"));
+      return insertIntoSplit(root, below, sideIdx + 1, pane, 48, PANE_META);
+    }
+    if (below) {
+      const isSidebar = hasPane(below, "sidebar");
+      return insertBeside(root, pane, isSidebar ? "sidebar" : "inspector", "row", !isSidebar, 62, PANE_META);
+    }
+  }
+  const parent = path.at(-1);
+  if (parent?.split.direction === "column") {
+    // Column that ends with the inspector sits beside the editor (coder)
+    if (hasPane(parent.split, "inspector")) {
+      const row = path.at(-2);
+      if (row?.split.direction === "row") {
+        return insertIntoSplit(root, row.split, row.index, pane, 53, PANE_META);
+      }
+      const leaf: DockNode = { type: "leaf", id: makeDockId("leaf"), pane };
+      return replaceNode(root, parent.split, {
+        type: "split",
+        id: makeDockId("split"),
+        direction: "row",
+        sizes: [64, 36],
+        children: [leaf, parent.split],
+      });
+    }
+    const last = parent.split.children.length;
+    return insertIntoSplit(root, parent.split, last, pane, 58, PANE_META);
+  }
+  return insertBeside(root, pane, stage, "column", false, stage === "timeline" ? 78 : 58, PANE_META);
+}
+
 export function addPane(root: DockNode, pane: DockPaneId): DockNode {
   if (hasPane(root, pane)) return activatePaneInTabs(root, pane);
   const visible = listVisiblePanes(root);
@@ -411,45 +546,65 @@ export function addPane(root: DockNode, pane: DockPaneId): DockNode {
       children: [root, leaf],
     };
   }
-  if (pane === "sidebar") {
+  if (pane === "sidebar" || pane === "inspector") {
+    const isSidebar = pane === "sidebar";
+    if (!isSidebar) {
+      // A preview/timeline-only column beside the editor keeps the inspector at its foot (coder)
+      const path = splitPathTo(root, visible.includes("preview") ? "preview" : "timeline");
+      const column = path.at(-1)?.split;
+      const row = path.at(-2)?.split;
+      if (
+        column?.direction === "column" &&
+        listVisiblePanes(column).every((p) => p === "preview" || p === "timeline") &&
+        row?.direction === "row" &&
+        row.children.some((c) => c !== column && (hasPane(c, "code") || hasPane(c, "blocks")))
+      ) {
+        return insertIntoSplit(root, column, column.children.length, pane, 56, PANE_META);
+      }
+    }
+    // Join the row that holds the opposite side pane, or the root row
+    const mateRow = splitPathTo(root, isSidebar ? "inspector" : "sidebar").at(-1)?.split;
+    const row = mateRow?.direction === "row" ? mateRow : root;
+    const pct = isSidebar ? 18 : 22;
+    if (row.type === "split" && row.direction === "row") {
+      return insertIntoSplit(root, row, isSidebar ? 0 : row.children.length, pane, pct, PANE_META);
+    }
     const leaf: DockNode = { type: "leaf", id: makeDockId("leaf"), pane };
+    const children = isSidebar ? [leaf, root] : [root, leaf];
     return {
       type: "split",
       id: makeDockId("split"),
       direction: "row",
-      sizes: normalizeSizes([18, 82], [minPctForNode(leaf), 12]),
-      children: [leaf, root],
-    };
-  }
-  if (pane === "inspector") {
-    const leaf: DockNode = { type: "leaf", id: makeDockId("leaf"), pane };
-    return {
-      type: "split",
-      id: makeDockId("split"),
-      direction: "row",
-      sizes: normalizeSizes([80, 20], [12, minPctForNode(leaf)]),
-      children: [root, leaf],
+      sizes: normalizeSizes(isSidebar ? [pct, 100 - pct] : [100 - pct, pct], children.map(minPctForNode)),
+      children,
     };
   }
   if (pane === "preview") {
-    if (visible.includes("timeline")) return insertRelativeToTarget(root, "preview", "timeline", "top");
+    if (visible.includes("timeline")) return addStagePane(root, "preview", "timeline");
     if (visible.includes("blocks")) return insertRelativeToTarget(root, "preview", "blocks", "top");
     if (visible.includes("code")) return insertRelativeToTarget(root, "preview", "code", "top");
   }
   if (pane === "timeline") {
-    if (visible.includes("preview")) return insertRelativeToTarget(root, "timeline", "preview", "bottom");
+    if (visible.includes("preview")) return addStagePane(root, "timeline", "preview");
     if (visible.includes("blocks")) return insertRelativeToTarget(root, "timeline", "blocks", "top");
     if (visible.includes("code")) return insertRelativeToTarget(root, "timeline", "code", "top");
   }
-  if (pane === "blocks") {
-    if (visible.includes("code")) return insertRelativeToTarget(root, "blocks", "code", "left");
-    if (visible.includes("timeline")) return insertRelativeToTarget(root, "blocks", "timeline", "bottom");
-    if (visible.includes("preview")) return insertRelativeToTarget(root, "blocks", "preview", "bottom");
-  }
-  if (pane === "code") {
-    if (visible.includes("blocks")) return insertRelativeToTarget(root, "code", "blocks", "right");
-    if (visible.includes("timeline")) return insertRelativeToTarget(root, "code", "timeline", "bottom");
-    if (visible.includes("preview")) return insertRelativeToTarget(root, "code", "preview", "bottom");
+  if (pane === "blocks" || pane === "code") {
+    const mate = pane === "blocks" ? "code" : "blocks";
+    if (visible.includes(mate)) {
+      const parent = splitPathTo(root, mate).at(-1);
+      const node = parent ? parent.split.children[parent.index] : root;
+      const leaf: DockNode = { type: "leaf", id: makeDockId("leaf"), pane };
+      return replaceNode(root, node, {
+        type: "split",
+        id: makeDockId("split"),
+        direction: "row",
+        sizes: [43, 57],
+        children: pane === "blocks" ? [leaf, node] : [node, leaf],
+      });
+    }
+    if (visible.includes("timeline")) return addEditorPane(root, pane, "timeline");
+    if (visible.includes("preview")) return addEditorPane(root, pane, "preview");
   }
 
   const leaf: DockNode = { type: "leaf", id: makeDockId("leaf"), pane };
@@ -469,6 +624,8 @@ export function addAssetPane(
   if (hasPane(root, pane)) return activatePaneInTabs(root, pane);
   const visible = listVisiblePanes(root);
   const meta = ASSET_PANE_META;
+  const beside = (target: AssetDockPaneId, before: boolean, pct: number) =>
+    insertBeside(root, pane, target, "row", before, pct, meta);
 
   if (pane === "asset_list") {
     const leaf: DockNode<AssetDockPaneId> = { type: "leaf", id: makeDockId("leaf"), pane };
@@ -491,7 +648,7 @@ export function addAssetPane(
   }
   if (pane === "asset_inspector") {
     if (visible.includes("asset_stage")) {
-      return insertRelativeToTarget(root, "asset_inspector", "asset_stage", "right", meta);
+      return beside("asset_stage", false, 28);
     }
     const leaf: DockNode<AssetDockPaneId> = { type: "leaf", id: makeDockId("leaf"), pane };
     return {
@@ -504,10 +661,10 @@ export function addAssetPane(
   }
   if (pane === "asset_code") {
     if (visible.includes("asset_inspector")) {
-      return insertRelativeToTarget(root, "asset_code", "asset_inspector", "right", meta);
+      return beside("asset_inspector", false, 28);
     }
     if (visible.includes("asset_stage")) {
-      return insertRelativeToTarget(root, "asset_code", "asset_stage", "right", meta);
+      return beside("asset_stage", false, 32);
     }
     const leaf: DockNode<AssetDockPaneId> = { type: "leaf", id: makeDockId("leaf"), pane };
     return {
@@ -520,10 +677,10 @@ export function addAssetPane(
   }
   if (pane === "asset_stage") {
     if (visible.includes("asset_inspector")) {
-      return insertRelativeToTarget(root, "asset_stage", "asset_inspector", "left", meta);
+      return beside("asset_inspector", true, 56);
     }
     if (visible.includes("asset_list")) {
-      return insertRelativeToTarget(root, "asset_stage", "asset_list", "right", meta);
+      return beside("asset_list", false, 65);
     }
     const leaf: DockNode<AssetDockPaneId> = { type: "leaf", id: makeDockId("leaf"), pane };
     return {
@@ -564,13 +721,14 @@ export function setActiveTabInGroup<P extends string = DockPaneId>(
   pane: P,
 ): DockNode<P> {
   if (root.type === "tabs") {
-    if (root.id === groupId && root.panes.includes(pane)) {
+    if (root.id === groupId && root.panes.includes(pane) && root.activePane !== pane) {
       return { ...root, activePane: pane };
     }
     return root;
   }
   if (root.type === "split") {
-    return { ...root, children: root.children.map((c) => setActiveTabInGroup(c, groupId, pane)) };
+    const children = root.children.map((c) => setActiveTabInGroup(c, groupId, pane));
+    return children.every((c, i) => c === root.children[i]) ? root : { ...root, children };
   }
   return root;
 }
@@ -586,7 +744,8 @@ export function activatePaneInTabs<P extends string = DockPaneId>(
     return root;
   }
   if (root.type === "split") {
-    return { ...root, children: root.children.map((c) => activatePaneInTabs(c, pane)) };
+    const children = root.children.map((c) => activatePaneInTabs(c, pane));
+    return children.every((c, i) => c === root.children[i]) ? root : { ...root, children };
   }
   return root;
 }
