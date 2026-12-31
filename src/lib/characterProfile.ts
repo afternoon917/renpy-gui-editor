@@ -1,5 +1,5 @@
 import { normalizeSpec, parseScript, resolveImageAsset } from "./renpyParser";
-import type { CharacterDef, ImageAsset } from "./types";
+import type { CharacterDef, ImageAsset, ScriptBlock } from "./types";
 
 export const PRESET_CHAR_TAGS = ["주인공", "히로인", "조연", "적대", "내레이터"] as const;
 const CHAR_TAGS_STORAGE_KEY = "renpy-studio-char-tags-v1";
@@ -31,6 +31,18 @@ export interface CharacterProfile {
   usedSprites: SpriteUsage[];
   availableSprites: CharacterSpriteAsset[];
   candidateImageTags: string[];
+}
+
+const parsedScripts = new Map<string, { content: string; blocks: ScriptBlock[] }>();
+
+/** Every character's profile reads the same scripts, so each file is parsed once per content change. */
+function parseScriptOnce(file: string, content: string): ScriptBlock[] {
+  const hit = parsedScripts.get(file);
+  if (hit && hit.content === content) return hit.blocks;
+  const blocks = parseScript(content);
+  if (parsedScripts.size >= 2000) parsedScripts.clear();
+  parsedScripts.set(file, { content, blocks });
+  return blocks;
 }
 
 export function listCandidateImageTags(images: ImageAsset[]): string[] {
@@ -88,7 +100,7 @@ export function analyzeCharacterProfile(
 
   for (const [file, content] of Object.entries(allScriptContents)) {
     if (file.startsWith("tl/")) continue;
-    const blocks = parseScript(content);
+    const blocks = parseScriptOnce(file, content);
     for (const b of blocks) {
       const k = b.kind;
       if (k.type === "dialogue" && k.speaker === def.var_name) {

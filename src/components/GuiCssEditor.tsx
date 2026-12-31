@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { autocompletion } from "@codemirror/autocomplete";
-import { defaultKeymap, indentWithTab } from "@codemirror/commands";
+import { defaultKeymap, indentWithTab, selectAll } from "@codemirror/commands";
 import { HighlightStyle, indentUnit, syntaxHighlighting } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -9,6 +9,7 @@ import { tags } from "@lezer/highlight";
 import { guiCssCompletionSource, guiCssLanguage } from "../lib/guiCssLanguage";
 import { getThemeMeta } from "../lib/themes";
 import { useEditorStore } from "../store/editorStore";
+import { useUiOverlayStore } from "../store/uiOverlayStore";
 import type { CssDiagnostic } from "../lib/types";
 import { SilkIcon } from "./SilkIcon";
 
@@ -254,9 +255,87 @@ export function GuiCssEditor({
     void navigator.clipboard?.writeText(value).catch(() => {});
   };
 
+  const openEditMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    // 찾기 입력란은 앱 공통 입력 메뉴를 사용
+    if ((e.target as HTMLElement).closest(".cm-search")) return;
+    const view = viewRef.current;
+    if (!view) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+    const prev = view.state.selection.main;
+    if (pos !== null && (pos < prev.from || pos > prev.to)) view.dispatch({ selection: { anchor: pos } });
+    const sel = view.state.selection.main;
+    const selectedText = view.state.sliceDoc(sel.from, sel.to);
+    const copy = () => void navigator.clipboard?.writeText(selectedText).catch(() => {});
+    useUiOverlayStore.getState().openContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      label: "GUI CSS 편집 메뉴",
+      items: [
+        {
+          id: "gui-css-cut",
+          label: "잘라내기",
+          shortcut: "Ctrl+X",
+          icon: "content_cut",
+          disabled: sel.empty || readOnly,
+          onSelect: () => {
+            copy();
+            view.dispatch(view.state.replaceSelection(""));
+            view.focus();
+          },
+        },
+        {
+          id: "gui-css-copy",
+          label: "복사",
+          shortcut: "Ctrl+C",
+          icon: "page_copy",
+          disabled: sel.empty,
+          onSelect: () => {
+            copy();
+            view.focus();
+          },
+        },
+        {
+          id: "gui-css-paste",
+          label: "붙여넣기",
+          shortcut: "Ctrl+V",
+          icon: "content_paste",
+          disabled: readOnly,
+          onSelect: () => {
+            void navigator.clipboard
+              ?.readText()
+              .then((text) => {
+                if (text) view.dispatch(view.state.replaceSelection(text));
+                view.focus();
+              })
+              .catch(() => {
+                view.focus();
+                try {
+                  document.execCommand("paste");
+                } catch {
+                  // ignore
+                }
+              });
+          },
+        },
+        {
+          id: "gui-css-select-all",
+          label: "모두 선택",
+          shortcut: "Ctrl+A",
+          icon: "select_all",
+          onSelect: () => {
+            selectAll(view);
+            view.focus();
+          },
+        },
+      ],
+    });
+  };
+
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="shrink-0 flex flex-wrap items-center gap-1 px-2 py-1.5 border-b border-[var(--ui-border)] bg-[var(--ui-subbar-bg)]">
+      <div className="shrink-0 flex flex-wrap items-center gap-1 px-2 py-1.5 border-b border-[var(--ui-border)] [background:var(--ui-subbar-bg)]">
         {!readOnly && onFormat && (
           <button
             type="button"
@@ -294,7 +373,7 @@ export function GuiCssEditor({
         )}
       </div>
 
-      <div ref={hostRef} className="flex-1 min-h-0 overflow-hidden" />
+      <div ref={hostRef} className="flex-1 min-h-0 overflow-hidden" onContextMenu={openEditMenu} />
 
       {diagnostics.length > 0 && (
         <div className="shrink-0 max-h-[96px] overflow-y-auto border-t border-[var(--ui-border)] bg-[var(--ui-well-bg)] px-2 py-1 space-y-1 text-[10.5px]">

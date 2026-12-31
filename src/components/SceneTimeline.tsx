@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
+import { readableTextOn } from "../lib/contrast";
 import { buildTimelineData, type TimelineFlag } from "../lib/timeline";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
@@ -90,18 +91,6 @@ export function SceneTimeline() {
     if (!el || draggingRef.current) return;
     el.scrollLeft = (playheadPct / 100) * el.scrollWidth - el.clientWidth / 2;
   }, [zoom, playheadPct]);
-
-  // Auto-preview playback stepping through timeline flags every 1.4s
-  useEffect(() => {
-    if (!autoPlaying) return;
-    const timer = window.setInterval(() => {
-      const state = useEditorStore.getState();
-      const nextFlag = data.flags.find((f) => f.line > state.cursorLine);
-      if (nextFlag) state.setCursorLine(nextFlag.line);
-      else state.setAutoPlaying(false);
-    }, 1400);
-    return () => window.clearInterval(timer);
-  }, [autoPlaying, data.flags]);
 
   const scrubAtClientX = (clientX: number) => {
     const el = trackRef.current;
@@ -219,6 +208,7 @@ export function SceneTimeline() {
                 label: "속성에서 편집",
                 icon: "wrench" as const,
                 onSelect: () => {
+                  setAutoPlaying(false);
                   setCursorLine(flag.line);
                   useLayoutStore.getState().ensurePaneVisible("inspector");
                   window.setTimeout(() => useUiOverlayStore.getState().requestFocus("inspector"), 20);
@@ -391,7 +381,9 @@ export function SceneTimeline() {
         }}
       >
         <div className="absolute inset-x-[2px] bottom-[1px] h-[11px] overflow-hidden flex">
-          {data.sceneBands.map((band, i) => (
+          {data.sceneBands.map((band, i) => {
+            const text = readableTextOn(band.color);
+            return (
             <div
               key={`${band.spec}-${i}`}
               style={{
@@ -403,9 +395,10 @@ export function SceneTimeline() {
               className="timeline-band h-full border-r border-white/60 flex items-center px-1 overflow-hidden"
               title={`${band.spec} (L${band.startLine}–L${band.endLine})`}
             >
-              <span className="text-[9px] leading-none text-white font-bold truncate drop-shadow">{band.spec}</span>
+              <span className={`text-[9px] leading-none font-bold truncate ${text === "#ffffff" ? "drop-shadow" : ""}`} style={{ color: text }}>{band.spec}</span>
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {lowerFlags.map((flag) => {

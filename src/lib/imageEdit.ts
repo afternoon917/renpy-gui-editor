@@ -46,10 +46,18 @@ export function imageDefaults(width: number, height: number) {
   };
 }
 export type ImageEdit = ReturnType<typeof imageDefaults>;
+const MAX_SIDE = 8192,
+  MAX_PIXELS = 16777216;
+/** 출력 한도를 넘는 원본은 비율을 유지한 채 한도 안으로 줄인 크기. 넘지 않으면 그대로. */
+export function fitOutputSize(width: number, height: number) {
+  const scale = Math.min(1, MAX_SIDE / width, MAX_SIDE / height, Math.sqrt(MAX_PIXELS / (width * height)));
+  if (!(scale < 1)) return { width, height };
+  return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) };
+}
 export function imageValid(e: ImageEdit) {
   return (
-    [e.width, e.height].every((n) => Number.isInteger(n) && n > 0 && n <= 8192) &&
-    e.width * e.height <= 16777216 &&
+    [e.width, e.height].every((n) => Number.isInteger(n) && n > 0 && n <= MAX_SIDE) &&
+    e.width * e.height <= MAX_PIXELS &&
     e.top + e.bottom < 100 &&
     e.left + e.right < 100
   );

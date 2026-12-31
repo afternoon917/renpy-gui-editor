@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { computeRovingIndex, isImeComposing } from "../../lib/a11y";
+import { computeRovingIndex, isImeComposing, onFocusLeft } from "../../lib/a11y";
+import { onModalOpened } from "../../lib/modalState";
 import { getCssZoomFactor } from "../../lib/uiScale";
 import type { ContextMenuItem } from "../../store/uiOverlayStore";
 import { SilkIcon, type SilkIconName } from "../SilkIcon";
@@ -95,6 +96,15 @@ export function MenuButton({
       els?.[targetIdx]?.focus();
     }, 0);
 
+    // A shortcut opened a modal: give focus back first so the modal can restore it on close.
+    const stopModalWatch = onModalOpened(() => {
+      triggerRef.current?.focus();
+      setOpen(false);
+    });
+    const stopFocusWatch = onFocusLeft(
+      (target) => Boolean(menuRef.current?.contains(target) || triggerRef.current?.contains(target)),
+      () => setOpen(false),
+    );
     const onPointerDown = (e: PointerEvent) => {
       if (
         menuRef.current &&
@@ -111,6 +121,8 @@ export function MenuButton({
     window.addEventListener("resize", onResize);
     return () => {
       window.clearTimeout(timer);
+      stopModalWatch();
+      stopFocusWatch();
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("resize", onResize);
     };
@@ -209,7 +221,7 @@ export function MenuButton({
             }}
             style={{ left: coords.x, top: coords.y }}
             data-flipped={flippedUp ? "1" : undefined}
-            className="ui-menu fixed z-[100] min-w-[196px] max-w-[300px] max-h-[82vh] overflow-y-auto py-1"
+            className="ui-menu fixed z-[100] min-w-[196px] max-w-[300px] max-h-[calc(82dvh/var(--ui-css-zoom,1))] overflow-y-auto py-1"
           >
             {items.map((item, idx) => {
               if (!isActionItem(item)) {

@@ -6,6 +6,7 @@ import {
   generateBrowserStarterFiles,
   parseOptionsAndGui,
   patchOptionsAndGui,
+  patchRpyDefines,
   slugifyBuildName,
 } from "./projectHelpers";
 import {
@@ -129,6 +130,14 @@ export function isExternalConflictError(err: unknown): boolean {
   return msg.includes(EXTERNAL_CONFLICT_PREFIX);
 }
 
+export const EXTERNAL_MISSING_PREFIX = "EXTERNAL_MISSING:";
+
+/** 저장하려는 파일이 앱 밖에서 삭제되었거나 이름이 바뀐 경우 */
+export function isExternalMissingError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.includes(EXTERNAL_MISSING_PREFIX);
+}
+
 export function detectLineEnding(text: string): "lf" | "crlf" {
   let crlf = 0;
   let lf = 0;
@@ -164,12 +173,24 @@ function hashTextSync(text: string): string {
 }
 
 // Browser preview in-memory virtual FS backed by public/sample-project/
-const browserFiles = new Map<string, string>();
-const browserFileMeta = new Map<string, { hasBom: boolean; lineEnding: "lf" | "crlf"; contentHash: string }>();
-const browserEncodingWarnings = new Map<string, string>();
+interface BrowserSession {
+  files: Map<string, string>;
+  meta: Map<string, { hasBom: boolean; lineEnding: "lf" | "crlf"; contentHash: string }>;
+  encodingWarnings: Map<string, string>;
+  index: ProjectIndex;
+}
+/** 프로젝트 루트별 세션. 다른 프로젝트를 읽거나 열어도 이미 열려 있던 프로젝트의 파일은 남는다. */
+const browserSessions = new Map<string, BrowserSession>();
+const SAMPLE_ROOT = "/sample-project";
+
+function browserSession(root: string): BrowserSession {
+  const session = browserSessions.get(root);
+  if (!session) throw new Error(`이 브라우저 세션에 없는 프로젝트입니다: ${root}`);
+  return session;
+}
+
 const NON_UTF8_WARNING =
   "UTF-8이 아닌 인코딩(예: CP949/EUC-KR) 바이트가 포함되어 읽기 전용으로 열었습니다. 원본 손상을 막기 위해 저장이 잠겨 있습니다. 외부 편집기에서 UTF-8로 변환한 뒤 다시 열어 주세요.";
-let browserIndex: ProjectIndex | null = null;
 const SETTINGS_KEY = "renpy-studio-settings-v1";
 
 const DEFAULT_SETTINGS: EditorSettings = {
@@ -222,9 +243,19 @@ export function assetUrl(absOrRelPath: string | null | undefined, _gamePath?: st
   return encodePathSegments(`/sample-project/game/${absOrRelPath.replace(/^\/+/, "")}`);
 }
 
-function buildBrowserScriptSummaries(): ScriptSummary[] {
+/** 앱이 직접 고친 파일도 디스크 해시를 갱신해, 열려 있던 버퍼가 충돌 없이 덮어쓰지 않게 한다. */
+function writeBrowserFile(session: BrowserSession, relPath: string, content: string): void {
+  const meta = session.meta.get(relPath);
+  const lineEnding = meta?.lineEnding ?? detectLineEnding(content);
+  const hasBom = meta?.hasBom ?? false;
+  const diskText = formatTextForDisk(content, lineEnding, hasBom);
+  session.files.set(relPath, diskText.startsWith("\uFEFF") ? diskText.slice(1) : diskText);
+  session.meta.set(relPath, { hasBom, lineEnding, contentHash: hashTextSync(diskText) });
+}
+
+function buildBrowserScriptSummaries(files: Map<string, string>): ScriptSummary[] {
   const scripts: ScriptSummary[] = [];
-  for (const [rel, text] of browserFiles.entries()) {
+  for (const [rel, text] of files.entries()) {
     const blocks = parseScript(text);
     const labels = blocks
       .filter((b) => b.kind.type === "label")
@@ -240,15 +271,17 @@ function buildBrowserScriptSummaries(): ScriptSummary[] {
   return scripts;
 }
 
-function refreshBrowserIndex(): ProjectIndex | null {
-  if (!browserIndex) return null;
-  const nonTl = Object.fromEntries(Array.from(browserFiles.entries()).filter(([k]) => !k.startsWith("tl/")));
-  browserIndex = {
-    ...browserIndex,
-    scripts: buildBrowserScriptSummaries(),
-    characters: extractCharactersFromFiles(nonTl),
+function browserCharacters(files: Map<string, string>): ProjectIndex["characters"] {
+  return extractCharactersFromFiles(Object.fromEntries(Array.from(files.entries()).filter(([k]) => !k.startsWith("tl/"))));
+}
+
+function refreshBrowserIndex(session: BrowserSession): ProjectIndex {
+  session.index = {
+    ...session.index,
+    scripts: buildBrowserScriptSummaries(session.files),
+    characters: browserCharacters(session.files),
   };
-  return browserIndex;
+  return session.index;
 }
 
 function uniqueBrowserRelPath(existing: Set<string>, subdir: string, fileName: string): string {
@@ -264,14 +297,23 @@ function uniqueBrowserRelPath(existing: Set<string>, subdir: string, fileName: s
   return join(`${stem}_${i}${ext}`);
 }
 
-async function loadBrowserSampleProject(): Promise<ProjectIndex> {
+async function openBrowserSample(): Promise<ProjectIndex> {
+  if (!browserSessions.has(SAMPLE_ROOT)) {
+    const loaded = await loadBrowserSampleProject();
+    // 동시에 두 번 읽었으면 먼저 열린 쪽을 쓴다.
+    if (!browserSessions.has(SAMPLE_ROOT)) browserSessions.set(SAMPLE_ROOT, loaded);
+  }
+  return refreshBrowserIndex(browserSession(SAMPLE_ROOT));
+}
+
+async function loadBrowserSampleProject(): Promise<BrowserSession> {
   const manifestRes = await fetch("/sample-project/manifest.json");
   if (!manifestRes.ok) throw new Error("샘플 프로젝트 manifest.json을 불러올 수 없습니다.");
   const manifest: { name: string; scripts: string[]; images: string[]; audio: string[] } = await manifestRes.json();
 
-  browserFiles.clear();
-  browserFileMeta.clear();
-  browserEncodingWarnings.clear();
+  const files: BrowserSession["files"] = new Map();
+  const meta: BrowserSession["meta"] = new Map();
+  const encodingWarnings: BrowserSession["encodingWarnings"] = new Map();
   const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
   const lossyUtf8 = new TextDecoder("utf-8");
   for (const rel of manifest.scripts) {
@@ -288,14 +330,14 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
         rawText = strictUtf8.decode(buf);
       } catch {
         rawText = lossyUtf8.decode(buf);
-        browserEncodingWarnings.set(rel, NON_UTF8_WARNING);
+        encodingWarnings.set(rel, NON_UTF8_WARNING);
       }
       contentHash = hashTextSync(rawText);
       text = rawText.startsWith("\uFEFF") ? rawText.slice(1) : rawText;
     }
     const lineEnding = detectLineEnding(text);
-    browserFiles.set(rel, text);
-    browserFileMeta.set(rel, { hasBom, lineEnding, contentHash });
+    files.set(rel, text);
+    meta.set(rel, { hasBom, lineEnding, contentHash });
   }
 
   const images = manifest.images.map((rel) => {
@@ -317,21 +359,17 @@ async function loadBrowserSampleProject(): Promise<ProjectIndex> {
     name: rel.split("/").pop()?.replace(/\.[^.]+$/, "") ?? rel,
   }));
 
-  const characters = extractCharactersFromFiles(
-    Object.fromEntries(Array.from(browserFiles.entries()).filter(([k]) => !k.startsWith("tl/"))),
-  );
-  revokeAllBrowserObjectUrls();
-  browserIndex = {
-    root_path: "/sample-project",
-    game_path: "/sample-project/game",
+  const index: ProjectIndex = {
+    root_path: SAMPLE_ROOT,
+    game_path: `${SAMPLE_ROOT}/game`,
     name: manifest.name || "The Question (Ren'Py 공식 예제)",
-    scripts: buildBrowserScriptSummaries(),
+    scripts: buildBrowserScriptSummaries(files),
     images,
     audio,
     asset_folders: deriveBrowserAssetFolders(images, audio),
-    characters,
+    characters: browserCharacters(files),
   };
-  return browserIndex;
+  return { files, meta, encodingWarnings, index };
 }
 
 export async function pickProjectFolder(): Promise<string | null> {
@@ -358,21 +396,19 @@ export async function pickAssetFiles(kind: "image" | "audio"): Promise<string[]>
 export async function openProject(path: string): Promise<ProjectIndex> {
   if (isTauri()) return invoke<ProjectIndex>("open_project", { path });
   // Preserve in-memory created scripts and uploaded blob assets during refreshProjectIndex()
-  if (browserIndex && path === browserIndex.root_path) {
-    return refreshBrowserIndex() ?? browserIndex;
-  }
-  return loadBrowserSampleProject();
+  return path === SAMPLE_ROOT ? openBrowserSample() : refreshBrowserIndex(browserSession(path));
 }
 
 export async function openSampleProject(): Promise<ProjectIndex> {
   if (isTauri()) return invoke<ProjectIndex>("open_sample_project");
-  return loadBrowserSampleProject();
+  return openBrowserSample();
 }
 
 export async function readScriptFile(projectRoot: string, relPath: string): Promise<ScriptFilePayload> {
   if (isTauri()) return invoke<ScriptFilePayload>("read_script_file", { projectRoot, relPath });
-  const content = browserFiles.get(relPath) ?? "";
-  const meta = browserFileMeta.get(relPath);
+  const session = browserSession(projectRoot);
+  const content = session.files.get(relPath) ?? "";
+  const meta = session.meta.get(relPath);
   const lineEnding = meta?.lineEnding ?? detectLineEnding(content);
   const hasBom = meta?.hasBom ?? false;
   const contentHash = meta?.contentHash ?? hashTextSync(formatTextForDisk(content, lineEnding, hasBom));
@@ -380,7 +416,7 @@ export async function readScriptFile(projectRoot: string, relPath: string): Prom
     rel_path: relPath,
     content,
     blocks: parseScript(content),
-    encoding_warning: browserEncodingWarnings.get(relPath) ?? null,
+    encoding_warning: session.encodingWarnings.get(relPath) ?? null,
     has_bom: hasBom,
     line_ending: lineEnding,
     content_hash: contentHash,
@@ -404,10 +440,11 @@ export async function saveScriptFile(
       force: opts?.force ?? false,
     });
   }
-  if (browserEncodingWarnings.has(relPath) && content.includes("\uFFFD")) {
+  const session = browserSession(projectRoot);
+  if (session.encodingWarnings.has(relPath) && content.includes("\uFFFD")) {
     throw new Error("UTF-8이 아닌 원본 파일을 깨진 문자(\uFFFD)가 포함된 상태로 덮어쓸 수 없습니다. 먼저 원본 파일을 UTF-8로 변환해 주세요.");
   }
-  const existingMeta = browserFileMeta.get(relPath);
+  const existingMeta = session.meta.get(relPath);
   if (!opts?.force && opts?.expectedHash && existingMeta && existingMeta.contentHash !== opts.expectedHash) {
     throw new Error(`${EXTERNAL_CONFLICT_PREFIX}디스크의 '${relPath}' 파일이 외부에서 변경되었습니다.`);
   }
@@ -416,10 +453,10 @@ export async function saveScriptFile(
   const diskText = formatTextForDisk(content, lineEnding, hasBom);
   const contentHash = hashTextSync(diskText);
   const cleanContent = diskText.startsWith("\uFEFF") ? diskText.slice(1) : diskText;
-  browserEncodingWarnings.delete(relPath);
-  browserFiles.set(relPath, cleanContent);
-  browserFileMeta.set(relPath, { hasBom, lineEnding, contentHash });
-  refreshBrowserIndex();
+  session.encodingWarnings.delete(relPath);
+  session.files.set(relPath, cleanContent);
+  session.meta.set(relPath, { hasBom, lineEnding, contentHash });
+  refreshBrowserIndex(session);
   return {
     rel_path: relPath,
     content: cleanContent,
@@ -435,15 +472,16 @@ export async function createScriptFile(projectRoot: string, relPath: string, con
   if (isTauri()) return invoke<ScriptFilePayload>("create_script_file", { projectRoot, relPath, content });
   const cleanRel = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
   const normalized = cleanRel.toLowerCase().endsWith(".rpy") ? cleanRel : `${cleanRel}.rpy`;
-  if (browserFiles.has(normalized)) {
+  const session = browserSession(projectRoot);
+  if (session.files.has(normalized)) {
     throw new Error(`이미 존재하는 파일입니다: ${normalized}`);
   }
   const lineEnding = detectLineEnding(content);
   const contentHash = hashTextSync(content);
-  browserEncodingWarnings.delete(normalized);
-  browserFiles.set(normalized, content);
-  browserFileMeta.set(normalized, { hasBom: false, lineEnding, contentHash });
-  refreshBrowserIndex();
+  session.encodingWarnings.delete(normalized);
+  session.files.set(normalized, content);
+  session.meta.set(normalized, { hasBom: false, lineEnding, contentHash });
+  refreshBrowserIndex(session);
   return {
     rel_path: normalized,
     content,
@@ -500,8 +538,8 @@ export async function createAssetFolder(
       relFolder,
     });
   }
-  if (!browserIndex) await loadBrowserSampleProject();
-  const idx = browserIndex!;
+  const session = browserSession(projectRoot);
+  const idx = session.index;
   const clean = relFolder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const lower = clean.toLowerCase();
   if (
@@ -518,8 +556,8 @@ export async function createAssetFolder(
     cur = cur ? `${cur}/${part}` : part;
     folders.add(cur);
   }
-  browserIndex = { ...idx, asset_folders: Array.from(folders).sort() };
-  return { folder: clean, index: browserIndex };
+  session.index = { ...idx, asset_folders: Array.from(folders).sort() };
+  return { folder: clean, index: session.index };
 }
 
 export async function moveAssetFile(
@@ -534,8 +572,8 @@ export async function moveAssetFile(
       targetFolder,
     });
   }
-  if (!browserIndex) await loadBrowserSampleProject();
-  const idx = browserIndex!;
+  const session = browserSession(projectRoot);
+  const idx = session.index;
   const cleanFrom = fromRel.trim().replace(/\\/g, "/").replace(/^\/+/, "");
   const cleanTarget = targetFolder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const fileName = cleanFrom.split("/").pop() ?? cleanFrom;
@@ -568,8 +606,8 @@ export async function moveAssetFile(
       ...(idx.asset_folders ?? []),
       cleanTarget,
     ]);
-    browserIndex = { ...idx, images: nextImages, asset_folders };
-    return { from: cleanFrom, to: nextRel, index: browserIndex };
+    session.index = { ...idx, images: nextImages, asset_folders };
+    return { from: cleanFrom, to: nextRel, index: session.index };
   }
   const lowerT = cleanTarget.toLowerCase();
   if (!(cleanTarget === "" || lowerT === "audio" || lowerT.startsWith("audio/"))) {
@@ -587,17 +625,18 @@ export async function moveAssetFile(
     nextAudio,
     cleanTarget ? [...(idx.asset_folders ?? []), cleanTarget] : idx.asset_folders,
   );
-  browserIndex = { ...idx, audio: nextAudio, asset_folders };
-  return { from: cleanFrom, to: nextRel, index: browserIndex };
+  session.index = { ...idx, audio: nextAudio, asset_folders };
+  return { from: cleanFrom, to: nextRel, index: session.index };
 }
 
 export async function importBrowserFiles(
+  projectRoot: string,
   files: File[],
   kind: "image" | "audio",
   targetSubdir: string,
 ): Promise<{ added: string[]; index: ProjectIndex }> {
-  if (!browserIndex) await loadBrowserSampleProject();
-  const idx = browserIndex!;
+  const session = browserSession(projectRoot);
+  const idx = session.index;
   const added: string[] = [];
 
   if (kind === "image") {
@@ -620,7 +659,7 @@ export async function importBrowserFiles(
       added.push(rel);
     }
     nextImages.sort((a, b) => Number(a.is_gui) - Number(b.is_gui) || a.spec.localeCompare(b.spec));
-    browserIndex = { ...idx, images: nextImages, asset_folders: deriveBrowserAssetFolders(nextImages, idx.audio, [...(idx.asset_folders ?? []), targetSubdir || 'images']) };
+    session.index = { ...idx, images: nextImages, asset_folders: deriveBrowserAssetFolders(nextImages, idx.audio, [...(idx.asset_folders ?? []), targetSubdir || 'images']) };
   } else {
     const existing = new Set(idx.audio.map((a) => a.rel_path));
     const nextAudio = [...idx.audio];
@@ -634,10 +673,10 @@ export async function importBrowserFiles(
       added.push(rel);
     }
     nextAudio.sort((a, b) => a.rel_path.localeCompare(b.rel_path));
-    browserIndex = { ...idx, audio: nextAudio, asset_folders: deriveBrowserAssetFolders(idx.images, nextAudio, [...(idx.asset_folders ?? []), targetSubdir || 'audio']) };
+    session.index = { ...idx, audio: nextAudio, asset_folders: deriveBrowserAssetFolders(idx.images, nextAudio, [...(idx.asset_folders ?? []), targetSubdir || 'audio']) };
   }
 
-  return { added, index: browserIndex! };
+  return { added, index: session.index };
 }
 
 export async function parseScriptContent(content: string) {
@@ -653,21 +692,15 @@ export async function applyBlockEdit(relPath: string, content: string, edit: Blo
 
 export async function computeSceneState(projectRoot: string, content: string, cursorLine: number): Promise<SceneState> {
   if (isTauri()) return invoke<SceneState>("compute_scene_state", { projectRoot, content, cursorLine });
-  if (!browserIndex) await loadBrowserSampleProject();
-  const idx = browserIndex!;
+  const session = browserSession(projectRoot);
   // Refresh characters live from current browser buffer
-  const liveIndex: ProjectIndex = {
-    ...idx,
-    characters: extractCharactersFromFiles(
-      Object.fromEntries(Array.from(browserFiles.entries()).filter(([k]) => !k.startsWith("tl/"))),
-    ),
-  };
+  const liveIndex: ProjectIndex = { ...session.index, characters: browserCharacters(session.files) };
   return evaluateSceneState(liveIndex, content, cursorLine);
 }
 
 export async function buildProjectGraph(projectRoot: string): Promise<FlowGraph> {
   if (isTauri()) return invoke<FlowGraph>("build_project_graph", { projectRoot });
-  return buildFlowGraphFromFiles(Object.fromEntries(browserFiles));
+  return buildFlowGraphFromFiles(Object.fromEntries(browserSession(projectRoot).files));
 }
 
 export async function getSettings(): Promise<EditorSettings> {
@@ -767,38 +800,40 @@ export async function createNewProject(
     return invoke<ProjectIndex>("create_new_project", { options, useSdkGenerateGui });
   }
   const files = generateBrowserStarterFiles(options);
-  browserFiles.clear();
-  for (const [rel, body] of Object.entries(files)) {
-    browserFiles.set(rel, body);
-  }
-  const folder = options.folder_name.trim() || slugifyBuildName(options.game_title);
-  browserIndex = {
+  const fileMap = new Map(Object.entries(files));
+  const base = options.folder_name.trim() || slugifyBuildName(options.game_title);
+  // 같은 이름으로 다시 만들어도 이미 열려 있는 프로젝트를 덮어쓰지 않는다.
+  let folder = base;
+  for (let n = 2; browserSessions.has(`/browser-projects/${folder}`); n += 1) folder = `${base}_${n}`;
+  const index: ProjectIndex = {
     root_path: `/browser-projects/${folder}`,
     game_path: `/browser-projects/${folder}/game`,
     name: options.game_title.trim() || folder,
-    scripts: buildBrowserScriptSummaries(),
+    scripts: buildBrowserScriptSummaries(fileMap),
     images: [],
     audio: [],
     asset_folders: ["images", "audio"],
     characters: extractCharactersFromFiles(files),
   };
-  return browserIndex;
+  browserSessions.set(index.root_path, { files: fileMap, meta: new Map(), encodingWarnings: new Map(), index });
+  return index;
 }
 
 export async function readProjectBuildConfig(projectRoot: string): Promise<ProjectBuildConfig> {
   if (isTauri()) return invoke<ProjectBuildConfig>("read_project_build_config", { projectRoot });
-  const optText = browserFiles.get("options.rpy") ?? "";
-  const guiText = browserFiles.get("gui.rpy") ?? "";
-  const hasStart = Array.from(browserFiles.entries())
+  const { files, index } = browserSession(projectRoot);
+  const optText = files.get("options.rpy") ?? "";
+  const guiText = files.get("gui.rpy") ?? "";
+  const hasStart = Array.from(files.entries())
     .filter(([k]) => !k.startsWith("tl/"))
     .some(([, body]) => /^\s*label\s+start\s*:/m.test(body));
   return parseOptionsAndGui(
     optText,
     guiText,
-    browserIndex?.name ?? "My Game",
+    index.name,
     hasStart,
-    browserFiles.has("options.rpy"),
-    browserFiles.has("gui.rpy"),
+    files.has("options.rpy"),
+    files.has("gui.rpy"),
     false,
   );
 }
@@ -810,12 +845,13 @@ export async function saveProjectBuildConfig(
   if (isTauri()) {
     return invoke<ProjectBuildConfig>("save_project_build_config", { projectRoot, config });
   }
-  const optText = browserFiles.get("options.rpy") ?? "";
-  const guiText = browserFiles.get("gui.rpy") ?? "";
+  const session = browserSession(projectRoot);
+  const optText = session.files.get("options.rpy") ?? "";
+  const guiText = session.files.get("gui.rpy") ?? "";
   const patched = patchOptionsAndGui(optText, guiText, config);
-  browserFiles.set("options.rpy", patched.optionsText);
-  if (browserFiles.has("gui.rpy")) browserFiles.set("gui.rpy", patched.guiText);
-  refreshBrowserIndex();
+  writeBrowserFile(session, "options.rpy", patched.optionsText);
+  if (session.files.has("gui.rpy")) writeBrowserFile(session, "gui.rpy", patched.guiText);
+  refreshBrowserIndex(session);
   return readProjectBuildConfig(projectRoot);
 }
 
@@ -849,11 +885,24 @@ export async function exportProjectZip(
   if (isTauri()) {
     return invoke<ZipExportResult>("export_project_zip", { projectRoot, destZipPath, includeRpyc });
   }
-  const prefix = browserIndex?.name ? slugifyBuildName(browserIndex.name) : "renpy_project";
-  const entries = Array.from(browserFiles.entries()).map(([rel, content]) => ({
-    path: `${prefix}/game/${rel}`,
-    content,
-  }));
+  const session = browserSession(projectRoot);
+  const prefix = session.index.name ? slugifyBuildName(session.index.name) : "renpy_project";
+  const entries: { path: string; content: string | Uint8Array }[] = Array.from(session.files.entries()).map(
+    ([rel, content]) => ({ path: `${prefix}/game/${rel}`, content }),
+  );
+  const skipped: string[] = [];
+  for (const asset of [...session.index.images, ...session.index.audio]) {
+    try {
+      const res = await fetch(assetUrl(asset.abs_path) ?? "");
+      if (!res.ok) throw new Error(String(res.status));
+      entries.push({
+        path: `${prefix}/game/${asset.rel_path}`,
+        content: new Uint8Array(await res.arrayBuffer()),
+      });
+    } catch {
+      skipped.push(asset.rel_path);
+    }
+  }
   const {listDrafts,parseDraft}=await import("./drafts");
   for (const group of ["designs","asset-edits"] as const) {
     for (const content of await listDrafts(projectRoot, group)) {
@@ -875,6 +924,7 @@ export async function exportProjectZip(
     output_path: fileName,
     file_count: entries.length,
     size_bytes: blob.size,
+    ...(skipped.length > 0 ? { skipped_files: skipped } : {}),
   };
 }
 
@@ -907,6 +957,9 @@ interface BrowserGuiBackup {
   guiRpy: string | null;
   stylesRpy: string | null;
   images: Record<string, string | null>;
+  /** 아직 덮어쓴 적이 없으면 false (예전 백업에는 없으며, 그때는 덮어쓴 것으로 본다) */
+  guiRpyPatched?: boolean;
+  stylesWritten?: boolean;
 }
 
 function browserGuiKey(prefix: string, root: string): string {
@@ -923,32 +976,11 @@ function extractGuiInitFromText(text: string): [number, number] {
   return [1280, 720];
 }
 
-function patchBrowserGuiRpyDefines(content: string, defines: { key: string; rhs: string }[]): string {
-  const lines = content.split("\n");
-  for (const d of defines) {
-    const prefix = `define ${d.key} =`;
-    let replaced = false;
-    for (let i = 0; i < lines.length; i += 1) {
-      const trimmed = lines[i].trimEnd().trim();
-      if (!trimmed.startsWith("#") && trimmed.startsWith(prefix)) {
-        const indentLen = lines[i].length - lines[i].trimStart().length;
-        lines[i] = `${lines[i].slice(0, indentLen)}define ${d.key} = ${d.rhs}`;
-        replaced = true;
-        break;
-      }
-    }
-    if (!replaced) {
-      lines.push(`define ${d.key} = ${d.rhs}`);
-    }
-  }
-  return lines.join("\n");
-}
-
 export async function readProjectGuiDesign(projectRoot: string): Promise<GuiDesignLoadResult> {
   if (isTauri()) {
     return invoke<GuiDesignLoadResult>("read_project_gui_design", { projectRoot });
   }
-  const guiRpy = browserFiles.get("gui.rpy") ?? "";
+  const guiRpy = browserSession(projectRoot).files.get("gui.rpy") ?? "";
   const [w, h] = extractGuiInitFromText(guiRpy);
   let savedDesignJson: string | null = null;
   let hasBackup = false;
@@ -978,21 +1010,33 @@ export async function applyProjectGuiDesign(
     return invoke<ApplyGuiDesignResult>("apply_project_gui_design", { projectRoot, request });
   }
 
+  const session = browserSession(projectRoot);
   let backupCreated = false;
   const backupKey = browserGuiKey(BROWSER_GUI_BACKUP_KEY_PREFIX, projectRoot);
   const warnings: string[] = [];
   try {
     const previous = localStorage.getItem(backupKey);
     const backup: BrowserGuiBackup = previous ? JSON.parse(previous) : {
-      guiRpy: browserFiles.get("gui.rpy") ?? null,
-      stylesRpy: browserFiles.get("gui_studio_styles.rpy") ?? null,
+      guiRpy: session.files.get("gui.rpy") ?? null,
+      stylesRpy: session.files.get("gui_studio_styles.rpy") ?? null,
       images: {},
+      guiRpyPatched: false,
+      stylesWritten: false,
     };
+    // Until a file is first overwritten its backup follows the user's own edits.
+    if (request.patch_gui_rpy && backup.guiRpyPatched === false) {
+      backup.guiRpy = session.files.get("gui.rpy") ?? null;
+      backup.guiRpyPatched = true;
+    }
+    if (request.write_styles_rpy && request.styles_rpy_content && backup.stylesWritten === false) {
+      backup.stylesRpy = session.files.get("gui_studio_styles.rpy") ?? null;
+      backup.stylesWritten = true;
+    }
     // A project can apply only code first, then include images in a later pass.
-    if (browserIndex && request.write_png_assets) {
+    if (request.write_png_assets) {
       for (const p of request.png_assets) {
         if (Object.hasOwn(backup.images, p.rel_path)) continue;
-        const existing = browserIndex.images.find(i => i.rel_path === p.rel_path);
+        const existing = session.index.images.find(i => i.rel_path === p.rel_path);
         backup.images[p.rel_path] = existing?.abs_path ?? null;
       }
     }
@@ -1008,19 +1052,19 @@ export async function applyProjectGuiDesign(
   }
 
   const updatedFiles: string[] = [];
-  if (request.patch_gui_rpy && browserFiles.has("gui.rpy")) {
-    const nextGui = patchBrowserGuiRpyDefines(browserFiles.get("gui.rpy") ?? "", request.gui_rpy_defines);
-    browserFiles.set("gui.rpy", nextGui);
+  if (request.patch_gui_rpy && session.files.has("gui.rpy")) {
+    const nextGui = patchRpyDefines(session.files.get("gui.rpy") ?? "", request.gui_rpy_defines);
+    writeBrowserFile(session, "gui.rpy", nextGui);
     updatedFiles.push("game/gui.rpy");
   }
   if (request.write_styles_rpy && request.styles_rpy_content) {
-    browserFiles.set("gui_studio_styles.rpy", request.styles_rpy_content);
+    writeBrowserFile(session, "gui_studio_styles.rpy", request.styles_rpy_content);
     updatedFiles.push("game/gui_studio_styles.rpy");
   }
 
   let pngCount = 0;
-  if (request.write_png_assets && browserIndex) {
-    const nextImages = [...browserIndex.images];
+  if (request.write_png_assets) {
+    const nextImages = [...session.index.images];
     for (const asset of request.png_assets) {
       const dataUrl = asset.base64_png.startsWith("data:")
         ? asset.base64_png
@@ -1044,9 +1088,9 @@ export async function applyProjectGuiDesign(
       updatedFiles.push(`game/${asset.rel_path}`);
       pngCount += 1;
     }
-    browserIndex = { ...browserIndex, images: nextImages };
+    session.index = { ...session.index, images: nextImages };
   }
-  refreshBrowserIndex();
+  refreshBrowserIndex(session);
   return {
     backup_created: backupCreated,
     updated_files: updatedFiles,
@@ -1062,40 +1106,42 @@ export async function restoreProjectGuiBackup(projectRoot: string): Promise<stri
   const backupKey = browserGuiKey(BROWSER_GUI_BACKUP_KEY_PREFIX, projectRoot);
   const raw = localStorage.getItem(backupKey);
   if (!raw) throw new Error("복원할 원본 GUI 백업이 없습니다.");
+  const session = browserSession(projectRoot);
   const bak = JSON.parse(raw) as BrowserGuiBackup;
   const restored: string[] = [];
-  if (bak.guiRpy !== null) {
-    browserFiles.set("gui.rpy", bak.guiRpy);
+  if (bak.guiRpyPatched !== false && bak.guiRpy !== null) {
+    writeBrowserFile(session, "gui.rpy", bak.guiRpy);
     restored.push("game/gui.rpy");
   }
-  if (bak.stylesRpy !== null) {
-    browserFiles.set("gui_studio_styles.rpy", bak.stylesRpy);
+  if (bak.stylesWritten === false) {
+    // never overwritten, so there is nothing to undo
+  } else if (bak.stylesRpy !== null) {
+    writeBrowserFile(session, "gui_studio_styles.rpy", bak.stylesRpy);
     restored.push("game/gui_studio_styles.rpy");
-  } else if (browserFiles.delete("gui_studio_styles.rpy")) {
+  } else if (session.files.delete("gui_studio_styles.rpy")) {
+    session.meta.delete("gui_studio_styles.rpy");
     restored.push("game/gui_studio_styles.rpy (삭제)");
   }
-  if (browserIndex) {
-    let nextImages = [...browserIndex.images];
-    for (const [rel, origUrl] of Object.entries(bak.images)) {
-      if (origUrl === null) {
-        for (const img of nextImages) {
-          if (img.rel_path === rel) revokeBrowserObjectUrl(img.abs_path);
-        }
-        nextImages = nextImages.filter((i) => i.rel_path !== rel);
-      } else {
-        const idx = nextImages.findIndex((i) => i.rel_path === rel);
-        if (idx >= 0) {
-          revokeBrowserObjectUrl(nextImages[idx].abs_path);
-          nextImages[idx] = { ...nextImages[idx], abs_path: origUrl };
-        }
+  let nextImages = [...session.index.images];
+  for (const [rel, origUrl] of Object.entries(bak.images)) {
+    if (origUrl === null) {
+      for (const img of nextImages) {
+        if (img.rel_path === rel) revokeBrowserObjectUrl(img.abs_path);
       }
-      restored.push(`game/${rel}`);
+      nextImages = nextImages.filter((i) => i.rel_path !== rel);
+    } else {
+      const idx = nextImages.findIndex((i) => i.rel_path === rel);
+      if (idx >= 0) {
+        revokeBrowserObjectUrl(nextImages[idx].abs_path);
+        nextImages[idx] = { ...nextImages[idx], abs_path: origUrl };
+      }
     }
-    browserIndex = { ...browserIndex, images: nextImages };
+    restored.push(`game/${rel}`);
   }
+  session.index = { ...session.index, images: nextImages };
   localStorage.removeItem(backupKey);
   localStorage.removeItem(browserGuiKey(BROWSER_GUI_DESIGN_KEY_PREFIX, projectRoot));
-  refreshBrowserIndex();
+  refreshBrowserIndex(session);
   return restored;
 }
 
@@ -1157,18 +1203,15 @@ export async function listManagedProjects(): Promise<ManagedProjectInfo[]> {
   if (isTauri()) {
     return invoke<ManagedProjectInfo[]>("list_managed_projects");
   }
-  if (!browserIndex) return [];
-  return [
-    {
-      name: browserIndex.name,
-      folder_name: browserIndex.root_path.split("/").filter(Boolean).pop() || "sample-project",
-      root_path: browserIndex.root_path,
-      script_count: browserIndex.scripts.length,
-      image_count: browserIndex.images.filter((i) => !i.is_gui).length,
-      audio_count: browserIndex.audio.length,
-      updated_epoch: Math.floor(Date.now() / 1000),
-    },
-  ];
+  return Array.from(browserSessions.values(), ({ index }) => ({
+    name: index.name,
+    folder_name: index.root_path.split("/").filter(Boolean).pop() || "sample-project",
+    root_path: index.root_path,
+    script_count: index.scripts.length,
+    image_count: index.images.filter((i) => !i.is_gui).length,
+    audio_count: index.audio.length,
+    updated_epoch: Math.floor(Date.now() / 1000),
+  }));
 }
 
 export async function importProjectZipFile(file: File): Promise<ProjectIndex> {
@@ -1206,6 +1249,10 @@ export async function exportProjectZipDownload(
       output_path: fileName,
       file_count: res.file_count,
       size_bytes: res.size_bytes,
+      sensitive_files: res.sensitive_files,
+      skipped_links: res.skipped_links,
+      warnings: res.warnings,
+      unverified: true,
     };
   }
   if (isTauri()) {
@@ -1237,7 +1284,7 @@ export async function importAssetFilesFromBlobs(
       files: encoded,
     });
   }
-  return importBrowserFiles(files, kind, targetSubdir);
+  return importBrowserFiles(projectRoot, files, kind, targetSubdir);
 }
 
 export async function importProjectFontFile(projectRoot: string, file: File): Promise<string> {

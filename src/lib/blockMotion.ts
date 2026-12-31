@@ -1,3 +1,4 @@
+import { expandedBlockRange, moveResultLine } from "./renpyParser";
 import type { BlockEditPatch } from "./types";
 
 export type LineRange = [number, number];
@@ -43,20 +44,12 @@ export function countLines(source: string): number {
   return endsWithNewline ? Math.max(0, count - 1) : count;
 }
 
-export function computeMoveFocusLine(
-  srcStart: number,
-  srcEnd: number,
-  targetAfterLine: number,
-  totalLines: number,
-): number {
-  if (targetAfterLine >= srcStart && targetAfterLine < srcEnd) {
-    return srcStart;
-  }
-  const len = Math.max(0, srcEnd - srcStart + 1);
-  const remaining = Math.max(0, totalLines - len);
-  const rawInsertPos = targetAfterLine >= srcEnd ? targetAfterLine - len : targetAfterLine;
-  const insertPos = Math.min(Math.max(0, rawInsertPos), remaining);
-  return insertPos + 1;
+function commonSuffixLines(prev: string, next: string, prevCount: number, nextCount: number): number {
+  const a = prev.split(/\r?\n/).slice(0, prevCount);
+  const b = next.split(/\r?\n/).slice(0, nextCount);
+  let n = 0;
+  while (n < a.length && n < b.length && a[a.length - 1 - n] === b[b.length - 1 - n]) n += 1;
+  return n;
 }
 
 export function computeBlockEditRange(
@@ -74,15 +67,22 @@ export function computeBlockEditRange(
 
   if (patch.op === "insert_after" || patch.op === "insert_kind_after") {
     const delta = nextLines - prevLines;
-    const pos = Math.min(Math.max(0, patch.after_line), prevLines);
+    // 여러 줄 문장 안쪽이 지정되면 실제로는 그 문장 뒤에 들어간다.
+    const pos = Math.max(
+      Math.min(Math.max(0, patch.after_line), prevLines),
+      prevLines - commonSuffixLines(prevContent, nextContent, prevLines, nextLines),
+    );
     const added: LineRange | null = delta > 0 ? [pos + 1, pos + delta] : null;
     return { removed: null, added, moved: null, arrivalRange: added };
   }
 
   if (patch.op === "delete") {
+    const removed = expandedBlockRange(prevContent, patch.start_line, patch.end_line);
+    // 본문이 비면 그 자리에 pass 줄이 들어간다.
+    const filler = nextLines - (prevLines - (removed[1] - removed[0] + 1));
     return {
-      removed: [patch.start_line, patch.end_line],
-      added: null,
+      removed,
+      added: filler > 0 ? [removed[0], removed[0] + filler - 1] : null,
       moved: null,
       arrivalRange: null,
     };
@@ -98,22 +98,19 @@ export function computeBlockEditRange(
   }
 
   // move
-  if (patch.target_after_line >= patch.src_start && patch.target_after_line < patch.src_end) {
-    return { removed: null, added: null, moved: null, arrivalRange: null };
-  }
-  const len = patch.src_end - patch.src_start + 1;
-  const toStart = computeMoveFocusLine(patch.src_start, patch.src_end, patch.target_after_line, prevLines);
+  const [fromStart, fromEnd] = expandedBlockRange(prevContent, patch.src_start, patch.src_end);
+  const len = fromEnd - fromStart + 1;
+  const toStart = moveResultLine(prevContent, patch.src_start, patch.src_end, patch.target_after_line);
   const toEnd = toStart + len - 1;
-  if (toStart === patch.src_start && toEnd === patch.src_end) {
+  if (toStart === fromStart) {
     return { removed: null, added: null, moved: null, arrivalRange: null };
   }
-  const moved: MovedLineRange = {
-    fromStart: patch.src_start,
-    fromEnd: patch.src_end,
-    toStart,
-    toEnd,
-  };
-  return { removed: null, added: null, moved, arrivalRange: [toStart, toEnd] };
+  const moved: MovedLineRange = { fromStart, fromEnd, toStart, toEnd };
+  // 떠난 자리의 본문이 비면 pass 줄이 남는다.
+  const filler = nextLines - prevLines;
+  const fillerStart = toStart > fromStart ? fromStart : fromStart + len;
+  const added: LineRange | null = filler > 0 ? [fillerStart, fillerStart + filler - 1] : null;
+  return { removed: null, added, moved, arrivalRange: [toStart, toEnd] };
 }
 
 export function mapLineAfterToBefore(
@@ -128,14 +125,7 @@ export function mapLineAfterToBefore(
     return newLine - (a1 - a0 + 1);
   }
 
-  if (edit.op === "delete") {
-    if (!edit.removed) return newLine;
-    const [r0, r1] = edit.removed;
-    if (newLine < r0) return newLine;
-    return newLine + (r1 - r0 + 1);
-  }
-
-  if (edit.op === "replace" || edit.op === "replace_kind") {
+  if (edit.op === "delete" || edit.op === "replace" || edit.op === "replace_kind") {
     if (!edit.removed) return newLine;
     const [r0, r1] = edit.removed;
     if (newLine < r0) return newLine;
@@ -151,10 +141,9 @@ export function mapLineAfterToBefore(
   if (newLine >= toStart && newLine <= toEnd) {
     return fromStart + (newLine - toStart);
   }
-  if (toStart > fromStart) {
-    if (newLine >= fromStart && newLine < toStart) return newLine + len;
-    return newLine;
-  }
-  if (newLine > toEnd && newLine <= fromEnd) return newLine - len;
-  return newLine;
+  const filler = edit.added ? edit.added[1] - edit.added[0] + 1 : 0;
+  // 옮긴 블록을 뺀 나머지 줄에서의 위치 → 원래 줄
+  const rest = newLine < toStart ? newLine : newLine - len;
+  if (rest < fromStart) return rest;
+  return rest < fromStart + filler ? null : rest - filler + len;
 }

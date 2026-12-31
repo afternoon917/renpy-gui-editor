@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import { deriveImageSpec } from "../lib/renpyParser";
 import { confirmAction } from "../lib/confirmDialog";
+import { isBundledSampleProject } from "../lib/sampleProject";
 import { useEditorStore } from "../store/editorStore";
 import { SilkIcon, type SilkIconName } from "./SilkIcon";
 import { SectionCard } from "./ui/SectionCard";
@@ -78,7 +79,7 @@ const FOLDER_ENTRIES: FolderEntry[] = [
     isDir: true,
     depth: 1,
     title: "자동 이미지 태그 폴더",
-    role: "이 폴더에 PNG/WebP/JPG를 넣으면 Ren'Py가 파일명을 공백 기준 태그로 자동 인식합니다.",
+    role: "이 폴더에 PNG/WebP/JPG를 넣으면 Ren'Py가 파일명을 소문자로 바꾸고 공백 기준으로 나눠 태그와 속성으로 자동 인식합니다. 하위 폴더 이름은 태그에 들어가지 않고, '_'와 '-'도 공백으로 바뀌지 않습니다.",
     tip: "좌측 이미지 탭에서 썸네일을 클릭하면 확대/사용 위치를 볼 수 있고, 코드 편집기 줄 위로 드래그하면 추천 코드를 바로 삽입합니다.",
     example:
       "images/bg lecturehall.jpg       -> scene bg lecturehall\nimages/sylvie green normal.png  -> show sylvie green normal\nimages/sylvie blue giggle.png   -> show sylvie blue giggle",
@@ -252,7 +253,7 @@ const offsets = new Map<LearnTab, number>();
 
 export function LearningHub() {
   const {
-    activeFile, cursorLine, completedChecklistIds,
+    activeFile, cursorLine, completedChecklistIds, projectIndex,
     toggleChecklistItem,
     openFile,
     insertSnippetAndFocus,
@@ -277,6 +278,7 @@ export function LearningHub() {
 
   const selectedFolder = FOLDER_ENTRIES.find((f) => f.id === selectedFolderId) ?? FOLDER_ENTRIES[0];
   const convertedTag = useMemo(() => deriveImageSpec(samplePath), [samplePath]);
+  const sampleOpen = useMemo(() => isBundledSampleProject(projectIndex), [projectIndex]);
   const progressPct = Math.round((completedChecklistIds.length / CHECKLIST_ITEMS.length) * 100);
 
   const runAction = (action: ChecklistItem["action"]) => {
@@ -454,7 +456,9 @@ export function LearningHub() {
                   bodyClassName="p-3 space-y-2.5"
                 >
                   <p className="text-[11px] ui-muted break-keep">
-                    <code className="ui-code-chip">game/images/</code> 하위 파일 경로를 입력하면 Ren&apos;Py 이미지 태그와 호출 코드를 바로 보여줍니다
+                    <code className="ui-code-chip">game/images/</code> 하위 파일 경로를 입력하면 Ren&apos;Py 이미지 태그와 호출 코드를 바로 보여줍니다.
+                    폴더는 빼고 파일명만 소문자로 바꿔 공백으로 나누며, <code className="ui-code-chip">_</code>와{" "}
+                    <code className="ui-code-chip">-</code>는 이름의 일부로 그대로 남습니다
                   </p>
                   <input
                     type="text"
@@ -490,6 +494,11 @@ export function LearningHub() {
 
           {tab === "syntax" && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {!sampleOpen && (
+                <p id="learn-sample-note" className="ui-tip md:col-span-2 p-2.5 text-[11px] leading-relaxed break-keep">
+                  ‘샘플에서 보기’는 공식 예제(The Question)가 열려 있을 때만 쓸 수 있습니다. 프로젝트 보관함의 <b>공식 예제(The Question) 열기</b>로 예제를 먼저 열어 주세요
+                </p>
+              )}
               {SYNTAX_LESSONS.map((lesson) => (
                 <SectionCard
                   key={lesson.id}
@@ -517,6 +526,9 @@ export function LearningHub() {
                   <div className="mt-auto pt-1 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
+                      disabled={!sampleOpen}
+                      aria-describedby={sampleOpen ? undefined : "learn-sample-note"}
+                      title={sampleOpen ? undefined : "공식 예제(The Question)를 열면 사용할 수 있습니다"}
                       onClick={() => void openFile(lesson.sampleFile, lesson.sampleLine)}
                       className="win98-btn-compact flex-1 text-[11px]"
                     >

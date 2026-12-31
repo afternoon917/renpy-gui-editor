@@ -349,7 +349,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const next = hasPane(tree, pane) ? activatePaneInTabs(tree, pane) : addPane(tree, pane);
       const nextMax = get().maximizedPane === pane ? get().maximizedPane : null;
       if (next !== tree || nextMax !== get().maximizedPane) {
-        commitTree(next, next !== tree ? null : get().activePresetId, nextMax);
+        commitTree(next, hasPane(tree, pane) ? get().activePresetId : null, nextMax);
       }
     },
 
@@ -462,7 +462,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const next = hasPane(tree, pane) ? activatePaneInTabs(tree, pane) : addAssetPane(tree, pane);
       const nextMax = get().assetMaximizedPane === pane ? get().assetMaximizedPane : null;
       if (next !== tree || nextMax !== get().assetMaximizedPane) {
-        commitAssetTree(next, next !== tree ? null : get().assetActivePresetId, nextMax);
+        commitAssetTree(next, hasPane(tree, pane) ? get().assetActivePresetId : null, nextMax);
       }
     },
 

@@ -18,6 +18,7 @@ import "@xyflow/react/dist/style.css";
 import dagre from "@dagrejs/dagre";
 import { isImeComposing, isTextInputElement } from "../lib/a11y";
 import { motionMs, playArrival, playMotion } from "../lib/motion";
+import { resolveGraphLine, resolveLabelLine } from "../lib/scriptLines";
 import { getThemeMeta } from "../lib/themes";
 import type { FlowNode } from "../lib/types";
 import { getCssZoomFactor } from "../lib/uiScale";
@@ -44,7 +45,7 @@ const LabelNode = memo(function LabelNode({ data }: NodeProps<Node<FlowNodeData>
         className="flow-end-card window w-[200px] cursor-pointer border-[var(--ui-border-strong)]"
       >
         <Handle type="target" position={Position.Top} className="!bg-[var(--ui-danger)] !w-2 !h-2 !border-[var(--ui-surface)]" />
-        <div className="title-bar !py-[2px] !px-[6px] inactive !bg-[var(--ui-subbar-bg)] !text-[var(--ui-subbar-text)]">
+        <div className="title-bar !py-[2px] !px-[6px] inactive ![background:var(--ui-subbar-bg)] !text-[var(--ui-subbar-text)]">
           <div className="title-bar-text flex items-center justify-between gap-2 w-full text-[10.5px] !text-[var(--ui-subbar-text)]">
             <span className="inline-flex items-center gap-1 font-bold">
               <SilkIcon name="flag_red" size={11} />
@@ -71,7 +72,7 @@ const LabelNode = memo(function LabelNode({ data }: NodeProps<Node<FlowNodeData>
             ? "!bg-gradient-to-r !from-[#800000] !to-[#c00000] !text-white"
             : data.is_entry
               ? ""
-              : "inactive !bg-[var(--ui-subbar-bg)] !text-[var(--ui-subbar-text)]"
+              : "inactive ![background:var(--ui-subbar-bg)] !text-[var(--ui-subbar-text)]"
         }`}
       >
         <div
@@ -111,7 +112,7 @@ const nodeTypes = { labelNode: LabelNode };
 const viewports = new Map<string, Viewport>();
 
 function FlowGraphInner() {
-  const { graph, activeFile, cursorLine, projectIndex, uiTheme, openFile, refreshGraph, setWorkspace, setStatus } = useEditorStore();
+  const { graph, blocks, activeFile, cursorLine, projectIndex, uiTheme, openFile, refreshGraph, setWorkspace, setStatus } = useEditorStore();
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
   const { fitView, setCenter, zoomTo, getViewport, setViewport } = useReactFlow();
   const project = projectIndex?.root_path ?? "";
@@ -146,8 +147,22 @@ function FlowGraphInner() {
       void fitView({ duration: 0 });
     }
   }, [project, fitView, setViewport]);
-  const current = graph?.nodes.filter(n => n.file === activeFile && n.line <= cursorLine && !n.missing && !n.is_ending)
-    .sort((a,b) => b.line - a.line)[0]?.id;
+  // Graph lines come from the saved file; map them onto the open buffer before comparing or jumping.
+  const liveLine = (file: string, line: number, target?: string) =>
+    graph && file === activeFile ? resolveGraphLine(graph, blocks, file, line, target) : line;
+  const openGraphLine = (file: string, line: number, target?: string) =>
+    void openFile(file, liveLine(file, line, target), false, { arrival: true });
+  const openEdge = (d: FlowEdgeData) => openGraphLine(d.file, d.line, d.targetName);
+  const openNode = (n: FlowNode) => openGraphLine(n.file, n.line, n.is_ending ? "END" : undefined);
+  const labelNodes = useMemo(
+    () =>
+      (graph?.nodes ?? [])
+        .filter((n) => n.file === activeFile && !n.missing && !n.is_ending)
+        .map((n) => ({ id: n.id, line: resolveLabelLine(blocks, n.label_name, n.line) }))
+        .sort((a, b) => b.line - a.line),
+    [graph, blocks, activeFile],
+  );
+  const current = labelNodes.find((n) => n.line <= cursorLine)?.id;
   const selected = selection ?? current;
   const themeMeta = getThemeMeta(uiTheme);
   const isDark = themeMeta.isDark;
@@ -403,7 +418,7 @@ function FlowGraphInner() {
         } else {
           const selEdge = edges.find((ed) => ed.id === edgeId);
           if (selEdge?.data?.file && selEdge.data.line) {
-            void openFile(selEdge.data.file, selEdge.data.line, false, { arrival: true });
+            openEdge(selEdge.data);
           }
         }
         return;
@@ -421,7 +436,7 @@ function FlowGraphInner() {
         } else {
           const nd = graph?.nodes.find((n) => n.id === nodeId);
           if (nd && !nd.missing) {
-            void openFile(nd.file, nd.line, false, { arrival: true });
+            openNode(nd);
           }
         }
         return;
@@ -434,11 +449,11 @@ function FlowGraphInner() {
       setSelection(undefined);
       return;
     }
-    if (e.key === "Enter" && selectedEdgeId) {
+    if (e.key === "Enter" && selectedEdgeId && !targetEl?.closest("button")) {
       const selEdge = edges.find((ed) => ed.id === selectedEdgeId);
       if (selEdge?.data?.file && selEdge.data.line) {
         e.preventDefault();
-        void openFile(selEdge.data.file, selEdge.data.line, false, { arrival: true });
+        openEdge(selEdge.data);
         return;
       }
     }
@@ -507,9 +522,9 @@ function FlowGraphInner() {
       {graph && graph.warnings.length > 0 && (
         <div className="px-2 py-1 ui-tip text-[11px] flex items-center gap-1.5 shrink-0 overflow-x-auto">
           <SilkIcon name="error" size={14} />
-          <b className="text-[var(--ui-danger)]">경고 {graph.warnings.length}건:</b>
+          <b>경고 {graph.warnings.length}건:</b>
           {graph.warnings.map((w, i) => (
-            <button key={i} type="button" className="win98-btn-compact !min-h-[19px] text-[10px]" onClick={() => void openFile(w.file, w.line, false, { arrival: true })}>
+            <button key={i} type="button" className="win98-btn-compact !min-h-[19px] text-[10px]" onClick={() => openGraphLine(w.file, w.line)}>
               {w.message} ({w.file}:L{w.line})
             </button>
           ))}
@@ -548,6 +563,7 @@ function FlowGraphInner() {
         <ReactFlow<Node<FlowNodeData>, Edge<FlowEdgeData>>
           nodes={rfNodes}
           edges={rfEdges}
+          nodesDraggable={false}
           nodeTypes={nodeTypes}
           fitView={!initial}
           defaultViewport={initial}
@@ -569,7 +585,7 @@ function FlowGraphInner() {
             setFocusedEdgeId(null);
           }}
           onNodeDoubleClick={(_e, node) => {
-            if (!node.data.missing) void openFile(node.data.file, node.data.line, false, { arrival: true });
+            if (!node.data.missing) openNode(node.data);
           }}
           onEdgeClick={(_e, edge) => {
             setSelectedEdgeId(edge.id);
@@ -577,7 +593,7 @@ function FlowGraphInner() {
           }}
           onEdgeDoubleClick={(_e, edge) => {
             const d = edge.data;
-            if (d?.file && d.line) void openFile(d.file, d.line, false, { arrival: true });
+            if (d?.file && d.line) openEdge(d);
           }}
           onEdgeMouseEnter={(_e, edge) => setHoveredEdgeId(edge.id)}
           onEdgeMouseLeave={(_e, edge) => setHoveredEdgeId((prev) => (prev === edge.id ? null : prev))}
@@ -596,7 +612,7 @@ function FlowGraphInner() {
                   icon: "bullet_go",
                   disabled: d.missing,
                   onSelect: () => {
-                    if (!d.missing) void openFile(d.file, d.line, false, { arrival: true });
+                    if (!d.missing) openNode(d);
                   },
                 },
                 {
@@ -685,7 +701,7 @@ function FlowGraphInner() {
                   <button
                     type="button"
                     className="win98-btn-compact !min-h-[20px] !px-2 text-[10px] shrink-0"
-                    onClick={() => void openFile(activeEdge.data!.file, activeEdge.data!.line, false, { arrival: true })}
+                    onClick={() => openEdge(activeEdge.data!)}
                   >
                     이동
                   </button>
@@ -718,7 +734,7 @@ function FlowGraphInner() {
                   <button
                     type="button"
                     className="win98-btn-compact !min-h-[20px] !px-2 text-[10px] shrink-0"
-                    onClick={() => void openFile(activeNode.file, activeNode.line, false, { arrival: true })}
+                    onClick={() => openNode(activeNode)}
                   >
                     이동
                   </button>

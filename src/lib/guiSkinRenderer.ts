@@ -2,7 +2,10 @@ import {boxTop} from "./guiPosition";
 import {
   getEffectiveSlotBorders,
   GUI_SLOT_META,
+  guiPx,
+  guiScale,
   hexWithOpacityToRgba,
+  isSafeGuiImageUrl,
   parseCssColorToRgba,
   rgbaToCss,
   sanitizeSvgCode,
@@ -31,6 +34,8 @@ interface SurfaceRenderOpts {
   borderRadius: number;
   shadow: GuiShadowSpec;
   pattern: GuiPatternKind;
+  /** 720p 기준 고정 크기(패턴·그림자 여백)에 곱하는 배율 */
+  scale: number;
 }
 
 function makeCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
@@ -247,8 +252,9 @@ export function motifBackground(pattern: GuiPatternKind, color: string): string 
 
 function renderSurfaceCanvas(opts: SurfaceRenderOpts): HTMLCanvasElement {
   const { canvas, ctx } = makeCanvas(opts.width, opts.height);
-  const shPadX = opts.shadow.enabled ? Math.min(18, Math.abs(opts.shadow.x) + opts.shadow.blur * 0.65) : 0;
-  const shPadY = opts.shadow.enabled ? Math.min(18, Math.abs(opts.shadow.y) + opts.shadow.blur * 0.65) : 0;
+  const k = opts.scale;
+  const shPadX = opts.shadow.enabled ? Math.min(18 * k, Math.abs(opts.shadow.x) + opts.shadow.blur * 0.65) : 0;
+  const shPadY = opts.shadow.enabled ? Math.min(18 * k, Math.abs(opts.shadow.y) + opts.shadow.blur * 0.65) : 0;
   const halfB = opts.borderStyle === "none" ? 0 : opts.borderWidth / 2;
 
   const left = Math.max(opts.padX ?? shPadX, halfB);
@@ -270,7 +276,10 @@ function renderSurfaceCanvas(opts: SurfaceRenderOpts): HTMLCanvasElement {
   ctx.fill();
   ctx.restore();
 
-  drawPatternOverlay(ctx, opts.pattern, left, top, drawW, drawH, opts.borderRadius, opts.borderColor);
+  ctx.save();
+  ctx.scale(k, k);
+  drawPatternOverlay(ctx, opts.pattern, left / k, top / k, drawW / k, drawH / k, opts.borderRadius / k, opts.borderColor);
+  ctx.restore();
 
   if (opts.borderWidth > 0 && opts.borderStyle !== "none") {
     ctx.save();
@@ -281,11 +290,11 @@ function renderSurfaceCanvas(opts: SurfaceRenderOpts): HTMLCanvasElement {
       traceRoundedRect(ctx, left, top, drawW, drawH, opts.borderRadius);
       ctx.stroke();
     } else if (opts.borderStyle === "double") {
-      const outer = Math.max(1.5, opts.borderWidth * 0.42);
+      const outer = Math.max(1.5 * k, opts.borderWidth * 0.42);
       ctx.lineWidth = outer;
       traceRoundedRect(ctx, left, top, drawW, drawH, opts.borderRadius);
       ctx.stroke();
-      const gap = outer + 2;
+      const gap = outer + 2 * k;
       if (drawW > gap * 3 && drawH > gap * 3) {
         traceRoundedRect(ctx, left + gap, top + gap, drawW - gap * 2, drawH - gap * 2, Math.max(0, opts.borderRadius - gap));
         ctx.stroke();
@@ -321,10 +330,12 @@ async function rasterizeOverrideToCanvas(
 
   let srcUrl: string | null = null;
   if (ov.mode === "image" && ov.imageDataUrl) {
+    if (!isSafeGuiImageUrl(ov.imageDataUrl)) throw new Error("원격 이미지 주소는 사용할 수 없습니다.");
     srcUrl = ov.imageDataUrl;
   } else if (ov.mode === "svg" && ov.svgCode) {
     const safe = sanitizeSvgCode(ov.svgCode, defaultW, defaultH);
-    if (safe.ok) srcUrl = safe.dataUrl;
+    if (!safe.ok) throw new Error(safe.error);
+    srcUrl = safe.dataUrl;
   }
   if (!srcUrl) return null;
 
@@ -419,29 +430,36 @@ export function renderOverlayCanvas(width: number, height: number, bg: GuiBackgr
   return canvas;
 }
 
-function renderBarCanvas(w: number, h: number, color: string, radius: number): HTMLCanvasElement {
+function renderBarCanvas(w: number, h: number, color: string, radius: number, scale: number): HTMLCanvasElement {
   const { canvas, ctx } = makeCanvas(w, h);
-  traceRoundedRect(ctx, 0, 2, w, h - 4, radius);
+  traceRoundedRect(ctx, 0, 2 * scale, w, h - 4 * scale, radius);
   ctx.fillStyle = color;
   ctx.fill();
   return canvas;
 }
 
-function renderThumbCanvas(w: number, h: number, fill: string, border: string): HTMLCanvasElement {
+function renderThumbCanvas(w: number, h: number, fill: string, border: string, scale: number): HTMLCanvasElement {
   const { canvas, ctx } = makeCanvas(w, h);
-  traceRoundedRect(ctx, 1, 2, w - 2, h - 4, Math.min(w, h) / 2);
+  traceRoundedRect(ctx, scale, 2 * scale, w - 2 * scale, h - 4 * scale, Math.min(w, h) / 2);
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.strokeStyle = border;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.5 * scale;
   ctx.stroke();
   return canvas;
 }
 
-/** Generates all 21+ standard Ren'Py GUI PNG assets (applying custom image/SVG slot overrides where set). */
-export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<GeneratedGuiAsset[]> {
+/** Generates all 21+ standard Ren'Py GUI PNG assets (applying custom image/SVG slot overrides where set).
+ * 사용자 이미지·SVG를 읽지 못하면 던집니다. onSlotError를 주면 알리고 CSS로 만든 이미지로 대신합니다(미리보기용). */
+export async function renderAllGuiSkinPngs(
+  spec: GuiThemeSpec,
+  onSlotError?: (slotId: GuiSlotId, message: string) => void,
+): Promise<GeneratedGuiAsset[]> {
   const W = spec.resolution.width;
   const H = spec.resolution.height;
+  const px = (v: number) => guiPx(spec, v);
+  const scale = guiScale(spec.resolution);
+  const slotSize = (slotId: GuiSlotId) => GUI_SLOT_META.find((m) => m.id === slotId)!.getDefaultSize(spec);
   const assets: GeneratedGuiAsset[] = [];
 
   const getOverrideOr = async (
@@ -453,8 +471,11 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
     try {
       const ov = await rasterizeOverrideToCanvas(spec, slotId, defaultW, defaultH);
       if (ov) return ov;
-    } catch {
-      // fall back to CSS surface if image failed to load
+    } catch (e) {
+      const label = GUI_SLOT_META.find((m) => m.id === slotId)?.label ?? slotId;
+      const message = `${label}: ${e instanceof Error ? e.message : String(e)}`;
+      if (!onSlotError) throw new Error(message);
+      onSlotError(slotId, message);
     }
     return fallback();
   };
@@ -463,11 +484,12 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   const tbTotalH = Math.round(spec.textbox.height + spec.textbox.marginBottom);
   const tbCanvas = await getOverrideOr("textbox", W, tbTotalH, () =>
     renderSurfaceCanvas({
+      scale,
       width: W,
       height: tbTotalH,
       padX: spec.textbox.marginX,
-      padTop: spec.textbox.shadow.enabled ? Math.min(16, spec.textbox.shadow.blur * 0.6) : 2,
-      padBottom: Math.max(2, spec.textbox.marginBottom),
+      padTop: spec.textbox.shadow.enabled ? Math.min(px(16), spec.textbox.shadow.blur * 0.6) : px(2),
+      padBottom: Math.max(px(2), spec.textbox.marginBottom),
       background: spec.textbox.background,
       borderWidth: spec.textbox.borderWidth,
       borderStyle: spec.textbox.borderStyle,
@@ -481,11 +503,12 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
 
   const phoneTbH = Math.round(tbTotalH * 1.25);
   const phoneTbCanvas = renderSurfaceCanvas({
+    scale,
     width: W,
     height: phoneTbH,
     padX: Math.round(spec.textbox.marginX * 0.5),
-    padTop: 8,
-    padBottom: Math.max(2, spec.textbox.marginBottom),
+    padTop: px(8),
+    padBottom: Math.max(px(2), spec.textbox.marginBottom),
     background: spec.textbox.background,
     borderWidth: spec.textbox.borderWidth,
     borderStyle: spec.textbox.borderStyle,
@@ -497,14 +520,15 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   assets.push(toGeneratedAsset("gui/phone/textbox.png", "모바일 대사창", phoneTbCanvas));
 
   // 2. Namebox
+  const nbSize = slotSize("namebox");
   const nbBorders = getEffectiveSlotBorders(spec, "namebox");
-  const nbCanvas = await getOverrideOr("namebox", 300, 48, () =>
+  const nbCanvas = await getOverrideOr("namebox", nbSize.width, nbSize.height, () =>
     renderSurfaceCanvas({
-      width: 300,
-      height: 48,
-      padX: 4,
-      padTop: 3,
-      padBottom: 4,
+      scale,
+      ...nbSize,
+      padX: px(4),
+      padTop: px(3),
+      padBottom: px(4),
       background: spec.namebox.background,
       borderWidth: spec.namebox.borderWidth,
       borderStyle: spec.namebox.borderStyle,
@@ -518,15 +542,16 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
 
   // 3. Choice buttons (idle / hover)
   const chBorders = getEffectiveSlotBorders(spec, "choice_idle");
-  const chW = Math.max(300, Math.round(spec.choice.width));
-  const chH = 52;
+  const chW = Math.max(px(300), Math.round(spec.choice.width));
+  const chH = slotSize("choice_idle").height;
   const chIdleCanvas = await getOverrideOr("choice_idle", chW, chH, () =>
     renderSurfaceCanvas({
+      scale,
       width: chW,
       height: chH,
-      padX: 6,
-      padTop: 4,
-      padBottom: 6,
+      padX: px(6),
+      padTop: px(4),
+      padBottom: px(6),
       background: spec.choice.idle.background,
       borderWidth: spec.choice.idle.borderWidth,
       borderStyle: spec.choice.idle.borderStyle,
@@ -541,11 +566,12 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   const chHoverBorders = getEffectiveSlotBorders(spec, "choice_hover");
   const chHoverCanvas = await getOverrideOr("choice_hover", chW, chH, () =>
     renderSurfaceCanvas({
+      scale,
       width: chW,
       height: chH,
-      padX: 6,
-      padTop: 4,
-      padBottom: 6,
+      padX: px(6),
+      padTop: px(4),
+      padBottom: px(6),
       background: spec.choice.hover.background,
       borderWidth: spec.choice.hover.borderWidth,
       borderStyle: spec.choice.hover.borderStyle,
@@ -565,11 +591,12 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       "gui/button/quick_idle_background.png",
       "빠른 메뉴 (기본)",
       renderSurfaceCanvas({
-        width: 100,
-        height: 30,
-        padX: 1,
-        padTop: 1,
-        padBottom: 1,
+        scale,
+        width: px(100),
+        height: px(30),
+        padX: px(1),
+        padTop: px(1),
+        padBottom: px(1),
         background: { mode: "solid", color: rgbaToCss({ ...qIdleBg, a: 1 }), gradientEnd: "#000000", gradientAngle: 90, opacity: qIdleBg.a },
         borderWidth: 0,
         borderStyle: "none",
@@ -585,11 +612,12 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       "gui/button/quick_hover_background.png",
       "빠른 메뉴 (마우스를 올렸을 때)",
       renderSurfaceCanvas({
-        width: 100,
-        height: 30,
-        padX: 1,
-        padTop: 1,
-        padBottom: 1,
+        scale,
+        width: px(100),
+        height: px(30),
+        padX: px(1),
+        padTop: px(1),
+        padBottom: px(1),
         background: { mode: "solid", color: rgbaToCss({ ...qHoverBg, a: 1 }), gradientEnd: "#000000", gradientAngle: 90, opacity: qHoverBg.a },
         borderWidth: 0,
         borderStyle: "none",
@@ -605,16 +633,17 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       "gui/button/idle_background.png",
       "기본 버튼 (기본)",
       renderSurfaceCanvas({
-        width: 300,
-        height: 40,
-        padX: 2,
-        padTop: 2,
-        padBottom: 2,
+        scale,
+        width: px(300),
+        height: px(40),
+        padX: px(2),
+        padTop: px(2),
+        padBottom: px(2),
         background: { ...spec.choice.idle.background, opacity: Math.min(0.45, spec.choice.idle.background.opacity) },
         borderWidth: 0,
         borderStyle: "none",
         borderColor: spec.palette.accent,
-        borderRadius: Math.min(10, spec.choice.idle.borderRadius),
+        borderRadius: Math.min(px(10), spec.choice.idle.borderRadius),
         shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
         pattern: "none",
       }),
@@ -625,16 +654,17 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
       "gui/button/hover_background.png",
       "기본 버튼 (마우스를 올렸을 때)",
       renderSurfaceCanvas({
-        width: 300,
-        height: 40,
-        padX: 2,
-        padTop: 2,
-        padBottom: 2,
+        scale,
+        width: px(300),
+        height: px(40),
+        padX: px(2),
+        padTop: px(2),
+        padBottom: px(2),
         background: spec.choice.hover.background,
-        borderWidth: 1,
+        borderWidth: Math.max(1, px(1)),
         borderStyle: "solid",
         borderColor: spec.palette.hover,
-        borderRadius: Math.min(10, spec.choice.hover.borderRadius),
+        borderRadius: Math.min(px(10), spec.choice.hover.borderRadius),
         shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
         pattern: "none",
       }),
@@ -642,52 +672,54 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   );
 
   // 5. Save Slot Buttons
+  const slotSz = slotSize("slot_idle");
   const slotBorders = getEffectiveSlotBorders(spec, "slot_idle");
-  const slotIdle = await getOverrideOr("slot_idle", 276, 206, () =>
+  const slotIdle = await getOverrideOr("slot_idle", slotSz.width, slotSz.height, () =>
     renderSurfaceCanvas({
-      width: 276,
-      height: 206,
-      padX: 4,
-      padTop: 4,
-      padBottom: 4,
+      scale,
+      ...slotSz,
+      padX: px(4),
+      padTop: px(4),
+      padBottom: px(4),
       background: spec.frame.background,
-      borderWidth: Math.max(1, Math.min(3, spec.frame.borderWidth)),
+      borderWidth: Math.max(1, Math.min(px(3), spec.frame.borderWidth)),
       borderStyle: spec.frame.borderStyle === "none" ? "solid" : spec.frame.borderStyle,
       borderColor: hexWithOpacityToRgba(spec.palette.idle, 0.55),
-      borderRadius: Math.min(16, spec.frame.borderRadius),
+      borderRadius: Math.min(px(16), spec.frame.borderRadius),
       shadow: { enabled: false, x: 0, y: 0, blur: 0, color: "#00000000" },
       pattern: spec.frame.pattern,
     }),
   );
   assets.push(toGeneratedAsset("gui/button/slot_idle_background.png", "저장 슬롯 (기본)", slotIdle, "slot_idle", slotBorders));
 
-  const slotHover = await getOverrideOr("slot_hover", 276, 206, () =>
+  const slotHover = await getOverrideOr("slot_hover", slotSz.width, slotSz.height, () =>
     renderSurfaceCanvas({
-      width: 276,
-      height: 206,
-      padX: 4,
-      padTop: 4,
-      padBottom: 4,
+      scale,
+      ...slotSz,
+      padX: px(4),
+      padTop: px(4),
+      padBottom: px(4),
       background: spec.choice.hover.background,
-      borderWidth: 2,
+      borderWidth: Math.max(1, px(2)),
       borderStyle: "solid",
       borderColor: spec.palette.accent,
-      borderRadius: Math.min(16, spec.frame.borderRadius),
-      shadow: { enabled: true, x: 0, y: 0, blur: 8, color: hexWithOpacityToRgba(spec.palette.accent, 0.45) },
+      borderRadius: Math.min(px(16), spec.frame.borderRadius),
+      shadow: { enabled: true, x: 0, y: 0, blur: px(8), color: hexWithOpacityToRgba(spec.palette.accent, 0.45) },
       pattern: spec.frame.pattern,
     }),
   );
   assets.push(toGeneratedAsset("gui/button/slot_hover_background.png", "저장 슬롯 (마우스를 올렸을 때)", slotHover, "slot_hover", slotBorders));
 
   // 6. Frame, Notify, Skip
+  const frameSize = slotSize("frame");
   const frameBorders = getEffectiveSlotBorders(spec, "frame");
-  const frameCanvas = await getOverrideOr("frame", 600, 250, () =>
+  const frameCanvas = await getOverrideOr("frame", frameSize.width, frameSize.height, () =>
     renderSurfaceCanvas({
-      width: 600,
-      height: 250,
-      padX: 10,
-      padTop: 8,
-      padBottom: 12,
+      scale,
+      ...frameSize,
+      padX: px(10),
+      padTop: px(8),
+      padBottom: px(12),
       background: spec.frame.background,
       borderWidth: spec.frame.borderWidth,
       borderStyle: spec.frame.borderStyle,
@@ -699,31 +731,33 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   );
   assets.push(toGeneratedAsset("gui/frame.png", "확인/일반 프레임", frameCanvas, "frame", frameBorders));
 
+  const notifySize = slotSize("notify");
   const notifyBorders = getEffectiveSlotBorders(spec, "notify");
-  const notifyCanvas = await getOverrideOr("notify", 922, 48, () =>
+  const notifyCanvas = await getOverrideOr("notify", notifySize.width, notifySize.height, () =>
     renderSurfaceCanvas({
-      width: 922,
-      height: 48,
-      padX: 4,
-      padTop: 2,
-      padBottom: 4,
+      scale,
+      ...notifySize,
+      padX: px(4),
+      padTop: px(2),
+      padBottom: px(4),
       background: spec.notify.background,
       borderWidth: spec.notify.borderWidth,
       borderStyle: spec.notify.borderWidth > 0 ? "solid" : "none",
       borderColor: spec.notify.borderColor,
       borderRadius: spec.notify.borderRadius,
-      shadow: { enabled: true, x: 0, y: 2, blur: 6, color: "rgba(0,0,0,0.45)" },
+      shadow: { enabled: true, x: 0, y: px(2), blur: px(6), color: "rgba(0,0,0,0.45)" },
       pattern: "none",
     }),
   );
   assets.push(toGeneratedAsset("gui/notify.png", "알림", notifyCanvas, "notify", notifyBorders));
 
   const skipCanvas = renderSurfaceCanvas({
-    width: 240,
-    height: 44,
-    padX: 4,
-    padTop: 2,
-    padBottom: 4,
+    scale,
+    width: px(240),
+    height: px(44),
+    padX: px(4),
+    padTop: px(2),
+    padBottom: px(4),
     background: spec.notify.background,
     borderWidth: spec.notify.borderWidth,
     borderStyle: spec.notify.borderWidth > 0 ? "solid" : "none",
@@ -753,12 +787,12 @@ export async function renderAllGuiSkinPngs(spec: GuiThemeSpec): Promise<Generate
   assets.push(toGeneratedAsset("gui/overlay/confirm.png", "확인 배경 딤", confirmOv.canvas));
 
   // 8. Bars & Horizontal Sliders
-  assets.push(toGeneratedAsset("gui/bar/left.png", "게이지 채움", renderBarCanvas(350, 36, spec.palette.accent, 6)));
-  assets.push(toGeneratedAsset("gui/bar/right.png", "게이지 배경", renderBarCanvas(350, 36, spec.palette.muted, 6)));
-  assets.push(toGeneratedAsset("gui/slider/horizontal_idle_bar.png", "슬라이더 바(기본)", renderBarCanvas(350, 30, spec.palette.muted, 6)));
-  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_bar.png", "슬라이더 바(마우스를 올렸을 때)", renderBarCanvas(350, 30, spec.palette.hoverMuted, 6)));
-  assets.push(toGeneratedAsset("gui/slider/horizontal_idle_thumb.png", "슬라이더 핸들(기본)", renderThumbCanvas(16, 30, spec.palette.accent, "#ffffffaa")));
-  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_thumb.png", "슬라이더 핸들(마우스를 올렸을 때)", renderThumbCanvas(16, 30, spec.palette.hover, "#ffffff")));
+  assets.push(toGeneratedAsset("gui/bar/left.png", "게이지 채움", renderBarCanvas(px(350), px(36), spec.palette.accent, px(6), scale)));
+  assets.push(toGeneratedAsset("gui/bar/right.png", "게이지 배경", renderBarCanvas(px(350), px(36), spec.palette.muted, px(6), scale)));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_idle_bar.png", "슬라이더 바(기본)", renderBarCanvas(px(350), px(30), spec.palette.muted, px(6), scale)));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_bar.png", "슬라이더 바(마우스를 올렸을 때)", renderBarCanvas(px(350), px(30), spec.palette.hoverMuted, px(6), scale)));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_idle_thumb.png", "슬라이더 핸들(기본)", renderThumbCanvas(px(16), px(30), spec.palette.accent, "#ffffffaa", scale)));
+  assets.push(toGeneratedAsset("gui/slider/horizontal_hover_thumb.png", "슬라이더 핸들(마우스를 올렸을 때)", renderThumbCanvas(px(16), px(30), spec.palette.hover, "#ffffff", scale)));
 
   return assets;
 }
@@ -834,6 +868,7 @@ function canvasToGuide(path: string, label: string, canvas: HTMLCanvasElement): 
 export function renderBlueprintGuideAssets(spec: GuiThemeSpec): BlueprintGuideAsset[] {
   const W = spec.resolution.width;
   const H = spec.resolution.height;
+  const px = (v: number) => guiPx(spec, v);
   const out: BlueprintGuideAsset[] = [];
 
   // 00_FULL_STAGE_GUIDE.png
@@ -850,7 +885,7 @@ export function renderBlueprintGuideAssets(spec: GuiThemeSpec): BlueprintGuideAs
     ctx.fillText("포토샵/클립스튜디오/Figma에서 이 이미지를 밑그림 레이어로 올리고, 투명 배경 PNG로 내보내 재반입하세요.", 28, 64);
 
     // Notify guide
-    drawDashedRect(ctx, 24, 90, 620, 48, "#fbbf24", "rgba(251,191,36,0.12)", "notify.png (922x48) 알림 영역");
+    drawDashedRect(ctx, px(24), px(90), px(620), px(48), "#fbbf24", "rgba(251,191,36,0.12)", `notify.png (${px(922)}x${px(48)}) 알림 영역`);
 
     // Choice guide
     const chX = (W - spec.choice.width) / 2;
@@ -859,10 +894,10 @@ export function renderBlueprintGuideAssets(spec: GuiThemeSpec): BlueprintGuideAs
       chX,
       Math.round(H * 0.28),
       spec.choice.width,
-      52,
+      px(52),
       "#c084fc",
       "rgba(192,132,252,0.16)",
-      `choice_idle/hover (${spec.choice.width}x52)`,
+      `choice_idle/hover (${spec.choice.width}x${px(52)})`,
     );
 
     // Textbox guide
@@ -884,8 +919,8 @@ export function renderBlueprintGuideAssets(spec: GuiThemeSpec): BlueprintGuideAs
       ctx,
       spec.namebox.xOffset,
       tbY + spec.namebox.yOffset,
-      300,
-      48,
+      px(300),
+      px(48),
       "#f472b6",
       "rgba(244,114,182,0.22)",
       `namebox.png (x:${spec.namebox.xOffset}, y:${spec.namebox.yOffset})`,

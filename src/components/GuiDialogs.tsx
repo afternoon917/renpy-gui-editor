@@ -196,8 +196,12 @@ export function GuiPresets({
   }
   function load() {
     if (!selection) return;
-    if (selection.kind === "personal")
-      useDesign(personalDesign(selection.preset, current), selection.preset.css);
+    if (selection.kind === "personal") {
+      const { preset } = selection;
+      // 치수를 환산했다면 저장된 CSS는 이전 해상도 기준이라 새로 만듭니다.
+      const sameSize = preset.spec.resolution.height === current.resolution.height;
+      useDesign(personalDesign(preset, current), sameSize ? preset.css : undefined);
+    }
     else useDesign(switchGuiPreset(current, selection.spec.presetId));
     close();
   }
@@ -279,8 +283,8 @@ export function GuiPresets({
           <>
             <p className="ui-muted">
               {personal
-                ? "저장한 글꼴과 이미지도 불러옵니다. 현재 해상도는 유지됩니다."
-                : "기본 프리셋은 현재 해상도와 글꼴, 사용자 이미지를 유지합니다."}
+                ? "저장한 글꼴과 이미지도 불러옵니다. 크기는 현재 해상도에 맞춥니다."
+                : "글꼴과 사용자 이미지는 유지하고, 크기는 현재 해상도에 맞춥니다."}
             </p>
             {personal && (
               <button

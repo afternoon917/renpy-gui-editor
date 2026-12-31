@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isImeComposing, useFocusTrap } from "../lib/a11y";
 import * as api from "../lib/api";
+import { useBackdropDismiss } from "../lib/backdropDismiss";
+import { confirmAction } from "../lib/confirmDialog";
 import {
   ACCENT_SWATCHES,
   previewTemplateFiles,
@@ -77,12 +79,34 @@ export function NewProjectModal() {
 
   const handoff = useModalHandoff(newProjectOpen);
 
+  const formSnapshot = JSON.stringify([
+    gameTitle, folderName, buildName, parentDir, version, language, width, height, themeMode, accentColor,
+    template, hasSound, hasMusic, hasVoice, aboutText, customFontPath, useSdkGenerateGui,
+  ]);
+  const openedSnapshotRef = useRef(formSnapshot);
+  useEffect(() => {
+    if (newProjectOpen) openedSnapshotRef.current = formSnapshot;
+  }, [newProjectOpen]);
+
+  const requestClose = async () => {
+    if (busy) return;
+    if (formSnapshot !== openedSnapshotRef.current) {
+      const ok = await confirmAction({
+        title: "작성 중인 새 프로젝트",
+        message: "프로젝트를 아직 만들지 않았습니다. 창을 닫을까요?\n(입력한 내용은 앱을 끄기 전까지 이 창에 남아 있습니다.)",
+        confirmLabel: "닫기",
+        cancelLabel: "계속 작성",
+      });
+      if (!ok) return;
+    }
+    setNewProjectOpen(false);
+  };
+  const backdrop = useBackdropDismiss(() => void requestClose());
+
   useFocusTrap(dialogRef, newProjectOpen, {
     initialFocusRef: titleInputRef,
     restoreFocus: true,
-    onEscape: () => {
-      if (!busy) setNewProjectOpen(false);
-    },
+    onEscape: () => void requestClose(),
   });
 
   useEffect(() => {
@@ -178,17 +202,14 @@ export function NewProjectModal() {
       about_text: aboutText,
       custom_font_path: canPickDir ? customFontPath : null,
     };
-    const prevStatus = useEditorStore.getState().statusMessage;
     const ok = await createNewProject(opts, canPickDir && sdkReady && useSdkGenerateGui);
     setBusy(false);
     if (ok) {
       announce(`새 프로젝트 생성됨: ${opts.game_title}`);
       setNewProjectOpen(false);
     } else {
-      const msg = useEditorStore.getState().statusMessage;
-      if (msg && msg !== prevStatus && msg.includes("실패")) {
-        setError(msg);
-      }
+      // null when the user cancelled
+      setError(useEditorStore.getState().lastProjectError);
     }
   };
 
@@ -196,9 +217,7 @@ export function NewProjectModal() {
     <div
       data-handoff={handoff ? "1" : undefined}
       className="studio-modal-backdrop z-[90] bg-black/45 flex items-center justify-center p-4"
-      onClick={() => {
-        if (!busy) setNewProjectOpen(false);
-      }}
+      {...backdrop}
     >
       <div
         ref={dialogRef}
@@ -220,7 +239,7 @@ export function NewProjectModal() {
             <span>새 Ren&apos;Py 프로젝트 만들기</span>
           </div>
           <div className="title-bar-controls">
-            <button type="button" aria-label="Close" disabled={busy} onClick={() => setNewProjectOpen(false)} />
+            <button type="button" aria-label="Close" disabled={busy} onClick={() => void requestClose()} />
           </div>
         </div>
 
@@ -431,8 +450,8 @@ export function NewProjectModal() {
                         aria-label={`강조색 ${sw.label}`}
                         aria-pressed={accentColor.toLowerCase() === sw.hex}
                         onClick={() => setAccentColor(sw.hex)}
-                        style={{ backgroundColor: sw.hex }}
-                        className={`w-4 h-4 rounded-sm border ${
+                        style={{ background: sw.hex }}
+                        className={`win98-plain-btn w-4 h-4 rounded-sm border ${
                           accentColor.toLowerCase() === sw.hex ? "ring-2 ring-offset-1 ring-[var(--ui-text)] border-white" : "border-black/25"
                         }`}
                       />
@@ -533,7 +552,7 @@ export function NewProjectModal() {
                           <span>{selected ? "●" : "○"}</span>
                           <span>{tpl.title}</span>
                           {tpl.badge && (
-                            <span className="px-1 py-0 text-[9px] rounded-sm bg-[var(--ui-accent)] text-white">
+                            <span className="px-1 py-0 text-[9px] rounded-sm bg-[var(--ui-accent)] text-[var(--ui-accent-text)]">
                               {tpl.badge}
                             </span>
                           )}

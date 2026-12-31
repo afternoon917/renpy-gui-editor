@@ -37,7 +37,9 @@ describe("v0.6 project file and translation helpers", () => {
     expect(tpl).toContain('new "The Question"');
 
     const dlgTpl = buildTranslationTemplate("korean", "script.rpy", script, "dialogue");
-    expect(dlgTpl).toContain("translate korean start_01:");
+    // Dialogue ids contain a hash only Ren'Py can compute, so nothing but guidance is emitted.
+    expect(dlgTpl.split("\n").every((l) => l === "" || l.startsWith("#"))).toBe(true);
+    expect(dlgTpl).toContain("Generate Translations");
 
     const scTpl = buildScriptTemplate("chapter2.rpy", "label");
     expect(scTpl).toContain("label chapter2:");

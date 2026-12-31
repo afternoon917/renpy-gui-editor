@@ -1,13 +1,19 @@
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { computeRovingIndex, isImeComposing } from "../lib/a11y";
 import {
+  blockInsertPosition,
+  focusLineAfterDelete,
+  NO_STORY_POSITION,
+  planDuplicate,
+} from "../lib/blockInsert";
+import {
   type ArrivalSignal,
   type BlockEditSignal,
-  computeMoveFocusLine,
-  countLines,
   mapLineAfterToBefore,
 } from "../lib/blockMotion";
+import { collectLabelNames, uniqueLabelName } from "../lib/insertPosition";
 import { playArrival, playMotion } from "../lib/motion";
+import { expandedBlockRange, moveResultLine } from "../lib/renpyParser";
 import type { BlockKind, ScriptBlock } from "../lib/types";
 import { useEditorStore } from "../store/editorStore";
 import { useLayoutStore } from "../store/layoutStore";
@@ -232,29 +238,52 @@ function findBlockRowForLine(listEl: HTMLElement, line: number): HTMLElement | n
   return null;
 }
 
+function currentLabelNames(): Set<string> {
+  const { allScriptContents, activeFile, content } = useEditorStore.getState();
+  return collectLabelNames(activeFile ? { ...allScriptContents, [activeFile]: content } : allScriptContents);
+}
+
+/** 지정한 블록(기본은 선택한 블록, 없으면 커서 줄) 아래에 장면 이벤트를 넣는다. */
+async function insertStoryBlock(kind: BlockKind, target?: ScriptBlock): Promise<boolean> {
+  const { content, blocks, selectedBlockIndex, cursorLine, applyEdit, setStatus } = useEditorStore.getState();
+  const block = target ?? (selectedBlockIndex !== null ? blocks[selectedBlockIndex] : undefined);
+  const pos = blockInsertPosition(content, block, cursorLine);
+  if (!pos) {
+    setStatus(NO_STORY_POSITION);
+    useUiOverlayStore.getState().announce(NO_STORY_POSITION);
+    return false;
+  }
+  const ok = await applyEdit(
+    { op: "insert_kind_after", after_line: pos.afterLine, indent: pos.indent, kind },
+    pos.afterLine + 1,
+  );
+  if (ok && pos.note) setStatus(pos.note);
+  return ok;
+}
+
 export function BlockInsertMenuButton() {
-  const blocks = useEditorStore((s) => s.blocks);
-  const selectedBlockIndex = useEditorStore((s) => s.selectedBlockIndex);
-  const cursorLine = useEditorStore((s) => s.cursorLine);
   const projectIndex = useEditorStore((s) => s.projectIndex);
   const applyEdit = useEditorStore((s) => s.applyEdit);
   const announce = useUiOverlayStore((s) => s.announce);
-
-  const currentBlock = selectedBlockIndex !== null ? blocks[selectedBlockIndex] : undefined;
-  const insertAfter = currentBlock?.end_line ?? cursorLine;
-  const insertIndent = currentBlock?.kind.type === "label" ? currentBlock.indent + 4 : (currentBlock?.indent ?? 4);
 
   const firstBg = projectIndex?.images.find((i) => !i.is_gui && i.tag === "bg")?.spec ?? "bg lecturehall";
   const firstChar = projectIndex?.images.find((i) => !i.is_gui && i.tag !== "bg")?.spec ?? "sylvie green normal";
   const firstSpeaker = projectIndex?.characters[0]?.var_name ?? null;
   const firstMusic = projectIndex?.audio[0]?.rel_path ?? "illurock.opus";
 
-  const quickInsert = async (kind: BlockKind, indentOverride?: number) => {
-    await applyEdit(
-      { op: "insert_kind_after", after_line: insertAfter, indent: indentOverride ?? insertIndent, kind },
-      insertAfter + 1,
+  const quickInsert = async (kind: BlockKind) => {
+    if (await insertStoryBlock(kind)) announce("새 이벤트가 추가되었습니다");
+  };
+
+  const insertLabel = async () => {
+    const { blocks, selectedBlockIndex, cursorLine } = useEditorStore.getState();
+    const after = (selectedBlockIndex !== null ? blocks[selectedBlockIndex]?.end_line : undefined) ?? cursorLine;
+    const name = uniqueLabelName("new_scene", currentLabelNames());
+    const ok = await applyEdit(
+      { op: "insert_kind_after", after_line: after, indent: 0, kind: { type: "label", name } },
+      after + 1,
     );
-    announce("새 이벤트가 추가되었습니다");
+    if (ok) announce(`새 라벨 ${name}이(가) 추가되었습니다`);
   };
 
   const items = [
@@ -328,7 +357,7 @@ export function BlockInsertMenuButton() {
       id: "ins-label",
       label: "새 라벨 (label)",
       icon: "flag_purple" as const,
-      onSelect: () => void quickInsert({ type: "label", name: "new_scene" }, 0),
+      onSelect: () => void insertLabel(),
     },
     {
       id: "ins-jump",
@@ -433,12 +462,12 @@ export function ScenarioBlockList() {
     activeFile,
     blocks,
     selectedBlockIndex,
-    cursorLine,
     projectIndex,
     lastBlockEdit,
     arrival,
     selectBlock,
     applyEdit,
+    setStatus,
   } = useEditorStore();
   const ensurePaneVisible = useLayoutStore((s) => s.ensurePaneVisible);
   const openContextMenu = useUiOverlayStore((s) => s.openContextMenu);
@@ -541,62 +570,72 @@ export function ScenarioBlockList() {
     useUiOverlayStore.getState().clearFocusRequest();
   }, [focusRequest]);
 
-  const currentBlock = selectedBlockIndex !== null ? blocks[selectedBlockIndex] : undefined;
-  const insertAfter = currentBlock?.end_line ?? cursorLine;
-  const insertIndent = currentBlock?.kind.type === "label" ? currentBlock.indent + 4 : (currentBlock?.indent ?? 4);
-
-  const quickInsert = async (kind: BlockKind, indentOverride?: number) => {
-    const ok = await applyEdit(
-      { op: "insert_kind_after", after_line: insertAfter, indent: indentOverride ?? insertIndent, kind },
-      insertAfter + 1,
-    );
-    if (ok) announce("새 블록이 삽입되었습니다");
+  const quickInsert = async (kind: BlockKind) => {
+    if (await insertStoryBlock(kind)) announce("새 블록이 삽입되었습니다");
   };
 
   const firstBg = projectIndex?.images.find((i) => !i.is_gui && i.tag === "bg")?.spec ?? "bg lecturehall";
   const firstChar = projectIndex?.images.find((i) => !i.is_gui && i.tag !== "bg")?.spec ?? "sylvie green normal";
   const firstSpeaker = projectIndex?.characters[0]?.var_name ?? null;
 
-  const moveBlockUp = (idx: number) => {
+  const notify = (message: string) => {
+    setStatus(message);
+    announce(message);
+  };
+
+  const isFoldedAt = (idx: number) => Boolean(owners[idx] && folded.has(owners[idx]!));
+  const isFoldedLabel = (idx: number) => blocks[idx]?.kind.type === "label" && isFoldedAt(idx);
+
+  /** insertIdx 번째 블록 앞으로 옮긴다. 화면에 안 보이는 줄의 소속 라벨이 바뀌는 이동은 막는다. */
+  const moveBlock = (idx: number, insertIdx: number, afterLine: number, done: string) => {
     const block = blocks[idx];
-    const prev = blocks[idx - 1];
-    if (!block || !prev) return;
-    const totalLines = countLines(useEditorStore.getState().content);
-    const focus = computeMoveFocusLine(block.start_line, block.end_line, prev.start_line - 1, totalLines);
-    void applyEdit(
-      { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: prev.start_line - 1 },
-      focus,
-    ).then((ok) => {
-      if (ok) announce("블록을 위로 이동했습니다");
+    if (!block) return;
+    if (isFoldedLabel(idx)) {
+      notify("접힌 라벨을 이동하려면 먼저 펼치세요");
+      return;
+    }
+    if (block.kind.type === "label" && insertIdx > 0 && isFoldedAt(insertIdx - 1) && blocks[insertIdx] && blocks[insertIdx].kind.type !== "label") {
+      notify("접힌 라벨 안으로는 라벨을 옮길 수 없습니다. 먼저 펼치세요");
+      return;
+    }
+    try {
+      const landed = moveResultLine(useEditorStore.getState().content, block.start_line, block.end_line, afterLine);
+      if (landed === block.start_line) {
+        notify("이 블록은 그 위치로 옮길 수 없습니다");
+        return;
+      }
+    } catch {
+      // 옮길 수 없는 이유는 applyEdit가 알린다.
+    }
+    void applyEdit({
+      op: "move",
+      src_start: block.start_line,
+      src_end: block.end_line,
+      target_after_line: afterLine,
+    }).then((ok) => {
+      if (ok) announce(done);
     });
   };
 
+  const moveBlockUp = (idx: number) => {
+    const prev = blocks[idx - 1];
+    if (prev) moveBlock(idx, idx - 1, prev.start_line - 1, "블록을 위로 이동했습니다");
+  };
+
   const moveBlockDown = (idx: number) => {
-    const block = blocks[idx];
     const next = blocks[idx + 1];
-    if (!block || !next) return;
-    const ownerKey = owners[idx];
-    if (block.kind.type === "label" && ownerKey && folded.has(ownerKey)) {
-      announce("접힌 라벨을 이동하려면 먼저 펼치세요");
-      return;
-    }
-    const totalLines = countLines(useEditorStore.getState().content);
-    const focus = computeMoveFocusLine(block.start_line, block.end_line, next.end_line, totalLines);
-    void applyEdit(
-      { op: "move", src_start: block.start_line, src_end: block.end_line, target_after_line: next.end_line },
-      focus,
-    ).then((ok) => {
-      if (ok) announce("블록을 아래로 이동했습니다");
-    });
+    if (next) moveBlock(idx, idx + 2, next.end_line, "블록을 아래로 이동했습니다");
   };
 
   const duplicateBlock = (idx: number) => {
     const block = blocks[idx];
     if (!block) return;
-    void applyEdit(
-      { op: "insert_after", after_line: block.end_line, text: block.raw_text },
-      block.end_line + 1,
-    ).then((ok) => {
+    const plan = planDuplicate(useEditorStore.getState().content, block, currentLabelNames());
+    if (!plan) {
+      notify("elif/else는 짝이 되는 if 없이 복제할 수 없습니다");
+      return;
+    }
+    void applyEdit({ op: "insert_after", after_line: plan.afterLine, text: plan.text }, plan.focusLine).then((ok) => {
       if (ok) announce("블록이 복제되었습니다");
     });
   };
@@ -604,9 +643,15 @@ export function ScenarioBlockList() {
   const deleteBlock = (idx: number) => {
     const block = blocks[idx];
     if (!block) return;
+    if (isFoldedLabel(idx)) {
+      notify("접힌 라벨을 삭제하려면 먼저 펼치세요");
+      return;
+    }
+    const { content } = useEditorStore.getState();
+    const [start, end] = expandedBlockRange(content, block.start_line, block.end_line);
     void applyEdit(
-      { op: "delete", start_line: block.start_line, end_line: block.end_line },
-      Math.max(1, block.start_line - 1),
+      { op: "delete", start_line: start, end_line: end },
+      focusLineAfterDelete(content, start, end, idx),
     ).then((ok) => {
       if (ok) announce("블록이 삭제되었습니다 (Ctrl+Z로 되돌리기)");
     });
@@ -651,14 +696,9 @@ export function ScenarioBlockList() {
           shortcut: "Ins",
           icon: "comment",
           onSelect: () =>
-            void applyEdit(
-              {
-                op: "insert_kind_after",
-                after_line: block.end_line,
-                indent: block.kind.type === "label" ? block.indent + 4 : block.indent,
-                kind: { type: "dialogue", speaker: firstSpeaker, attrs: [], text: "새 대사", transition: null },
-              },
-              block.end_line + 1,
+            void insertStoryBlock(
+              { type: "dialogue", speaker: firstSpeaker, attrs: [], text: "새 대사", transition: null },
+              block,
             ),
         },
         {
@@ -674,7 +714,7 @@ export function ScenarioBlockList() {
           label: "위로 이동",
           shortcut: "Alt+↑",
           icon: "arrow_up",
-          disabled: idx === 0,
+          disabled: idx === 0 || isFoldedLabel(idx),
           onSelect: () => moveBlockUp(idx),
         },
         {
@@ -682,7 +722,7 @@ export function ScenarioBlockList() {
           label: "아래로 이동",
           shortcut: "Alt+↓",
           icon: "arrow_down",
-          disabled: idx === blocks.length - 1 || (block.kind.type === "label" && Boolean(owners[idx] && folded.has(owners[idx]!))),
+          disabled: idx === blocks.length - 1 || isFoldedLabel(idx),
           onSelect: () => moveBlockDown(idx),
         },
         { type: "separator" },
@@ -706,30 +746,23 @@ export function ScenarioBlockList() {
     }
     const src = blocks[dragIdx];
     const tgt = blocks[targetIdx];
-    const srcOwner = owners[dragIdx];
     setDragIdx(null);
     setDropOverIdx(null);
     if (!src || !tgt) return;
-    if (src.kind.type === "label" && srcOwner && folded.has(srcOwner)) {
-      announce("접힌 라벨을 이동하려면 먼저 펼치세요");
-      return;
-    }
-    const afterLine = dragIdx < targetIdx ? tgt.end_line : tgt.start_line - 1;
-    const totalLines = countLines(useEditorStore.getState().content);
-    const focus = computeMoveFocusLine(src.start_line, src.end_line, afterLine, totalLines);
-    void applyEdit(
-      { op: "move", src_start: src.start_line, src_end: src.end_line, target_after_line: afterLine },
-      focus,
-    );
+    if (dragIdx < targetIdx) moveBlock(dragIdx, targetIdx + 1, tgt.end_line, "블록을 아래로 이동했습니다");
+    else moveBlock(dragIdx, targetIdx, tgt.start_line - 1, "블록을 위로 이동했습니다");
   };
 
   const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     isKeyRepeatRef.current = e.repeat;
     if (isImeComposing(e) || blocks.length === 0) return;
     const currentIdx = selectedBlockIndex ?? 0;
+    // 선택이 없을 때 첫 블록을 지우거나 옮기지 않는다.
+    const hasSelection = selectedBlockIndex !== null;
 
     if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
+      if (!hasSelection) return;
       if (e.key === "ArrowUp") moveBlockUp(currentIdx);
       else moveBlockDown(currentIdx);
       return;
@@ -737,7 +770,7 @@ export function ScenarioBlockList() {
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
       e.preventDefault();
-      duplicateBlock(currentIdx);
+      if (hasSelection) duplicateBlock(currentIdx);
       return;
     }
 
@@ -749,7 +782,7 @@ export function ScenarioBlockList() {
 
     if (e.key === "Delete" || e.key === "Backspace") {
       e.preventDefault();
-      deleteBlock(currentIdx);
+      if (hasSelection) deleteBlock(currentIdx);
       return;
     }
 
@@ -991,7 +1024,7 @@ export function ScenarioBlockList() {
                     e.stopPropagation();
                     moveBlockUp(idx);
                   }}
-                  disabled={idx === 0}
+                  disabled={idx === 0 || isFoldedLabel(idx)}
                   className="win98-btn-compact"
                   aria-label="위로 이동"
                   title="위로 이동 (Alt+↑)"
@@ -1005,7 +1038,7 @@ export function ScenarioBlockList() {
                     e.stopPropagation();
                     moveBlockDown(idx);
                   }}
-                  disabled={idx === blocks.length - 1 || (block.kind.type === "label" && Boolean(owners[idx] && folded.has(owners[idx]!)))}
+                  disabled={idx === blocks.length - 1 || isFoldedLabel(idx)}
                   className="win98-btn-compact"
                   aria-label="아래로 이동"
                   title="아래로 이동 (Alt+↓)"

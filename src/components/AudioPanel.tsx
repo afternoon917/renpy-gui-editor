@@ -87,6 +87,10 @@ export function AudioPanel(props: PanelProps & { audio: AudioBuffer }) {
     stop();
     setMsg("");
   }, [e, seam]);
+  // 정지 버튼이 화면에서 사라지면 소리만 남지 않게 멈춘다.
+  useEffect(() => {
+    if (props.stageHidden || !stageSlot) stop();
+  }, [props.stageHidden, stageSlot]);
   useEffect(
     () => () => {
       generation.current++;

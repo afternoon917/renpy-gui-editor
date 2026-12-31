@@ -20,6 +20,11 @@ export function isTextInputElement(target: EventTarget | null): boolean {
   return false;
 }
 
+/** Elements with their own Ctrl+Z history. A <select> takes typing but has none. */
+export function isTextUndoTarget(target: EventTarget | null): boolean {
+  return isTextInputElement(target) && (target as HTMLElement).tagName !== "SELECT";
+}
+
 const FOCUS_MODALITY_KEYS = new Set([
   "Tab",
   "ArrowUp",
@@ -277,4 +282,18 @@ export function cyclePaneRegion(direction: 1 | -1): boolean {
   }
   targetRegion.focus();
   return true;
+}
+
+/**
+ * 열린 메뉴가 받은 포커스가 단축키 등으로 밖으로 옮겨지면 알린다. 메뉴가 포커스를 받기 전의 이동은
+ * 메뉴를 연 동작의 일부이므로 무시한다. 해제 함수를 돌려준다.
+ */
+export function onFocusLeft(isInside: (target: Node) => boolean, callback: () => void): () => void {
+  let entered = false;
+  const onFocusIn = (e: Event) => {
+    if (isInside(e.target as Node)) entered = true;
+    else if (entered) callback();
+  };
+  window.addEventListener("focusin", onFocusIn, { capture: true });
+  return () => window.removeEventListener("focusin", onFocusIn, { capture: true });
 }

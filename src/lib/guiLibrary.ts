@@ -1,4 +1,4 @@
-import { cloneGuiSpec } from "./guiDesign";
+import { scaleGuiSpec } from "./guiDesign";
 import type { GuiThemeSpec } from "./types";
 
 export type PersonalPreset = {
@@ -9,8 +9,9 @@ export type PersonalPreset = {
 };
 
 export function personalDesign(preset: PersonalPreset, current: GuiThemeSpec) {
-  const spec = cloneGuiSpec(preset.spec);
-  spec.resolution = { ...current.resolution };
+  const spec = scaleGuiSpec(preset.spec, current.resolution);
+  // 저장할 때의 프로젝트 gui.rpy에서 읽은 값은 다른 프로젝트에 쓰지 않습니다.
+  delete spec.sourceDefines;
   return spec;
 }
 

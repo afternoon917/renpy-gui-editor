@@ -1,3 +1,4 @@
+import { isWindowsReservedName } from "./projectHelpers";
 import { deriveImageSpec } from "./renpyParser";
 
 export type AssetTabKind = "gui" | "image" | "audio";
@@ -184,6 +185,9 @@ export function normalizeNewFolderPath(
     }
     if (/[<>:"|?*\x00-\x1f]/.test(seg) || seg.endsWith(".")) {
       return { ok: false, error: `폴더 이름에 사용할 수 없는 문자가 있습니다: ${seg}` };
+    }
+    if (isWindowsReservedName(seg)) {
+      return { ok: false, error: `Windows 예약 이름은 폴더 이름으로 사용할 수 없습니다: ${seg}` };
     }
   }
   const baseDefault = kind === "image" ? "images" : "audio";

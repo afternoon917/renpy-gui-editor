@@ -47,6 +47,19 @@ function defaultForMode(mode: ConfirmRequest["mode"]): ConfirmResult {
   return undefined;
 }
 
+/** 열려 있는 확인 창이 닫힐 때까지 기다린다. 이어지는 다른 확인 창이 먼저 뜨도록 한 틱 양보한다. */
+async function waitForIdleDialog(): Promise<void> {
+  while (useConfirmDialogStore.getState().request !== null) {
+    await new Promise<void>((resolve) => {
+      const stop = useConfirmDialogStore.subscribe((s) => {
+        if (s.request !== null) return;
+        stop();
+        setTimeout(resolve, 0);
+      });
+    });
+  }
+}
+
 function enqueueDialog(req: Omit<ConfirmRequest, "resolve">): Promise<ConfirmResult> {
   if (testHandler) {
     return Promise.resolve(testHandler(req));
@@ -95,8 +108,12 @@ export async function confirmUnsaved(opts: {
   discardLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
+  /** 다른 확인 창이 열려 있으면 자동 취소하지 않고 차례를 기다린다. */
+  wait?: boolean;
 }): Promise<"save" | "discard" | "cancel"> {
-  const res = await enqueueDialog({ mode: "unsaved", ...opts });
+  const { wait, ...req } = opts;
+  if (wait) await waitForIdleDialog();
+  const res = await enqueueDialog({ mode: "unsaved", ...req });
   if (res === "save" || res === "discard" || res === "cancel") return res;
   return "cancel";
 }

@@ -12,7 +12,8 @@ import {
   type MediaKind,
 } from "../lib/drafts";
 import { confirmAction, confirmUnsaved } from "../lib/confirmDialog";
-import { getGuiPreset, parseGuiCss, serializeGuiCss } from "../lib/guiDesign";
+import { getGuiPreset, parseGuiCss, scaleGuiSpec, serializeGuiCss } from "../lib/guiDesign";
+import { type ExternalGuiMerge, mergeExternalGuiEdits } from "../lib/guiExternalEdits";
 import type { GuiThemeSpec } from "../lib/types";
 
 export interface MediaHistoryBridge {
@@ -60,6 +61,8 @@ export const useBench = create<Workbench>(() => initial);
 const { getState: get, setState: set } = useBench;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let loadToken = 0;
+/** '나중에'를 고른 복구본. 같은 세션에서 다시 묻지 않는다. */
+const postponedRecovery = new Set<string>();
 const remember = (root: string, id: string) => {
   try {
     localStorage.setItem("studio:last:" + root, id);
@@ -75,6 +78,9 @@ export function setMediaHistory(bridge: MediaHistoryBridge | null) {
 }
 export function cancelRecoveryTimer() {
   clearTimeout(timer);
+}
+export function resumeRecoveryTimer() {
+  if (get().dirty) schedule();
 }
 export async function clearCurrentRecovery() {
   const { root, current } = get();
@@ -122,7 +128,11 @@ function schedule() {
 }
 export async function recover() {
   const { current, dirty, busy, root } = get();
-  if (!current || !dirty || busy || !root) return true;
+  if (!current || !dirty || !root) return true;
+  if (busy) {
+    schedule();
+    return true;
+  }
   try {
     await writeDraft(root, "recovery", current.id, current);
     return true;
@@ -166,7 +176,13 @@ export function syncGui() {
   const { activeGuiDesign: spec, activeGuiCss: css } = editor.getState();
   if (spec && get().ready && get().current?.data.kind === "gui") updateDraft({ kind: "gui", spec, css });
 }
-export async function initBench(root: string, spec: GuiThemeSpec, applied: Record<string, string> = {}) {
+/** external이 있으면 모든 GUI 시안에 합치고, 설치한 시안의 병합 결과를 돌려준다. */
+export async function initBench(
+  root: string,
+  spec: GuiThemeSpec,
+  applied: Record<string, string> = {},
+  external?: { guiRpy: string; lastApplied: Record<string, string> },
+): Promise<ExternalGuiMerge | undefined> {
   const token = ++loadToken;
   clearTimeout(timer);
   set({ ...initial, root, applied });
@@ -186,22 +202,49 @@ export async function initBench(root: string, spec: GuiThemeSpec, applied: Recor
           const d = parseDraft(raw);
           if (i === 2) {
             const old = docs.find((x) => x.id === d.id);
-            let shouldRecover = false;
+            // 저장본이 더 최신이면 묻지 않고 복구본을 정리한다.
+            let choice: "save" | "discard" | "cancel" = "discard";
             if (!old || old.updated < d.updated) {
-              shouldRecover = await confirmAction({
+              if (postponedRecovery.has(root + "\n" + d.id)) continue;
+              choice = await confirmUnsaved({
                 title: "작업 복구",
-                message: "저장하지 않은 ‘" + d.name + "’ 작업을 복구할까요?",
-                confirmLabel: "복구",
-                cancelLabel: "건너뛰기",
+                message:
+                  "저장하지 않은 ‘" +
+                  d.name +
+                  "’ 작업을 복구할까요?\n‘나중에’를 고르면 복구본을 보관하고 다음에 앱을 열 때 다시 묻습니다.",
+                saveLabel: "복구",
+                discardLabel: "버리기",
+                cancelLabel: "나중에",
+                wait: true,
               });
               if (token !== loadToken || editor.getState().projectIndex?.root_path !== root) return;
             }
-            if (shouldRecover) {
-              const duplicate = old && d.data.kind === "gui";
+            if (choice === "cancel") {
+              postponedRecovery.add(root + "\n" + d.id);
+              if (old || d.id === "base") {
+                // 같은 id의 작업본을 다시 편집·저장할 때 보관한 복구본이 지워지지 않도록 옮긴다.
+                const kept = { ...d, id: crypto.randomUUID() };
+                postponedRecovery.add(root + "\n" + kept.id);
+                await writeDraft(root, "recovery", kept.id, kept);
+                await writeDraft(root, "recovery", d.id, null);
+              }
+              continue;
+            }
+            if (choice === "save") {
+              const duplicate =
+                d.data.kind === "gui" &&
+                (old || docs.some((x) => x.data.kind === "gui" && x.name === d.name));
+              let name = d.name;
+              if (duplicate) {
+                name += " (복구)";
+                for (let n = 2; docs.some((x) => x.data.kind === "gui" && x.name === name); n++)
+                  name = d.name + " (복구 " + n + ")";
+              }
               const restored = {
                 ...d,
                 id: duplicate ? crypto.randomUUID() : d.id,
-                name: duplicate ? d.name + " (복구)" : d.name,
+                name,
+                updated: Math.max(Date.now(), d.updated),
               };
               await writeDraft(root, groupOf(restored), restored.id, restored);
               if (token !== loadToken || editor.getState().projectIndex?.root_path !== root) return;
@@ -227,6 +270,15 @@ export async function initBench(root: string, spec: GuiThemeSpec, applied: Recor
       id: "base",
       updated: 0,
     };
+    // 어느 시안을 열거나 적용하더라도 gui.rpy에서 직접 고친 값을 되돌리지 않도록 모두 합친다.
+    const merges = new Map<string, ExternalGuiMerge>();
+    for (const [i, doc] of docs.entries()) {
+      if (!external || doc.data.kind !== "gui") continue;
+      const merge = mergeExternalGuiEdits(doc.data.spec, external.guiRpy, external.lastApplied);
+      merges.set(doc.id, merge);
+      if (merge.spec !== doc.data.spec)
+        docs[i] = { ...doc, data: { kind: "gui", spec: merge.spec, css: serializeGuiCss(merge.spec) } };
+    }
     if (!docs.some((d) => d.data.kind === "gui")) docs.push(base);
     docs.sort((a,b)=>b.updated-a.updated);
     set({
@@ -236,6 +288,7 @@ export async function initBench(root: string, spec: GuiThemeSpec, applied: Recor
     });
     const first = docs.find(d=>d.id===last)??docs.find(d=>d.data.kind==="gui")!
     install(first,true);
+    return merges.get((first.data.kind === "gui" ? first : docs.find((d) => d.data.kind === "gui"))!.id);
   } catch (e) {
     if (token === loadToken) fail(e);
   }
@@ -334,8 +387,8 @@ export async function nameDraft(name: string) {
     await saveDraft({ ...current, name: name.trim() });
     return;
   }
-  const spec = getGuiPreset("renpy-default");
-  spec.resolution = editor.getState().activeGuiDesign?.resolution ?? spec.resolution;
+  const preset = getGuiPreset("renpy-default");
+  const spec = scaleGuiSpec(preset, editor.getState().activeGuiDesign?.resolution ?? preset.resolution);
   const data: DraftData = rename === "new" ? { kind: "gui", spec, css: serializeGuiCss(spec) } : current.data;
   if (rename === "new" && !(await leaveDraft())) return;
   if (root !== get().root) return;

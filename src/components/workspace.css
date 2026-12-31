@@ -18,6 +18,10 @@
   flex: 1;
   position: relative;
 }
+/* Tailwind .hidden보다 뒤에 로드되므로 '넓게' 보기에서 편집기를 직접 숨긴다 */
+.asset-modal.hidden {
+  display: none;
+}
 .aw-bar,
 .aw-error {
   display: flex;
@@ -294,6 +298,12 @@
   background: var(--ui-chrome-bg);
   border-bottom: 1px solid var(--ui-border);
   flex-shrink: 0;
+}
+/* 좁은 작업대에서 버튼 묶음(shrink-0)이 잘리지 않고 안쪽에서 줄바꿈되도록 */
+.aw-browser-bar > div {
+  flex-shrink: 1;
+  min-width: 0;
+  justify-content: flex-end;
 }
 .aw-breadcrumb {
   display: flex;

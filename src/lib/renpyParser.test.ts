@@ -31,11 +31,11 @@ describe("renpyParser lossless round-trip & analysis", () => {
     expect(out).toContain("    # bottom note\r\n");
   });
 
-  it("derives automatic Ren'Py image tags from nested paths", () => {
-    expect(deriveImageSpec("images/eileen/happy_01.png")).toEqual({
-      spec: "eileen happy 01",
+  it("derives automatic Ren'Py image tags from the file name only", () => {
+    expect(deriveImageSpec("images/eileen/Eileen happy_01.png")).toEqual({
+      spec: "eileen happy_01",
       tag: "eileen",
-      attrs: ["happy", "01"],
+      attrs: ["happy_01"],
     });
   });
 

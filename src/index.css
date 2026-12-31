@@ -817,6 +817,8 @@ button.ui-menu-item.is-active .ui-badge {
 
 /* CodeMirror @codemirror/search panel — immune to 98.css button min-width bloat */
 .cm-panels {
+  /* 기본값 300이면 모달·명령 팔레트·드롭다운 위로 뚫고 나온다 */
+  z-index: 1 !important;
   background-color: var(--ui-surface) !important;
   color: var(--ui-text) !important;
   border-color: var(--ui-border) !important;
@@ -1230,7 +1232,8 @@ header[data-pane-region="toolbar"] { container-type: inline-size; }
   inset: 0 2px 0 auto;
   align-items: center;
   padding-left: 6px;
-  background: var(--ui-hover-bg);
+  /* 반투명 hover 토큰에서도 아래 글자가 비치지 않도록 목록 바탕색을 함께 깐다 */
+  background: linear-gradient(var(--ui-hover-bg), var(--ui-hover-bg)), var(--ui-inset-bg);
   color: var(--ui-text);
 }
 .block-row-actions button.win98-btn-compact {
@@ -1419,7 +1422,7 @@ button.touch-only-action,
   .ui-splitter-horizontal::before { height: 2px; border-radius: 999px; }
 
   .studio-toolbar button.win98-btn-compact { min-height: 34px !important; padding-inline: 10px; }
-  .win98-btn-compact { min-height: 30px; }
+  button.win98-btn-compact { min-height: 30px; }
   .ui-pane-header { height: 34px; }
   .ui-pane-header button.ui-pane-hdr-btn {
     width: 30px; height: 30px; min-height: 30px; min-width: 30px;
@@ -1430,6 +1433,7 @@ button.touch-only-action,
   button.win98-btn-compact.touch-only-action,
   button.touch-only-action,
   .touch-only-action { display: inline-flex; }
-  [data-flag-pin="1"] { padding-inline: 8px; margin-inline: -8px; }
+  /* 마커 모양과 위치는 그대로 두고 터치 영역만 좌우로 넓힌다 */
+  [data-flag-pin="1"]::before { content: ""; position: absolute; inset: 0 -8px; }
 }
 
